@@ -6,7 +6,7 @@
   "version": "0.0.0",
   "license": "LGPL-2.1-only",
   "repository": "https://github.com/ashalkhakov/WorkflowKit",
-  "engines": { "udcode": "^0.22.2" },
+  "engines": { "udcode": "^0.22.6" },
   "main": "./WorkflowDesigner.bundle",
   "updates": "https://github.com/ashalkhakov/WorkflowKit/releases/latest/download/ashalkhakov.workflowkit-{platform}.json"
 }
