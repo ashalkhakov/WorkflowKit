@@ -37,7 +37,7 @@ jobs:
       # A commit, not a branch: it decides the recipe hash the stack is
       # cached under. #1, gnustep-gui's bound table columns transformed,
       # which WorkflowDesk's lists need.
-      GNUSTEP_PATCHES_REF: 6eee3cc7bc1c751b88877b3fe4a6581517cccecb
+      GNUSTEP_PATCHES_REF: db92f341868fe1420778d3fdf55ef004e89ea42a
       # FreeCoreData, pinned to a commit like the stack: #57, whose
       # coredata-model.make generates the entities' classes as the library
       # builds, on top of #55, which serializes every store round trip (the
