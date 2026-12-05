@@ -1,8 +1,9 @@
 #import "WKDCanvasView.h"
-#import "WKDDiagram.h"
+#import "WKDModel.h"
 #import "WKDEditor.h"
 #import "WKDRenderer.h"
 #import "WKDXML.h"
+#import <objc/runtime.h>
 
 typedef NS_ENUM(NSInteger, WKDGesture) {
 	WKDGestureNone,
@@ -25,6 +26,8 @@ static const double WKDHandle = 7;
 
 @implementation WKDCanvasView
 {
+	/* The ids selected (selection). */
+	NSSet<NSString *> *_picked;
 	WKDGesture _gesture;
 	NSPoint _down;
 	NSPoint _at;
@@ -44,12 +47,19 @@ static const double WKDHandle = 7;
 	BOOL _cancelRenaming;
 }
 
+- (void)setUpCanvas
+{
+	_picked = [NSSet set];
+	_guideX = _guideY = NAN;
+	self.dataSource = self;
+	self.delegate = self;
+	self.margin = WKDRoom;
+}
+
 - (instancetype)initWithFrame:(NSRect)frame
 {
 	if ((self = [super initWithFrame:frame])) {
-		_zoom = 1;
-		_selection = [NSSet set];
-		_guideX = _guideY = NAN;
+		[self setUpCanvas];
 	}
 	return self;
 }
@@ -57,80 +67,52 @@ static const double WKDHandle = 7;
 - (instancetype)initWithCoder:(NSCoder *)coder
 {
 	if ((self = [super initWithCoder:coder])) {
-		_zoom = 1;
-		_selection = [NSSet set];
-		_guideX = _guideY = NAN;
+		[self setUpCanvas];
 	}
 	return self;
 }
 
-- (BOOL)isFlipped
-{
-	return YES;
-}
-
-- (BOOL)acceptsFirstResponder
-{
-	return YES;
-}
-
 #pragma mark Size
 
-/* The diagram's extent with room around it, from the origin at least. */
-- (NSRect)canvasRect
+/* The diagram's extent with room around it; DiagramKit's canvas adds its
+ * margin and fills the scroll view. */
+- (NSRect)diagramBoundsForCanvas:(DKCanvasView *)canvas
 {
-	NSRect content = self.diagram.contentBounds;
-	NSRect canvas = NSMakeRect(0, 0, 1, 1);
-	if (!NSIsEmptyRect(content)) {
-		canvas = NSUnionRect(canvas, NSInsetRect(content, -WKDRoom / 3, -WKDRoom / 3));
-		canvas.size.width += WKDRoom;
-		canvas.size.height += WKDRoom;
-	}
-	NSSize visible = [[self enclosingScrollView] contentSize];
-	canvas.size.width = MAX(NSWidth(canvas), visible.width / _zoom);
-	canvas.size.height = MAX(NSHeight(canvas), visible.height / _zoom);
-	return canvas;
+	NSRect content = self.model.contentBounds;
+	return NSIsEmptyRect(content) ? NSZeroRect : NSInsetRect(content, -WKDRoom / 3, -WKDRoom / 3);
 }
 
-- (void)resize
+- (void)setModel:(WKDModel *)diagram
 {
-	NSRect canvas = [self canvasRect];
-	[self setFrameSize:NSMakeSize(NSWidth(canvas) * _zoom, NSHeight(canvas) * _zoom)];
-	[self setBoundsOrigin:canvas.origin];
-	[self setBoundsSize:canvas.size];
-	[self setNeedsDisplay:YES];
-}
-
-- (void)setDiagram:(WKDDiagram *)diagram
-{
-	_diagram = diagram;
+	_model = diagram;
 	/* What was selected and is gone is no longer selected. */
 	NSMutableSet *kept = [NSMutableSet set];
-	for (NSString *elementId in _selection) {
-		if ([diagram shapeWithId:elementId] != nil || [diagram connectionWithId:elementId] != nil) {
+	for (NSString *elementId in _picked) {
+		if ([diagram nodeWithId:elementId] != nil || [diagram flowWithId:elementId] != nil) {
 			[kept addObject:elementId];
 		}
 	}
-	_selection = kept;
+	_picked = kept;
 	[self keepOrder];
-	if (_renaming != nil && [diagram shapeWithId:_renaming] == nil && [diagram connectionWithId:_renaming] == nil) {
+	if (_renaming != nil && [diagram nodeWithId:_renaming] == nil && [diagram flowWithId:_renaming] == nil) {
 		[self endRenaming:NO];
 	}
-	[self resize];
+	[self reloadData];
 }
 
-- (void)setZoom:(double)zoom
+/* The selection, in this view's order (orderedSelection): its own, not the
+ * DiagramKit canvas's, whose gestures it does not use. */
+- (NSSet<NSString *> *)selection
 {
-	_zoom = MAX(0.25, MIN(4, zoom));
-	[self resize];
+	return _picked;
 }
 
 - (void)setSelection:(NSSet<NSString *> *)selection
 {
-	_selection = [selection copy] ?: [NSSet set];
+	_picked = [selection copy] ?: [NSSet set];
 	[self keepOrder];
 	[self setNeedsDisplay:YES];
-	[self.delegate canvasSelectionDidChange:self];
+	[self.canvasDelegate canvasSelectionDidChange:self];
 }
 
 /* What stays selected keeps its place; what is new comes after it, in the
@@ -139,17 +121,17 @@ static const double WKDHandle = 7;
 {
 	NSMutableArray *order = [NSMutableArray array];
 	for (NSString *elementId in _order) {
-		if ([_selection containsObject:elementId]) {
+		if ([_picked containsObject:elementId]) {
 			[order addObject:elementId];
 		}
 	}
 	NSMutableArray *added = [NSMutableArray array];
-	for (WKDShape *shape in self.diagram.shapes) {
-		if ([_selection containsObject:shape.elementId] && ![order containsObject:shape.elementId]) {
+	for (WKDNode *shape in self.model.nodes) {
+		if ([_picked containsObject:shape.elementId] && ![order containsObject:shape.elementId]) {
 			[added addObject:shape.elementId];
 		}
 	}
-	for (NSString *elementId in _selection) {
+	for (NSString *elementId in _picked) {
 		if (![order containsObject:elementId] && ![added containsObject:elementId]) {
 			[added addObject:elementId];
 		}
@@ -165,7 +147,7 @@ static const double WKDHandle = 7;
 
 - (void)scrollToContent
 {
-	NSRect content = self.diagram.contentBounds;
+	NSRect content = self.model.contentBounds;
 	if (!NSIsEmptyRect(content)) {
 		[self scrollPoint:NSMakePoint(NSMinX(content) - 40, NSMinY(content) - 40)];
 	}
@@ -173,7 +155,7 @@ static const double WKDHandle = 7;
 
 - (void)zoomToFit
 {
-	NSRect content = self.diagram.contentBounds;
+	NSRect content = self.model.contentBounds;
 	NSSize visible = [[self enclosingScrollView] contentSize];
 	if (NSIsEmptyRect(content) || visible.width <= 0 || visible.height <= 0) {
 		return;
@@ -186,7 +168,7 @@ static const double WKDHandle = 7;
 - (IBAction)selectAll:(id)sender
 {
 	NSMutableSet *all = [NSMutableSet set];
-	for (WKDShape *shape in self.diagram.shapes) {
+	for (WKDNode *shape in self.model.nodes) {
 		[all addObject:shape.elementId];
 	}
 	self.selection = all;
@@ -197,7 +179,7 @@ static const double WKDHandle = 7;
 /* Where an event's, a gateway's or a flow's name is drawn: where the
  * diagram puts it, else under the node or over the flow's middle; empty
  * for one without a name, or that holds it inside. */
-- (NSRect)labelOfShape:(WKDShape *)shape
+- (NSRect)labelOfShape:(WKDNode *)shape
 {
 	if ([shape.name length] == 0) {
 		return NSZeroRect;
@@ -206,7 +188,7 @@ static const double WKDHandle = 7;
 	return NSIsEmptyRect(drawn) || NSIsEmptyRect(shape.labelBounds) ? drawn : shape.labelBounds;
 }
 
-- (NSRect)labelOfConnection:(WKDConnection *)connection
+- (NSRect)labelOfConnection:(WKDFlow *)connection
 {
 	if ([connection.name length] == 0) {
 		return NSZeroRect;
@@ -217,12 +199,12 @@ static const double WKDHandle = 7;
 /* The owner of the name at the point. */
 - (NSString *)labelAt:(NSPoint)point
 {
-	for (WKDConnection *connection in self.diagram.connections) {
+	for (WKDFlow *connection in self.model.flows) {
 		if (NSPointInRect(point, [self labelOfConnection:connection])) {
 			return connection.elementId;
 		}
 	}
-	for (WKDShape *shape in [self.diagram.shapes reverseObjectEnumerator]) {
+	for (WKDNode *shape in [self.model.nodes reverseObjectEnumerator]) {
 		if (shape.hasBounds && NSPointInRect(point, [self labelOfShape:shape])) {
 			return shape.elementId;
 		}
@@ -233,9 +215,9 @@ static const double WKDHandle = 7;
 #pragma mark Hit testing
 
 /* The topmost shape at the point: what is drawn last. */
-- (WKDShape *)shapeAt:(NSPoint)point
+- (WKDNode *)shapeAt:(NSPoint)point
 {
-	for (WKDShape *shape in [self.diagram.shapes reverseObjectEnumerator]) {
+	for (WKDNode *shape in [self.model.nodes reverseObjectEnumerator]) {
 		if (!shape.hasBounds) {
 			continue;
 		}
@@ -260,12 +242,12 @@ static const double WKDHandle = 7;
  * the innermost lane's, then the pool's. Only the process's own. */
 - (WKDLane *)bandAt:(NSPoint)point
 {
-	for (WKDLane *lane in [self.diagram.lanes reverseObjectEnumerator]) {
+	for (WKDLane *lane in [self.model.lanes reverseObjectEnumerator]) {
 		if (lane.hasBounds && NSPointInRect(point, WKDLaneBandRect(lane.bounds, lane.horizontal))) {
 			return lane;
 		}
 	}
-	WKDLane *pool = self.diagram.pool;
+	WKDLane *pool = self.model.pool;
 	if (pool.hasBounds && NSPointInRect(point, WKDLaneBandRect(pool.bounds, pool.horizontal))) {
 		return pool;
 	}
@@ -275,13 +257,13 @@ static const double WKDHandle = 7;
 /* The one pool or lane selected, if one is. */
 - (WKDLane *)selectedBand
 {
-	return [_selection count] == 1 ? [self.diagram laneWithId:[_selection anyObject]] : nil;
+	return [_picked count] == 1 ? [self.model laneWithId:[_picked anyObject]] : nil;
 }
 
-- (WKDConnection *)connectionAt:(NSPoint)point
+- (WKDFlow *)connectionAt:(NSPoint)point
 {
-	for (WKDConnection *connection in self.diagram.connections) {
-		if (WKDDistanceToPolyline(point, connection.waypoints) < 5 / _zoom) {
+	for (WKDFlow *connection in self.model.flows) {
+		if (WKDDistanceToPolyline(point, connection.waypoints) < 5 / self.zoom) {
 			return connection;
 		}
 	}
@@ -289,15 +271,15 @@ static const double WKDHandle = 7;
 }
 
 /* The one shape selected, if one is. */
-- (WKDShape *)selectedShape
+- (WKDNode *)selectedShape
 {
-	return [_selection count] == 1 ? [self.diagram shapeWithId:[_selection anyObject]] : nil;
+	return [_picked count] == 1 ? [self.model nodeWithId:[_picked anyObject]] : nil;
 }
 
 /* The one flow selected, if one is. */
-- (WKDConnection *)selectedConnection
+- (WKDFlow *)selectedConnection
 {
-	return [_selection count] == 1 ? [self.diagram connectionWithId:[_selection anyObject]] : nil;
+	return [_picked count] == 1 ? [self.model flowWithId:[_picked anyObject]] : nil;
 }
 
 /* The handle a connection is dragged from, beside the selected shape. */
@@ -328,14 +310,14 @@ WKDPointHandle(NSPoint point, double zoom)
 {
 	NSSize offset = NSMakeSize(_at.x - _down.x, _at.y - _down.y);
 	_guideX = _guideY = NAN;
-	WKDShape *grabbed = [self.diagram shapeWithId:_grabbed];
+	WKDNode *grabbed = [self.model nodeWithId:_grabbed];
 	if (grabbed == nil || !grabbed.hasBounds) {
 		return offset;
 	}
-	double snap = 6 / _zoom, bestX = snap, bestY = snap;
+	double snap = 6 / self.zoom, bestX = snap, bestY = snap;
 	NSPoint centre = NSMakePoint(NSMidX(grabbed.bounds) + offset.width, NSMidY(grabbed.bounds) + offset.height);
 	NSSize snapped = offset;
-	for (WKDShape *other in self.diagram.shapes) {
+	for (WKDNode *other in self.model.nodes) {
 		if (!other.hasBounds || [self isMoving:other] || WKDIsContainerType(other.type)) {
 			continue;
 		}
@@ -355,7 +337,7 @@ WKDPointHandle(NSPoint point, double zoom)
 }
 
 /* How far a shape has gone in the gesture under way. */
-- (NSSize)offsetOf:(WKDShape *)shape
+- (NSSize)offsetOf:(WKDNode *)shape
 {
 	if (_gesture == WKDGestureMove && [self isMoving:shape]) {
 		return [self moveOffset];
@@ -363,7 +345,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	return NSZeroSize;
 }
 
-- (NSRect)movedBounds:(WKDShape *)shape
+- (NSRect)movedBounds:(WKDNode *)shape
 {
 	NSSize offset = [self offsetOf:shape];
 	NSRect bounds = NSOffsetRect(shape.bounds, offset.width, offset.height);
@@ -376,13 +358,13 @@ WKDPointHandle(NSPoint point, double zoom)
 
 /* A shape moving with the selection: selected, in a selected subprocess,
  * or on a selected activity. */
-- (BOOL)isMoving:(WKDShape *)shape
+- (BOOL)isMoving:(WKDNode *)shape
 {
-	if (self.diagram.pool != nil && [_selection containsObject:self.diagram.pool.elementId]) {
+	if (self.model.pool != nil && [_picked containsObject:self.model.pool.elementId]) {
 		return YES;
 	}
-	for (WKDShape *s = shape; s != nil; s = s.host ?: s.parent) {
-		if ([_selection containsObject:s.elementId]) {
+	for (WKDNode *s = shape; s != nil; s = s.host ?: s.parent) {
+		if ([_picked containsObject:s.elementId]) {
 			return YES;
 		}
 	}
@@ -395,13 +377,13 @@ WKDPointHandle(NSPoint point, double zoom)
 - (NSRect)movedBand:(WKDLane *)lane
 {
 	NSRect bounds = lane.bounds;
-	WKDLane *pool = self.diagram.pool;
-	if (_gesture == WKDGestureMove && pool != nil && [_selection containsObject:pool.elementId]
+	WKDLane *pool = self.model.pool;
+	if (_gesture == WKDGestureMove && pool != nil && [_picked containsObject:pool.elementId]
 	    && (lane == pool || !lane.isPool)) {
 		NSSize offset = [self moveOffset];
 		return NSOffsetRect(bounds, offset.width, offset.height);
 	}
-	WKDLane *resized = _gesture == WKDGestureResize ? [self.diagram laneWithId:_from] : nil;
+	WKDLane *resized = _gesture == WKDGestureResize ? [self.model laneWithId:_from] : nil;
 	if (resized == nil || (lane.isPool && lane != pool)) {
 		return bounds;
 	}
@@ -417,7 +399,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	return bounds;
 }
 
-- (WKDLook *)lookOf:(WKDShape *)shape
+- (WKDLook *)lookOf:(WKDNode *)shape
 {
 	WKDLook *look = [WKDLook lookOfType:shape.type eventDefinition:shape.eventDefinition];
 	look.interrupting = shape.interrupting;
@@ -430,9 +412,9 @@ WKDPointHandle(NSPoint point, double zoom)
 /* Where a bend being dragged goes: the pointer, lined up with the points
  * either side of it when it is within a few pixels of their x or y, so
  * that a segment straight across or up and down is easy to come back to. */
-- (NSPoint)bendAt:(NSPoint)point of:(WKDConnection *)connection index:(NSUInteger)index
+- (NSPoint)bendAt:(NSPoint)point of:(WKDFlow *)connection index:(NSUInteger)index
 {
-	double snap = 8 / _zoom;
+	double snap = 8 / self.zoom;
 	NSArray *points = connection.waypoints;
 	for (NSInteger neighbour = (NSInteger)index - 1; neighbour <= (NSInteger)index + 1; neighbour += 2) {
 		if (neighbour < 0 || neighbour >= (NSInteger)[points count]) {
@@ -451,7 +433,7 @@ WKDPointHandle(NSPoint point, double zoom)
 
 /* The flow's route as the gesture under way leaves it: its ends' shapes
  * moved or resized, a bend dragged. */
-- (NSArray<NSValue *> *)pointsOf:(WKDConnection *)connection
+- (NSArray<NSValue *> *)pointsOf:(WKDFlow *)connection
 {
 	NSArray *points = connection.waypoints;
 	if (_gesture == WKDGestureBend && [connection.elementId isEqualToString:_from] && _bend < [points count]) {
@@ -481,27 +463,81 @@ WKDPointHandle(NSPoint point, double zoom)
 	                         toActivity:connection.target.kind == WKDShapeActivity];
 }
 
-- (void)drawRect:(NSRect)dirty
+#pragma mark The canvas's data source
+
+- (id)canvas:(DKCanvasView *)canvas itemAtPoint:(NSPoint)point
 {
-	[WKDPaperColor() setFill];
-	/* Within the view: since macOS 14 views do not clip to their bounds,
-	 * and the rectangle to draw may reach past them -- over the tab bar. */
-	NSRectFill(NSIntersectionRect(dirty, [self bounds]));
-	NSSize labelMoved = _gesture == WKDGestureLabel ? NSMakeSize(_at.x - _down.x, _at.y - _down.y) : NSZeroSize;
-	/* Pools and lanes, under what they hold. */
-	NSMutableArray<WKDLane *> *bands = [NSMutableArray arrayWithArray:self.diagram.otherPools];
-	if (self.diagram.pool != nil) {
-		[bands addObject:self.diagram.pool];
-	}
-	[bands addObjectsFromArray:self.diagram.lanes];
-	for (WKDLane *band in bands) {
-		if (band.hasBounds && ![band.elementId isEqualToString:_renaming]) {
-			WKDDrawLane([self movedBand:band], band.name, band.horizontal);
-		} else if (band.hasBounds) {
-			WKDDrawLane([self movedBand:band], nil, band.horizontal);
+	return [self labelAt:point] ?: [self shapeAt:point].elementId ?: [self connectionAt:point].elementId
+		?: [self bandAt:point].elementId;
+}
+
+- (NSArray *)canvas:(DKCanvasView *)canvas itemsInRect:(NSRect)rect
+{
+	NSMutableArray *items = [NSMutableArray array];
+	for (WKDNode *shape in self.model.nodes) {
+		if (shape.hasBounds && NSContainsRect(rect, shape.bounds)) {
+			[items addObject:shape.elementId];
 		}
 	}
-	for (WKDShape *shape in self.diagram.shapes) {
+	return items;
+}
+
+- (NSRect)canvas:(DKCanvasView *)canvas frameOfItem:(id)item
+{
+	WKDNode *shape = [self.model nodeWithId:item];
+	if (shape != nil) {
+		return shape.bounds;
+	}
+	WKDLane *band = [self.model laneWithId:item];
+	if (band != nil) {
+		return band.bounds;
+	}
+	WKDFlow *flow = [self.model flowWithId:item];
+	NSRect frame = NSZeroRect;
+	for (NSValue *point in flow.waypoints) {
+		NSRect at = NSMakeRect([point pointValue].x, [point pointValue].y, 1, 1);
+		frame = NSIsEmptyRect(frame) ? at : NSUnionRect(frame, at);
+	}
+	return frame;
+}
+
+/* Its own gestures move things (the canvas's mouse hooks, below), not
+ * DiagramKit's. */
+- (BOOL)canvas:(DKCanvasView *)canvas canMoveItem:(id)item
+{
+	return NO;
+}
+
+/* Drawn with the renderer (WKDRenderer) into the canvas's graphics context:
+ * the view, a print, an export. What is selected and the gesture under way
+ * are the view's, not a print's. */
+- (void)canvas:(DKCanvasView *)canvas
+    drawInRect:(NSRect)dirty
+       surface:(id<DKSurface>)surface
+         state:(DKDrawingState *)state
+{
+	WKDBeginDrawing(state.dark);
+	[self drawDiagramInRect:dirty surface:surface interactive:!state.forPrinting];
+	WKDEndDrawing();
+}
+
+- (void)drawDiagramInRect:(NSRect)dirty surface:(id<DKSurface>)surface interactive:(BOOL)interactive
+{
+	NSSize labelMoved = _gesture == WKDGestureLabel ? NSMakeSize(_at.x - _down.x, _at.y - _down.y) : NSZeroSize;
+	/* Pools and lanes, under what they hold. */
+	NSMutableArray<WKDLane *> *bands = [NSMutableArray arrayWithArray:self.model.otherPools];
+	if (self.model.pool != nil) {
+		[bands addObject:self.model.pool];
+	}
+	[bands addObjectsFromArray:self.model.lanes];
+	for (WKDLane *band in bands) {
+		if (band.hasBounds && ![band.elementId isEqualToString:_renaming]) {
+			WKDDrawLane(surface, [self movedBand:band], band.name, band.horizontal);
+		} else if (band.hasBounds) {
+			WKDDrawLane(surface, [self movedBand:band], nil, band.horizontal);
+		}
+	}
+	for (WKDNode *shape in self.model.nodes) {
 		if (!shape.hasBounds) {
 			continue;
 		}
@@ -518,28 +554,24 @@ WKDPointHandle(NSPoint point, double zoom)
 		if ([shape.elementId isEqualToString:_renaming]) {
 			WKDLook *look = [self lookOf:shape];
 			look.name = nil;
-			WKDDrawNode(look, bounds, YES);
+			WKDDrawNode(surface, look, bounds, YES);
 		} else if (!NSIsEmptyRect(label)) {
-			WKDDrawNode([self lookOf:shape], bounds, NO);
-			WKDDrawLabel(shape.name, label);
+			WKDDrawNode(surface, [self lookOf:shape], bounds, NO);
+			WKDDrawLabel(surface, shape.name, label);
 		} else {
-			WKDDrawNode([self lookOf:shape], bounds, YES);
+			WKDDrawNode(surface, [self lookOf:shape], bounds, YES);
 		}
 	}
-	[WKDInkColor() setStroke];
-	for (WKDConnection *connection in self.diagram.connections) {
+	for (WKDFlow *connection in self.model.flows) {
 		NSArray *points = [self pointsOf:connection];
-		if ([_selection containsObject:connection.elementId]) {
-			[WKDSelectionColor() setStroke];
-		}
+		DKColor colour = interactive && [_picked containsObject:connection.elementId] ? WKDSelectionInk() : WKDInk();
 		if (connection.isAssociation) {
-			WKDDrawAssociation(points, ![WKDAttribute(connection.element, @"associationDirection") ?: @"None"
-			                              isEqualToString:@"None"]);
+			WKDDrawAssociation(surface, points, colour,
+			                   ![WKDAttribute(connection.element, @"associationDirection") ?: @"None" isEqualToString:@"None"]);
 		} else {
-			WKDDrawFlow(points, connection.isDefault,
+			WKDDrawFlow(surface, points, colour, connection.isDefault,
 			            connection.hasCondition && connection.source.kind == WKDShapeActivity, nil);
 		}
-		[WKDInkColor() setStroke];
 		NSRect label = [self labelOfConnection:connection];
 		if (!NSIsEmptyRect(label) && ![connection.elementId isEqualToString:_renaming]) {
 			if (NSIsEmptyRect(connection.labelBounds)) {
@@ -547,24 +579,27 @@ WKDPointHandle(NSPoint point, double zoom)
 			} else if (_gesture == WKDGestureLabel && [connection.elementId isEqualToString:_from]) {
 				label = NSOffsetRect(label, labelMoved.width, labelMoved.height);
 			}
-			WKDDrawLabel(connection.name, label);
+			WKDDrawLabel(surface, connection.name, label);
 		}
 	}
-	for (NSString *elementId in _selection) {
-		WKDShape *shape = [self.diagram shapeWithId:elementId];
-		WKDLane *band = [self.diagram laneWithId:elementId];
+	if (!interactive) {
+		return;
+	}
+	for (NSString *elementId in _picked) {
+		WKDNode *shape = [self.model nodeWithId:elementId];
+		WKDLane *band = [self.model laneWithId:elementId];
 		if (shape.hasBounds) {
-			WKDDrawSelection([self movedBounds:shape]);
+			WKDDrawSelection(surface, [self movedBounds:shape]);
 		} else if (band.hasBounds) {
-			WKDDrawSelection([self movedBand:band]);
+			WKDDrawSelection(surface, [self movedBand:band]);
 		}
 	}
 	/* With several selected, the anchor the others line up with. */
-	WKDShape *anchor = [_order count] > 1 ? [self.diagram shapeWithId:[_order firstObject]] : nil;
+	WKDNode *anchor = [_order count] > 1 ? [self.model nodeWithId:[_order firstObject]] : nil;
 	if (anchor.hasBounds) {
 		NSRect bounds = [self movedBounds:anchor];
 		[WKDSelectionColor() setFill];
-		NSRectFill(NSMakeRect(NSMinX(bounds) - 8, NSMinY(bounds) - 8, 6 / _zoom + 2, 6 / _zoom + 2));
+		NSRectFill(NSMakeRect(NSMinX(bounds) - 8, NSMinY(bounds) - 8, 6 / self.zoom + 2, 6 / self.zoom + 2));
 	}
 	if (_gesture == WKDGestureMove) {
 		[self moveOffset];
@@ -590,7 +625,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	if (_gesture != WKDGestureNone) {
 		return;
 	}
-	WKDShape *selected = [self selectedShape];
+	WKDNode *selected = [self selectedShape];
 	if (selected.hasBounds && selected.kind != WKDShapeArtifact) {
 		[WKDSelectionColor() setFill];
 		NSRect handle = WKDConnectHandle(selected.bounds);
@@ -611,18 +646,18 @@ WKDPointHandle(NSPoint point, double zoom)
 		[WKDSelectionColor() setFill];
 		NSRectFill(WKDResizeHandle(band.bounds));
 	}
-	WKDConnection *flow = [self selectedConnection];
+	WKDFlow *flow = [self selectedConnection];
 	if (flow != nil && !flow.isAssociation) {
 		NSArray *points = flow.waypoints;
 		for (NSUInteger i = 0; i < [points count]; i++) {
-			NSRect handle = WKDPointHandle([[points objectAtIndex:i] pointValue], _zoom);
+			NSRect handle = WKDPointHandle([[points objectAtIndex:i] pointValue], self.zoom);
 			BOOL end = i == 0 || i + 1 == [points count];
 			NSBezierPath *path = end ? [NSBezierPath bezierPathWithRect:handle]
 			                         : [NSBezierPath bezierPathWithOvalInRect:handle];
 			[(end ? WKDSelectionColor() : WKDPaperColor()) setFill];
 			[path fill];
 			[WKDSelectionColor() setStroke];
-			[path setLineWidth:1 / _zoom];
+			[path setLineWidth:1 / self.zoom];
 			[path stroke];
 		}
 	}
@@ -633,12 +668,12 @@ WKDPointHandle(NSPoint point, double zoom)
 - (void)drawRubberBand
 {
 	NSPoint fixed;
-	WKDShape *excluded = nil;
+	WKDNode *excluded = nil;
 	if (_gesture == WKDGestureConnect) {
-		excluded = [self.diagram shapeWithId:_from];
+		excluded = [self.model nodeWithId:_from];
 		fixed = NSMakePoint(NSMidX(excluded.bounds), NSMidY(excluded.bounds));
 	} else {
-		WKDConnection *flow = [self.diagram connectionWithId:_from];
+		WKDFlow *flow = [self.model flowWithId:_from];
 		fixed = [(_atSource ? [flow.waypoints lastObject] : [flow.waypoints firstObject]) pointValue];
 	}
 	NSBezierPath *line = [NSBezierPath bezierPath];
@@ -649,9 +684,9 @@ WKDPointHandle(NSPoint point, double zoom)
 	[WKDSelectionColor() setStroke];
 	[line setLineWidth:1.5];
 	[line stroke];
-	WKDShape *target = [self shapeAt:_at];
+	WKDNode *target = [self shapeAt:_at];
 	if (target != nil && target != excluded) {
-		WKDDrawSelection(target.bounds);
+		WKDDrawSelection([DKAppKitSurface surface], target.bounds);
 	}
 }
 
@@ -670,7 +705,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	}
 	CGFloat pattern[2] = { 4, 4 };
 	[guides setLineDash:pattern count:2 phase:0];
-	[guides setLineWidth:1 / _zoom];
+	[guides setLineWidth:1 / self.zoom];
 	[[WKDSelectionColor() colorWithAlphaComponent:0.7] setStroke];
 	[guides stroke];
 }
@@ -689,15 +724,15 @@ WKDPointHandle(NSPoint point, double zoom)
 
 /* A selected flow's handle at the point: its source end, its target end,
  * or a bend. NO when there is none there. */
-- (BOOL)flowHandleAt:(NSPoint)point flow:(WKDConnection **)outFlow index:(NSUInteger *)outIndex
+- (BOOL)flowHandleAt:(NSPoint)point flow:(WKDFlow **)outFlow index:(NSUInteger *)outIndex
 {
-	WKDConnection *flow = [self selectedConnection];
+	WKDFlow *flow = [self selectedConnection];
 	if (flow == nil || flow.isAssociation) {
 		return NO;
 	}
 	NSArray *points = flow.waypoints;
 	for (NSUInteger i = 0; i < [points count]; i++) {
-		NSRect handle = NSInsetRect(WKDPointHandle([[points objectAtIndex:i] pointValue], _zoom), -3 / _zoom, -3 / _zoom);
+		NSRect handle = NSInsetRect(WKDPointHandle([[points objectAtIndex:i] pointValue], self.zoom), -3 / self.zoom, -3 / self.zoom);
 		if (NSPointInRect(point, handle)) {
 			*outFlow = flow;
 			*outIndex = i;
@@ -707,22 +742,31 @@ WKDPointHandle(NSPoint point, double zoom)
 	return NO;
 }
 
-- (void)mouseDown:(NSEvent *)event
+#pragma mark The canvas's delegate: the mouse
+
+/* Every press is this view's gesture, but a pan (Space-drag, the middle
+ * button), which the DiagramKit canvas takes before asking. */
+- (BOOL)canvas:(DKCanvasView *)canvas mouseDown:(NSEvent *)event atPoint:(NSPoint)point
+{
+	[self beginGestureWith:event at:point];
+	return YES;
+}
+
+- (void)beginGestureWith:(NSEvent *)event at:(NSPoint)point
 {
 	[self endRenaming:YES];
 	[[self window] makeFirstResponder:self];
-	NSPoint point = [self pointOf:event];
 	_down = _at = point;
 	_gesture = WKDGestureNone;
 	if (self.tool != nil) {
-		[self.delegate canvas:self insert:self.tool at:point];
+		[self.canvasDelegate canvas:self insert:self.tool at:point];
 		if (([event modifierFlags] & NSEventModifierFlagOption) == 0) {
 			self.tool = nil;
-			[self.delegate canvasToolWasUsed:self];
+			[self.canvasDelegate canvasToolWasUsed:self];
 		}
 		return;
 	}
-	WKDShape *selected = [self selectedShape];
+	WKDNode *selected = [self selectedShape];
 	if (selected.hasBounds && NSPointInRect(point, NSInsetRect(WKDConnectHandle(selected.bounds), -3, -3))) {
 		_gesture = WKDGestureConnect;
 		_from = selected.elementId;
@@ -740,7 +784,7 @@ WKDPointHandle(NSPoint point, double zoom)
 		_from = selectedBand.elementId;
 		return;
 	}
-	WKDConnection *handleFlow = nil;
+	WKDFlow *handleFlow = nil;
 	NSUInteger handle = 0;
 	if ([self flowHandleAt:point flow:&handleFlow index:&handle]) {
 		_from = handleFlow.elementId;
@@ -766,7 +810,7 @@ WKDPointHandle(NSPoint point, double zoom)
 		_from = labelled;
 		return;
 	}
-	WKDShape *shape = [self shapeAt:point];
+	WKDNode *shape = [self shapeAt:point];
 	if (shape != nil) {
 		if ([event clickCount] >= 2 && !extend) {
 			self.selection = [NSSet setWithObject:shape.elementId];
@@ -778,11 +822,11 @@ WKDPointHandle(NSPoint point, double zoom)
 			_from = shape.elementId;
 			return;
 		}
-		NSMutableSet *selection = [NSMutableSet setWithSet:extend ? _selection : [NSSet set]];
-		if (extend && [_selection containsObject:shape.elementId]) {
+		NSMutableSet *selection = [NSMutableSet setWithSet:extend ? _picked : [NSSet set]];
+		if (extend && [_picked containsObject:shape.elementId]) {
 			[selection removeObject:shape.elementId];
-		} else if (!extend && [_selection containsObject:shape.elementId]) {
-			selection = [_selection mutableCopy];
+		} else if (!extend && [_picked containsObject:shape.elementId]) {
+			selection = [_picked mutableCopy];
 		} else {
 			[selection addObject:shape.elementId];
 		}
@@ -791,9 +835,9 @@ WKDPointHandle(NSPoint point, double zoom)
 		_grabbed = shape.elementId;
 		return;
 	}
-	WKDConnection *connection = [self connectionAt:point];
+	WKDFlow *connection = [self connectionAt:point];
 	if (connection != nil) {
-		self.selection = extend ? [_selection setByAddingObject:connection.elementId] : [NSSet setWithObject:connection.elementId];
+		self.selection = extend ? [_picked setByAddingObject:connection.elementId] : [NSSet setWithObject:connection.elementId];
 		if ([event clickCount] >= 2 && !extend && !connection.isAssociation) {
 			[self beginRenaming:connection.elementId];
 		}
@@ -802,7 +846,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	/* A pool or a lane by its band: a pool is dragged with what it holds. */
 	WKDLane *band = [self bandAt:point];
 	if (band != nil) {
-		self.selection = extend ? [_selection setByAddingObject:band.elementId] : [NSSet setWithObject:band.elementId];
+		self.selection = extend ? [_picked setByAddingObject:band.elementId] : [NSSet setWithObject:band.elementId];
 		if ([event clickCount] >= 2 && !extend) {
 			[self beginRenaming:band.elementId];
 			return;
@@ -817,21 +861,21 @@ WKDPointHandle(NSPoint point, double zoom)
 	_gesture = WKDGestureBand;
 }
 
-- (void)mouseDragged:(NSEvent *)event
+- (void)canvas:(DKCanvasView *)canvas mouseDragged:(NSEvent *)event atPoint:(NSPoint)point
 {
 	if (_gesture == WKDGestureNone) {
 		return;
 	}
-	_at = [self pointOf:event];
+	_at = point;
 	[self autoscroll:event];
 	[self setNeedsDisplay:YES];
 }
 
-- (void)mouseUp:(NSEvent *)event
+- (void)canvas:(DKCanvasView *)canvas mouseUp:(NSEvent *)event atPoint:(NSPoint)point
 {
 	WKDGesture gesture = _gesture;
 	_gesture = WKDGestureNone;
-	_at = [self pointOf:event];
+	_at = point;
 	NSSize offset = NSMakeSize(round(_at.x - _down.x), round(_at.y - _down.y));
 	BOOL dragged = fabs(offset.width) >= 2 || fabs(offset.height) >= 2;
 	if (gesture == WKDGestureMove) {
@@ -842,55 +886,55 @@ WKDPointHandle(NSPoint point, double zoom)
 	case WKDGestureMove:
 		if (dragged) {
 			NSMutableArray *shapes = [NSMutableArray array];
-			for (NSString *elementId in _selection) {
-				if ([self.diagram shapeWithId:elementId] != nil
-				    || [elementId isEqualToString:self.diagram.pool.elementId]) {
+			for (NSString *elementId in _picked) {
+				if ([self.model nodeWithId:elementId] != nil
+				    || [elementId isEqualToString:self.model.pool.elementId]) {
 					[shapes addObject:elementId];
 				}
 			}
-			[self.delegate canvas:self move:shapes by:offset];
+			[self.canvasDelegate canvas:self move:shapes by:offset];
 		}
 		break;
 	case WKDGestureConnect: {
-		WKDShape *target = [self shapeAt:_at];
+		WKDNode *target = [self shapeAt:_at];
 		if (target != nil && ![target.elementId isEqualToString:_from]) {
-			[self.delegate canvas:self connect:_from to:target.elementId];
+			[self.canvasDelegate canvas:self connect:_from to:target.elementId];
 		}
 		break;
 	}
 	case WKDGestureReconnect: {
-		WKDShape *target = [self shapeAt:_at];
+		WKDNode *target = [self shapeAt:_at];
 		if (target != nil && dragged) {
-			[self.delegate canvas:self reconnect:_from atSource:_atSource to:target.elementId];
+			[self.canvasDelegate canvas:self reconnect:_from atSource:_atSource to:target.elementId];
 		}
 		break;
 	}
 	case WKDGestureBend:
 		if (dragged) {
-			[self.delegate canvas:self moveBend:_bend of:_from
-			                     to:[self bendAt:_at of:[self.diagram connectionWithId:_from] index:_bend]];
+			[self.canvasDelegate canvas:self moveBend:_bend of:_from
+			                     to:[self bendAt:_at of:[self.model flowWithId:_from] index:_bend]];
 		}
 		break;
 	case WKDGestureLabel:
 		if (dragged) {
-			[self.delegate canvas:self moveLabelOf:_from by:offset];
+			[self.canvasDelegate canvas:self moveLabelOf:_from by:offset];
 		}
 		break;
 	case WKDGestureResize: {
-		WKDShape *shape = [self.diagram shapeWithId:_from];
-		WKDLane *band = [self.diagram laneWithId:_from];
+		WKDNode *shape = [self.model nodeWithId:_from];
+		WKDLane *band = [self.model laneWithId:_from];
 		if (shape != nil) {
-			[self.delegate canvas:self resize:_from to:[self movedBounds:shape]];
+			[self.canvasDelegate canvas:self resize:_from to:[self movedBounds:shape]];
 		} else if (band != nil && dragged) {
-			[self.delegate canvas:self resize:_from to:[self movedBand:band]];
+			[self.canvasDelegate canvas:self resize:_from to:[self movedBand:band]];
 		}
 		break;
 	}
 	case WKDGestureBand: {
 		NSRect band = [self band];
 		if (NSWidth(band) > 2 || NSHeight(band) > 2) {
-			NSMutableSet *selection = [NSMutableSet setWithSet:_selection];
-			for (WKDShape *shape in self.diagram.shapes) {
+			NSMutableSet *selection = [NSMutableSet setWithSet:_picked];
+			for (WKDNode *shape in self.model.nodes) {
 				if (shape.hasBounds && NSContainsRect(band, shape.bounds)) {
 					[selection addObject:shape.elementId];
 				}
@@ -912,10 +956,10 @@ WKDPointHandle(NSPoint point, double zoom)
 	NSPoint point = [self pointOf:event];
 	NSString *hit = [self labelAt:point] ?: [self shapeAt:point].elementId ?: [self connectionAt:point].elementId
 		?: [self bandAt:point].elementId;
-	if (hit != nil && ![_selection containsObject:hit]) {
+	if (hit != nil && ![_picked containsObject:hit]) {
 		self.selection = [NSSet setWithObject:hit];
 	}
-	return [_selection count] > 0 ? [self.delegate canvasMenu:self] : nil;
+	return [_picked count] > 0 ? [self.canvasDelegate canvasMenu:self] : nil;
 }
 
 - (void)keyDown:(NSEvent *)event
@@ -926,20 +970,20 @@ WKDPointHandle(NSPoint point, double zoom)
 		[self delete:self];
 		return;
 	}
-	if (key >= NSUpArrowFunctionKey && key <= NSRightArrowFunctionKey && [_selection count] > 0) {
+	if (key >= NSUpArrowFunctionKey && key <= NSRightArrowFunctionKey && [_picked count] > 0) {
 		double step = ([event modifierFlags] & NSEventModifierFlagShift) != 0 ? 10 : 1;
 		NSSize by = NSMakeSize(key == NSLeftArrowFunctionKey ? -step : key == NSRightArrowFunctionKey ? step : 0,
 		                       key == NSUpArrowFunctionKey ? -step : key == NSDownArrowFunctionKey ? step : 0);
-		[self.delegate canvas:self nudge:[self orderedSelection] by:by];
+		[self.canvasDelegate canvas:self nudge:[self orderedSelection] by:by];
 		return;
 	}
-	if ((key == NSCarriageReturnCharacter || key == NSEnterCharacter) && [_selection count] == 1) {
-		[self beginRenaming:[_selection anyObject]];
+	if ((key == NSCarriageReturnCharacter || key == NSEnterCharacter) && [_picked count] == 1) {
+		[self beginRenaming:[_picked anyObject]];
 		return;
 	}
 	if (key == 27) {
 		self.tool = nil;
-		[self.delegate canvasToolWasUsed:self];
+		[self.canvasDelegate canvasToolWasUsed:self];
 		self.selection = [NSSet set];
 		return;
 	}
@@ -948,15 +992,15 @@ WKDPointHandle(NSPoint point, double zoom)
 
 - (IBAction)delete:(id)sender
 {
-	if ([_selection count] > 0) {
-		[self.delegate canvas:self delete:[_selection allObjects]];
+	if ([_picked count] > 0) {
+		[self.canvasDelegate canvas:self delete:[_picked allObjects]];
 	}
 }
 
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item
 {
-	if ([item action] == @selector(delete:)) {
-		return [_selection count] > 0;
+	if (sel_isEqual([item action], @selector(delete:))) {
+		return [_picked count] > 0;
 	}
 	return YES;
 }
@@ -967,7 +1011,7 @@ WKDPointHandle(NSPoint point, double zoom)
  * for an event, a gateway or a flow. */
 - (NSRect)nameFieldRectFor:(NSString *)elementId
 {
-	WKDShape *shape = [self.diagram shapeWithId:elementId];
+	WKDNode *shape = [self.model nodeWithId:elementId];
 	if (shape != nil) {
 		NSRect label = WKDNodeLabelRect(shape.type, shape.bounds);
 		if (NSIsEmptyRect(label)) {
@@ -978,12 +1022,12 @@ WKDPointHandle(NSPoint point, double zoom)
 		NSRect at = NSIsEmptyRect(shape.labelBounds) ? label : shape.labelBounds;
 		return NSMakeRect(NSMidX(at) - 60, NSMinY(at), 120, 40);
 	}
-	WKDConnection *flow = [self.diagram connectionWithId:elementId];
+	WKDFlow *flow = [self.model flowWithId:elementId];
 	if (flow != nil) {
 		NSRect at = NSIsEmptyRect(flow.labelBounds) ? WKDFlowLabelRect(flow.waypoints) : flow.labelBounds;
 		return NSMakeRect(NSMidX(at) - 60, NSMinY(at), 120, 40);
 	}
-	WKDLane *band = [self.diagram laneWithId:elementId];
+	WKDLane *band = [self.model laneWithId:elementId];
 	if (band.hasBounds) {
 		NSRect at = WKDLaneBandRect(band.bounds, band.horizontal);
 		return NSMakeRect(NSMinX(at) + 2, NSMidY(at) - 11, 200, 22);
@@ -994,9 +1038,9 @@ WKDPointHandle(NSPoint point, double zoom)
 - (void)beginRenaming:(NSString *)elementId
 {
 	[self endRenaming:YES];
-	WKDShape *shape = [self.diagram shapeWithId:elementId];
-	WKDConnection *flow = shape == nil ? [self.diagram connectionWithId:elementId] : nil;
-	WKDLane *band = shape == nil && flow == nil ? [self.diagram laneWithId:elementId] : nil;
+	WKDNode *shape = [self.model nodeWithId:elementId];
+	WKDFlow *flow = shape == nil ? [self.model flowWithId:elementId] : nil;
+	WKDLane *band = shape == nil && flow == nil ? [self.model laneWithId:elementId] : nil;
 	if ((shape == nil && flow == nil && band == nil) || flow.isAssociation) {
 		return;
 	}
@@ -1036,7 +1080,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	[[self window] makeFirstResponder:self];
 	[self setNeedsDisplay:YES];
 	if (keep && !_cancelRenaming) {
-		[self.delegate canvas:self rename:elementId to:name];
+		[self.canvasDelegate canvas:self rename:elementId to:name];
 	}
 }
 
@@ -1047,17 +1091,25 @@ WKDPointHandle(NSPoint point, double zoom)
 	}
 }
 
+/* Escape gives the rename up (cancelOperation: on macOS, complete: from
+ * GNUstep's key bindings; on macOS complete: is Option-Esc, completion);
+ * Return keeps it. By name: the key bindings' selectors are made from names,
+ * on GNUstep not always == @selector(). */
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command
 {
 	if (control != _nameField) {
 		return NO;
 	}
-	if (command == @selector(cancelOperation:)) {
+	BOOL escape = sel_isEqual(command, @selector(cancelOperation:));
+#ifdef GNUSTEP
+	escape = escape || sel_isEqual(command, @selector(complete:));
+#endif
+	if (escape) {
 		_cancelRenaming = YES;
 		[self endRenaming:NO];
 		return YES;
 	}
-	if (command == @selector(insertNewline:)) {
+	if (sel_isEqual(command, @selector(insertNewline:))) {
 		[self endRenaming:YES];
 		return YES;
 	}

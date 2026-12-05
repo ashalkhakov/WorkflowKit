@@ -56,7 +56,7 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	XCTAssertTrue([editor changeType:@"shipEnd" to:[WKDNodeType type:@"endEvent"
 	                                               eventDefinition:@"cancelEventDefinition" title:nil]
 	                           error:&reason], @"%@", reason);
-	XCTAssertEqualObjects([editor.diagram shapeWithId:@"shipEnd"].eventDefinition, @"cancelEventDefinition");
+	XCTAssertEqualObjects([editor.model nodeWithId:@"shipEnd"].eventDefinition, @"cancelEventDefinition");
 }
 
 /* An event subprocess in the subprocess ship (undoShip) and one in the
@@ -85,7 +85,7 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 - (void)testACompensationStartIsOnlyInASubprocessEventSubprocess
 {
 	WKDEditor *editor = [self withEventSubProcesses];
-	XCTAssertEqualObjects([editor.diagram shapeWithId:@"undoStart"].parent.elementId, @"undoShip");
+	XCTAssertEqualObjects([editor.model nodeWithId:@"undoStart"].parent.elementId, @"undoShip");
 	XCTAssertTrue([WKDTitles([editor typesFor:@"undoStart"]) containsObject:@"Compensation Start Event"]);
 	NSArray *process = WKDTitles([editor typesFor:@"signalStart"]);
 	XCTAssertTrue([process containsObject:@"Error Start Event"], @"it is an event subprocess");
@@ -96,7 +96,7 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	XCTAssertTrue([editor changeType:@"undoStart" to:[WKDNodeType type:@"startEvent"
 	                                                   eventDefinition:@"compensateEventDefinition" title:nil]
 	                           error:&reason], @"%@", reason);
-	XCTAssertEqualObjects([editor.diagram shapeWithId:@"undoStart"].eventDefinition, @"compensateEventDefinition");
+	XCTAssertEqualObjects([editor.model nodeWithId:@"undoStart"].eventDefinition, @"compensateEventDefinition");
 }
 
 - (void)testATaskBecomesAnother
@@ -105,7 +105,7 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	NSString *reason = nil;
 	XCTAssertTrue([editor changeType:@"review" to:[WKDNodeType type:@"serviceTask" eventDefinition:nil title:nil]
 	                           error:&reason], @"%@", reason);
-	WKDShape *review = [editor.diagram shapeWithId:@"review"];
+	WKDNode *review = [editor.model nodeWithId:@"review"];
 	XCTAssertEqualObjects(review.type, @"serviceTask");
 	XCTAssertEqualObjects([review.element name], @"bpmn:serviceTask", @"in its prefix");
 	XCTAssertEqualObjects(review.name, @"Review");
@@ -113,8 +113,8 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	             @"who does a user task goes");
 	XCTAssertNotNil(WKDDescendants(review.element, WKDCamundaNamespace, @"inputParameter").firstObject,
 	                @"its parameters stay");
-	XCTAssertEqual([[editor.diagram connectionsOf:review] count], (NSUInteger)2, @"and its flows");
-	XCTAssertNotNil([editor.diagram shapeWithId:@"late"].host, @"and what is attached to it");
+	XCTAssertEqual([[editor.model flowsOf:review] count], (NSUInteger)2, @"and its flows");
+	XCTAssertNotNil([editor.model nodeWithId:@"late"].host, @"and what is attached to it");
 }
 
 - (void)testAGatewayBecomesAnother
@@ -134,7 +134,7 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	NSString *reason = nil;
 	XCTAssertTrue([editor changeType:@"late" to:[WKDNodeType type:@"boundaryEvent"
 	                                            eventDefinition:@"messageEventDefinition" title:nil] error:&reason]);
-	WKDShape *late = [editor.diagram shapeWithId:@"late"];
+	WKDNode *late = [editor.model nodeWithId:@"late"];
 	XCTAssertEqualObjects(late.eventDefinition, @"messageEventDefinition");
 	XCTAssertNil(WKDChild(late.element, WKDBpmnNamespace, @"timerEventDefinition"));
 	XCTAssertEqualObjects([[WKDChildren(late.element, WKDBpmnNamespace, nil) lastObject] localName],
@@ -142,10 +142,10 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 
 	XCTAssertTrue([editor changeType:@"refused" to:[WKDNodeType type:@"endEvent"
 	                                               eventDefinition:@"terminateEventDefinition" title:nil] error:NULL]);
-	XCTAssertEqualObjects([editor.diagram shapeWithId:@"refused"].eventDefinition, @"terminateEventDefinition");
+	XCTAssertEqualObjects([editor.model nodeWithId:@"refused"].eventDefinition, @"terminateEventDefinition");
 	XCTAssertTrue([editor changeType:@"refused" to:[WKDNodeType type:@"endEvent" eventDefinition:nil title:nil]
 	                           error:NULL]);
-	XCTAssertNil([editor.diagram shapeWithId:@"refused"].eventDefinition, @"a none event again");
+	XCTAssertNil([editor.model nodeWithId:@"refused"].eventDefinition, @"a none event again");
 
 	XCTAssertFalse([editor changeType:@"refused" to:[WKDNodeType type:@"startEvent" eventDefinition:nil title:nil]
 	                            error:&reason]);

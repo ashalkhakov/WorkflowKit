@@ -5,17 +5,37 @@
 #import "WDSignIn.h"
 #import "WDTasksWindowController.h"
 #import "WDTracing.h"
+#import "WKDUpdater.h"
+#import <objc/runtime.h>
 
 @implementation WDAppDelegate
 {
 	WDConnectWindowController *_connect;
 	WDTasksWindowController *_tasks;
 	WDOperationsWindowController *_operations;
+	WKDUpdater *_updater;
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification
 {
 	WDStartTracing();
+	/* Updates (WKDUpdater.h), set up before the app finishes launching, as
+	 * Sparkle asks. */
+	_updater = [[WKDUpdater alloc] initStarting:YES];
+	[_updater addMenuItemWithTarget:self];
+}
+
+- (IBAction)checkForUpdates:(id)sender
+{
+	[_updater checkForUpdates:sender];
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item
+{
+	if (sel_isEqual([item action], @selector(checkForUpdates:))) {
+		return [_updater canCheckForUpdates];
+	}
+	return YES;
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification
@@ -105,10 +125,10 @@
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item
 {
 	SEL action = [item action];
-	if (action == @selector(showTasks:) || action == @selector(showOperations:)) {
+	if (sel_isEqual(action, @selector(showTasks:)) || sel_isEqual(action, @selector(showOperations:))) {
 		return _session != nil;
 	}
-	if (action == @selector(signOut:)) {
+	if (sel_isEqual(action, @selector(signOut:))) {
 		return _session != nil;
 	}
 	return YES;

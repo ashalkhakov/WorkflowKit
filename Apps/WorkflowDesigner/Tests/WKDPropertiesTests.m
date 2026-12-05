@@ -63,7 +63,7 @@
 	                                             @"Listeners", @"Continuation" ]));
 	XCTAssertEqualObjects(titles(@"f3"), (@[ @"General", @"Flow", @"Listeners" ]));
 	XCTAssertEqualObjects(titles(@"late"), (@[ @"General", @"Event", @"Listeners", @"Continuation" ]));
-	XCTAssertEqualObjects(titles(@"order"), (@[ @"Process", @"Starting", @"Running", @"Listeners" ]));
+	XCTAssertEqualObjects(titles(@"order"), (@[ @"Process", @"Starting", @"Running", @"Models", @"Listeners" ]));
 	XCTAssertEqualObjects(titles(@"start"), (@[ @"General", @"Form", @"Listeners", @"Continuation" ]));
 	XCTAssertEqualObjects(titles(@"nothing"), @[]);
 }
@@ -78,7 +78,7 @@
 	NSXMLElement *review = [editor elementWithId:@"review"];
 	XCTAssertEqualObjects(WKDAttribute(review, @"camunda:assignee"), @"ann");
 	XCTAssertNil(WKDAttribute(review, @"camunda:candidateGroups"), @"emptied, it is gone");
-	XCTAssertEqualObjects([editor.diagram shapeWithId:@"review"].name, @"Review the order");
+	XCTAssertEqualObjects([editor.model nodeWithId:@"review"].name, @"Review the order");
 	XCTAssertEqualObjects([[self engineRead:editor] nodeWithId:@"review"].name, @"Review the order");
 }
 
@@ -91,14 +91,14 @@
 	XCTAssertFalse([[self property:@"Id" of:@"ok" in:editor] setValue:@"1st" in:editor of:@"ok" error:&reason]);
 	[self set:@"Id" of:@"ok" to:@"checked" in:editor];
 	[self set:@"Id" of:@"f4" to:@"refusal" in:editor];
-	WKDDiagram *diagram = editor.diagram;
-	XCTAssertNotNil([diagram shapeWithId:@"checked"]);
-	XCTAssertEqual([diagram connectionWithId:@"f2"].target, [diagram shapeWithId:@"checked"]);
-	XCTAssertTrue([diagram connectionWithId:@"refusal"].isDefault, @"the gateway's default follows the flow");
+	WKDModel *diagram = editor.model;
+	XCTAssertNotNil([diagram nodeWithId:@"checked"]);
+	XCTAssertEqual([diagram flowWithId:@"f2"].target, [diagram nodeWithId:@"checked"]);
+	XCTAssertTrue([diagram flowWithId:@"refusal"].isDefault, @"the gateway's default follows the flow");
 	NSString *xml = [editor.document XMLString];
 	XCTAssertTrue([xml rangeOfString:@"bpmnElement=\"checked\""].location != NSNotFound);
 	XCTAssertTrue([xml rangeOfString:@"<bpmn:outgoing>refusal</bpmn:outgoing>"].location != NSNotFound);
-	XCTAssertTrue(NSEqualRects([diagram shapeWithId:@"checked"].bounds, NSMakeRect(360, 93, 50, 50)), @"its shape too");
+	XCTAssertTrue(NSEqualRects([diagram nodeWithId:@"checked"].bounds, NSMakeRect(360, 93, 50, 50)), @"its shape too");
 	[self engineRead:editor];
 }
 
@@ -212,7 +212,7 @@
 	[self set:@"Asynchronous before" of:@"review" to:@"true" in:editor];
 	[self set:@"Exclusive" of:@"review" to:@"false" in:editor];
 	[self set:@"Retry cycle" of:@"review" to:@"R5/PT1M" in:editor];
-	XCTAssertEqualObjects([editor.diagram shapeWithId:@"review"].loop, @"sequential");
+	XCTAssertEqualObjects([editor.model nodeWithId:@"review"].loop, @"sequential");
 	NSXMLElement *review = [editor elementWithId:@"review"];
 	XCTAssertEqualObjects([[[review children] lastObject] localName], @"multiInstanceLoopCharacteristics",
 	                      @"loop characteristics last, as BPMN's schema has them");
@@ -237,6 +237,46 @@
 	XCTAssertEqualObjects([self get:@"Executable" of:@"purchase" in:editor], @"true");
 	WFProcessDefinition *definition = [self engineRead:editor];
 	XCTAssertEqualObjects(definition.name, @"Purchase");
+}
+
+/* The models and flows the process imports (ORMKit's), a row each, and a
+ * user task done with one of their forms or flows' entries, chosen from
+ * what is beside the process: the form key the engine is deployed with. */
+- (void)testATaskIsDoneWithAnImportedModelsForm
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	WKDProperty *imports = [self property:@"Imported models and flows" of:@"order" in:editor];
+	NSString *reason = nil;
+	NSArray *rows = @[ [WKDRow rowWithValues:@[ @"Logbook.orm" ]], [WKDRow rowWithValues:@[ @"Records.flow" ]] ];
+	XCTAssertTrue([imports setRows:rows in:editor of:@"order" master:NSNotFound error:&reason], @"%@", reason);
+	XCTAssertEqualObjects([[imports rowsIn:editor of:@"order" master:NSNotFound] valueForKey:@"values"],
+	                      (@[ @[ @"Logbook.orm" ], @[ @"Records.flow" ] ]));
+	NSXMLElement *definitions = [editor.document rootElement];
+	NSArray *written = WKDChildren(definitions, WKDBpmnNamespace, @"import");
+	XCTAssertEqual([written count], (NSUInteger)2);
+	XCTAssertEqualObjects(WKDAttribute([written lastObject], @"importType"), WFModelFormsFlowImportType);
+	XCTAssertEqual([[definitions children] indexOfObject:[written firstObject]], (NSUInteger)0, @"first in definitions");
+	XCTAssertEqualObjects([WFModelForms importsOfProcess:[editor.document XMLData]], (@[ @"Logbook.orm", @"Records.flow" ]));
+
+	NSData *model = [@"<ormRoot:ORM2 xmlns:ormRoot=\"http://schemas.neumont.edu/ORM/2006-04/ORMRoot\" "
+	                 @"xmlns:ormq=\"http://schemas.ormkit.org/2026-10/Queries\"><ormq:Queries>"
+	                 @"<ormq:Query id=\"_q\" Name=\"RecordFillUp\" Kind=\"Form\"/></ormq:Queries></ormRoot:ORM2>"
+		dataUsingEncoding:NSUTF8StringEncoding];
+	NSData *flow = [@"<flow:Flow xmlns:flow=\"http://schemas.ormkit.org/2026-10/Flows\" Name=\"Records\">"
+	                @"<flow:Entry Name=\"Start\" Screen=\"s\"/></flow:Flow>" dataUsingEncoding:NSUTF8StringEncoding];
+	editor.resourcesBeside = ^NSDictionary *{
+		return @{ @"Logbook.orm": model, @"Records.flow": flow };
+	};
+	WKDProperty *chosen = [self property:@"Model form" of:@"review" in:editor];
+	XCTAssertEqualObjects(chosen.values, (@[ @"", @"ormkit:form:RecordFillUp", @"ormkit:flow:Records.flow#Start" ]));
+	XCTAssertEqualObjects(chosen.titles, (@[ @"None", @"RecordFillUp (Logbook.orm)", @"Records: Start (Records.flow)" ]));
+	[self set:@"Model form" of:@"review" to:@"ormkit:form:RecordFillUp" in:editor];
+	XCTAssertEqualObjects([self get:@"Form key" of:@"review" in:editor], @"ormkit:form:RecordFillUp");
+	XCTAssertEqualObjects([self get:@"Model form" of:@"review" in:editor], @"ormkit:form:RecordFillUp");
+	WFProcessDefinition *definition = [self engineRead:editor];
+	XCTAssertNotNil(definition);
+	[self set:@"Model form" of:@"review" to:@"" in:editor];
+	XCTAssertEqualObjects([self get:@"Form key" of:@"review" in:editor], @"", @"none: the key gone");
 }
 
 - (void)testAPropertyIsOneUndoStep

@@ -11,3 +11,12 @@ DerivedData/
 *.momd
 # the library resource bundle gnustep-make builds
 /WorkflowKit/
+# Releases this builds on, on Apple (gnustep-release-actions' scripts/deps.sh apple)
+.deps/
+# make -f Makefile.apple
+build/
+# gnustep-make's objects of the designer's sources, which the extension's
+# tests compile from ../../Apps; and what they print
+/UDCodeExtension/Tests/Apps/
+/Apps/WorkflowDesigner/Tests/Shared/
+/UDCodeExtension/Tests/*.log

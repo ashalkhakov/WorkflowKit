@@ -1,11 +1,22 @@
 # WorkflowKit on GNUstep.
 #
-#   make                 the library, obj/libWorkflowKit.so
+#   make                 the library, obj/libWorkflowKit.so, wf-build and the
+#                        designer's tools; with ODataKit installed (or
+#                        ODATAKIT, below) its OData API, wf-serve (Server/)
+#                        and WorkflowDesk (Apps/) too; with UDCode's SDK
+#                        installed, UDCode's BPMN and DMN extension
+#                        (UDCodeExtension/)
+#   make check           the XCTest suite, on every store there is a server
+#                        for; wf-serve over HTTP; WorkflowDesk's, the
+#                        designer's and the extension's tests; the demo
+#   make install         the library, wf-serve and WorkflowDesk
 #   make examples        the demo tools in Examples/
 #   make test            the library, then the XCTest suite (tools-xctest)
 #
-# Built against the patched stack from ../gnustep-patches, never a distro
-# GNUstep: see CLAUDE.md for the docker box and CI for the pinned recipe.
+# Built against the patched GNUstep stack and the releases of FreeCoreData,
+# ODataKit, DiagramKit, XFormsKit and UDCode's SDK that .github/pins.env names, which
+# gnustep-release-actions' scripts/deps.sh unpacks into /opt/gnustep (CI,
+# .github/workflows/build.yml); see CLAUDE.md for the docker box.
 #
 # A library rather than a framework, like RDLKit: on GNUstep a framework puts
 # its binary under WorkflowKit.framework/Versions/<v>/<target>/, which every
@@ -28,6 +39,10 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFHandlers.m \
 	Source/WFStore.m \
 	Source/WFRepositoryService.m \
+	Source/WFDeploymentChecker.m \
+	Source/WFModelForms.m \
+	Source/WFModelFormHandler.m \
+	Source/WFBuiltDeployment.m \
 	Source/WFDuration.m \
 	Source/WFBpmn.m \
 	Source/WFDmn.m \
@@ -54,6 +69,10 @@ WorkflowKit_HEADER_FILES = \
 	WFHandlers.h \
 	WFStore.h \
 	WFRepositoryService.h \
+	WFDeploymentChecker.h \
+	WFModelForms.h \
+	WFModelFormHandler.h \
+	WFBuiltDeployment.h \
 	WFRuntimeService.h \
 	WFIdentity.h \
 	WFTaskQuery.h \
@@ -71,6 +90,14 @@ WorkflowKit_HEADER_FILES = \
 WorkflowKit_INCLUDE_DIRS = -IHeaders -ISource
 WorkflowKit_OBJCFLAGS += -fobjc-arc -fblocks -Wall -Werror=objc-method-access
 WorkflowKit_LIBRARIES_DEPEND_UPON += -lCoreData -ldispatch $(FND_LIBS) $(OBJC_LIBS)
+# Windows: a DLL exports what it marks, and once the runtime marks its
+# classes, its C constants and functions must be marked too: WORKFLOWKIT_EXPORT
+# and WORKFLOWKITODATA_EXPORT (in the headers) are "export" while each library
+# is built, an import elsewhere.
+ifneq ($(filter mingw% windows%,$(GNUSTEP_TARGET_OS)),)
+WorkflowKit_CPPFLAGS += "-DWORKFLOWKIT_EXPORT=__declspec(dllexport) extern"
+WorkflowKitOData_CPPFLAGS += "-DWORKFLOWKITODATA_EXPORT=__declspec(dllexport) extern"
+endif
 
 # The store's Core Data model, compiled by FreeCoreData's momc into
 # WorkflowKit.momd and installed in the library's resource bundle, where
@@ -89,9 +116,16 @@ WorkflowKit_HAS_RESOURCE_BUNDLE = yes
 #
 #   make ODATAKIT=../ODataStore      (after make in ../ODataStore)
 #   make test ODATAKIT=../ODataStore
+#
+# An installed ODataKit (its ODataService headers) builds them as well.
 ifneq ($(ODATAKIT),)
 override ODATAKIT := $(abspath $(ODATAKIT))
 odata = yes
+endif
+ifeq ($(odata),)
+ifneq ($(wildcard $(GNUSTEP_LOCAL_HEADERS)/ODataService $(GNUSTEP_SYSTEM_HEADERS)/ODataService),)
+odata = yes
+endif
 endif
 export ODATAKIT odata
 ifeq ($(odata),yes)
@@ -120,17 +154,65 @@ include $(GNUSTEP_MAKEFILES)/coredata-model.make
 
 include $(GNUSTEP_MAKEFILES)/library.make
 
-# The libraries of LIBRARY_NAME build side by side under make -j, and
-# WorkflowKitOData links libWorkflowKit: it waits for it.
-ifneq ($(filter WorkflowKitOData,$(LIBRARY_NAME)),)
+# WorkflowKitOData links WorkflowKit: under make -j it waits for it, which
+# gnustep-make would otherwise build alongside.
+ifeq ($(odata),yes)
 WorkflowKitOData.all.library.variables: WorkflowKit.all.library.variables
 endif
+
+# wf-serve with FreeCoreData's PostgreSQL and MySQL stores, where they are
+# installed (FREECOREDATA_PARTS in .github/pins.env).
+ifneq ($(wildcard $(GNUSTEP_LOCAL_LIBRARIES)/libCDPostgreSQLStore*),)
+postgresql ?= yes
+endif
+ifneq ($(wildcard $(GNUSTEP_LOCAL_LIBRARIES)/libCDMySQLStore*),)
+mysql ?= yes
+endif
+export postgresql mysql
+
+# The tests' databases: gnustep-release-actions' databases.sh names its
+# servers POSTGRES_URL and MYSQL_URL.
+export WORKFLOWKIT_TEST_POSTGRES_URL ?= $(POSTGRES_URL)
+export WORKFLOWKIT_TEST_MYSQL_URL ?= $(MYSQL_URL)
+
+# wf-build and workflow-deployment.make (Tools/) and the designer's parts
+# (Apps/WorkflowDesigner), always; wf-serve and WorkflowDesk, over the
+# OData API; UDCode's BPMN and DMN extension (UDCodeExtension/) where
+# UDCode's SDK is installed (UDCODEKIT_VERSION in .github/pins.env).
+ifneq ($(wildcard $(GNUSTEP_LOCAL_HEADERS)/UDCodeKit/UDExtension.h),)
+udcode ?= yes
+endif
+WF_PARTS = Tools Apps/WorkflowDesigner $(if $(filter yes,$(odata)),Server Apps/WorkflowDesk) \
+	$(if $(filter yes,$(udcode)),UDCodeExtension)
+
+after-all::
+	@for part in $(WF_PARTS); do $(MAKE) -C $$part || exit 1; done
+
+after-install::
+	@for part in $(WF_PARTS); do $(MAKE) -C $$part install || exit 1; done
+
+after-clean::
+	@for part in $(WF_PARTS) Tests Examples Examples/Plugins; do $(MAKE) -C $$part clean || exit 1; done
+
+check:: all
+	$(MAKE) -C Tests run-tests
+	$(MAKE) examples
+	$(MAKE) -C Apps/WorkflowDesigner check
+ifeq ($(odata),yes)
+	$(MAKE) -C Examples/Plugins
+	$(MAKE) -C Server check
+	$(MAKE) -C Apps/WorkflowDesk check
+endif
+ifeq ($(udcode),yes)
+	$(MAKE) -C UDCodeExtension check
+endif
+	timeout 120 $(MAKE) -C Examples run
 
 .PHONY: examples test server
 examples: all
 	$(MAKE) -C Examples
 
-# wf-serve (Server/), with the OData API: needs ODATAKIT.
+# wf-serve (Server/), with the OData API.
 server: all
 	$(MAKE) -C Server
 
