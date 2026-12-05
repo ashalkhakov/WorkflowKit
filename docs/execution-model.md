@@ -144,6 +144,29 @@ execution of it, newest first; when the last is done, the thrower goes on
 or its path ends. Handlers see the variables of the scope as they are
 now, not a snapshot from when the activity completed.
 
+A subprocess with a **compensation event subprocess** keeps its scope
+execution when it completes, as an **event scope**: out of the tree (no
+parent; it hangs off the scope execution where the subprocess's
+compensation waits, through its own relationship, and goes with it),
+holding the subprocess's variables as it left them -- an instance's own
+copied in, for a multi-instance one -- and the compensations waiting in
+it. The subprocess's compensation subscription names it. Compensating the
+subprocess makes the event scope a compensation execution of the thrower,
+which runs the event subprocess in it; when that ends, so does the event
+scope. A compensation throw in an event subprocess compensates the scope
+around it -- here, the event scope -- and an interrupting event subprocess
+keeps the compensations of the scope it interrupts.
+
+A **transaction** is an embedded subprocess whose cancel end event cancels
+it. The cancel takes the compensation subscriptions off the transaction's
+scope execution -- off each instance's, for a multi-instance one -- and
+interrupts the transaction through its cancel boundary event, as any
+interrupting boundary does. Subprocesses in it that were still running go
+with their own subscriptions. The taken subscriptions are queued on the
+path at the boundary event, which works through them as a compensation
+thrower does and then leaves through the boundary's flows; with
+`asyncBefore` on the boundary, a job starts on the queue.
+
 A **call activity** starts another process instance, with a tree of its
 own. Its root points at the execution at the call activity (the super
 execution), which points back at it; both are Core Data relationships, and

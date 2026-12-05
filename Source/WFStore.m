@@ -27,35 +27,182 @@ static NSString * const WFJobEntityName = @"WFJob";
 	NSManagedObjectContext *_context;
 }
 
+/* The compiled WorkflowKit.momd: the file WORKFLOWKIT_MODEL names, else the
+ * one in the library's resource bundle, the main bundle or any bundle
+ * loaded. */
+static NSURL *
+WFModelURL(void)
+{
+	/* For running from a build tree, where nothing is installed yet. */
+	NSString *override = [[[NSProcessInfo processInfo] environment]
+		objectForKey:@"WORKFLOWKIT_MODEL"];
+	if ([override length] > 0) {
+		return [NSURL fileURLWithPath:override];
+	}
+	NSMutableArray *bundles = [NSMutableArray array];
+	NSBundle *own = [NSBundle bundleForClass:[WFStore class]];
+	if (own != nil) {
+		[bundles addObject:own];
+	}
+	[bundles addObject:[NSBundle mainBundle]];
+	[bundles addObjectsFromArray:[NSBundle allBundles]];
+	for (NSBundle *bundle in bundles) {
+		NSURL *url = [bundle URLForResource:@"WorkflowKit" withExtension:@"momd"];
+		if (url != nil) {
+			return url;
+		}
+	}
+	return nil;
+}
+
 + (NSManagedObjectModel *)model
 {
 	static NSManagedObjectModel *model = nil;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
-		/* For running from a build tree, where nothing is installed yet. */
-		NSString *override = [[[NSProcessInfo processInfo] environment]
-			objectForKey:@"WORKFLOWKIT_MODEL"];
-		if ([override length] > 0) {
-			model = [[NSManagedObjectModel alloc]
-				initWithContentsOfURL:[NSURL fileURLWithPath:override]];
-			return;
-		}
-		NSMutableArray *bundles = [NSMutableArray array];
-		NSBundle *own = [NSBundle bundleForClass:[WFStore class]];
-		if (own != nil) {
-			[bundles addObject:own];
-		}
-		[bundles addObject:[NSBundle mainBundle]];
-		[bundles addObjectsFromArray:[NSBundle allBundles]];
-		for (NSBundle *bundle in bundles) {
-			NSURL *url = [bundle URLForResource:@"WorkflowKit" withExtension:@"momd"];
-			if (url != nil) {
-				model = [[NSManagedObjectModel alloc] initWithContentsOfURL:url];
-				break;
-			}
+		NSURL *url = WFModelURL();
+		if (url != nil) {
+			model = [[NSManagedObjectModel alloc] initWithContentsOfURL:url];
 		}
 	});
 	return model;
+}
+
+/* Every version of the model the .momd holds, the current one among them:
+ * what a store written by an older engine is read with. */
++ (NSArray<NSManagedObjectModel *> *)modelVersions
+{
+	static NSArray *versions = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSMutableArray *found = [NSMutableArray array];
+		NSURL *momd = WFModelURL();
+		NSArray *names = momd == nil ? nil
+			: [[NSFileManager defaultManager] contentsOfDirectoryAtPath:[momd path] error:NULL];
+		for (NSString *name in names) {
+			if (![[name pathExtension] isEqualToString:@"mom"]) {
+				continue;
+			}
+			NSManagedObjectModel *version = [[NSManagedObjectModel alloc]
+				initWithContentsOfURL:[momd URLByAppendingPathComponent:name]];
+			if (version != nil) {
+				[found addObject:version];
+			}
+		}
+		/* In the order of their identifiers, which count up from 1. */
+		versions = [found sortedArrayUsingComparator:^NSComparisonResult(NSManagedObjectModel *a, NSManagedObjectModel *b) {
+			NSInteger x = [[[a versionIdentifiers] anyObject] integerValue];
+			NSInteger y = [[[b versionIdentifiers] anyObject] integerValue];
+			return x < y ? NSOrderedAscending : x > y ? NSOrderedDescending : NSOrderedSame;
+		}];
+	});
+	return versions;
+}
+
+/* FreeCoreData's stores on a database server (CDPostgreSQLStoreType,
+ * CDMySQLStoreType): named here so that the engine need not link them. */
+static BOOL
+WFIsServerStoreType(NSString *storeType)
+{
+	return [storeType isEqualToString:@"CDPostgreSQLStore"]
+		|| [storeType isEqualToString:@"CDMySQLStore"];
+}
+
+/* A server store brings its schema into line with the model in place, in
+ * one locked transaction (CDSQLStoreMigrateSchemaOption); the coordinator's
+ * own check reads files, so it is told to leave the store to it. What the
+ * caller passes wins. */
+static NSDictionary *
+WFStoreOptions(NSString *storeType, NSDictionary *options)
+{
+	if (!WFIsServerStoreType(storeType)) {
+		return options;
+	}
+	NSMutableDictionary *merged = [@{
+		@"CDSQLStoreMigrateSchema": @YES,
+		NSIgnorePersistentStoreVersioningOption: @YES,
+	} mutableCopy];
+	[merged addEntriesFromDictionary:options ?: @{}];
+	return merged;
+}
+
+/* A store in a file that an older version of the model wrote is migrated
+ * before it is opened: its version is found among the .momd's, the mapping
+ * from it is inferred (every change between versions is one Core Data
+ * infers: see Model/README.md), and the migrated copy replaces the file.
+ * The coordinator's automatic migration would look for the old version in
+ * the main bundle only, and the engine's model is in its own. */
+static BOOL
+WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
+                   NSManagedObjectModel *model, NSError **error)
+{
+	if (![url isFileURL] || [storeType isEqualToString:NSInMemoryStoreType]
+	    || ![[NSFileManager defaultManager] fileExistsAtPath:[url path]]) {
+		return YES;
+	}
+#ifdef __APPLE__
+	NSDictionary *metadata = [NSPersistentStoreCoordinator
+		metadataForPersistentStoreOfType:storeType URL:url options:options error:NULL];
+#else
+	NSDictionary *metadata = [NSPersistentStoreCoordinator
+		metadataForPersistentStoreOfType:storeType URL:url error:NULL];
+#endif
+	/* An unreadable store is the coordinator's to report. */
+	if (metadata == nil || [model isConfiguration:nil compatibleWithStoreMetadata:metadata]) {
+		return YES;
+	}
+	NSManagedObjectModel *source = nil;
+	for (NSManagedObjectModel *version in [WFStore modelVersions]) {
+		if ([version isConfiguration:nil compatibleWithStoreMetadata:metadata]) {
+			source = version;
+			break;
+		}
+	}
+	if (source == nil) {
+		if (error != NULL) {
+			*error = [NSError errorWithDomain:WFErrorDomain
+			                             code:WFErrorInvalidState
+			                         userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:
+				@"%@ was written by a version of the model this engine does not have", [url path]] }];
+		}
+		return NO;
+	}
+	NSMappingModel *mapping = [NSMappingModel inferredMappingModelForSourceModel:source
+	                                                            destinationModel:model
+	                                                                       error:error];
+	if (mapping == nil) {
+		return NO;
+	}
+	NSURL *migrated = [NSURL fileURLWithPath:[[url path] stringByAppendingString:@"~migrated"]];
+	NSMigrationManager *manager = [[NSMigrationManager alloc] initWithSourceModel:source
+	                                                             destinationModel:model];
+	if (![manager migrateStoreFromURL:url
+	                             type:storeType
+	                          options:options
+	                 withMappingModel:mapping
+	                 toDestinationURL:migrated
+	                  destinationType:storeType
+	               destinationOptions:options
+	                            error:error]) {
+		return NO;
+	}
+	manager = nil;
+#ifdef __APPLE__
+	/* SQLite keeps a journal beside the file: the coordinator moves both. */
+	NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+		initWithManagedObjectModel:model];
+	if (![coordinator replacePersistentStoreAtURL:url destinationOptions:options
+	                   withPersistentStoreFromURL:migrated sourceOptions:options
+	                                    storeType:storeType error:error]) {
+		return NO;
+	}
+	return [coordinator destroyPersistentStoreAtURL:migrated withType:storeType
+	                                        options:options error:error];
+#else
+	NSFileManager *files = [NSFileManager defaultManager];
+	return [files removeItemAtURL:url error:error]
+		&& [files moveItemAtURL:migrated toURL:url error:error];
+#endif
 }
 
 + (instancetype)inMemoryStore:(NSError **)error
@@ -91,6 +238,10 @@ static NSString * const WFJobEntityName = @"WFJob";
 			                         userInfo:@{ NSLocalizedDescriptionKey:
 				@"WorkflowKit.momd not found beside the library or in the main bundle; set WORKFLOWKIT_MODEL to run uninstalled" }];
 		}
+		return nil;
+	}
+	options = WFStoreOptions(storeType, options);
+	if (!WFMigrateFileStore(storeType, url, options, model, error)) {
 		return nil;
 	}
 	_coordinator = [[NSPersistentStoreCoordinator alloc]

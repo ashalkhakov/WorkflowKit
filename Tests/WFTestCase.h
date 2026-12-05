@@ -116,6 +116,15 @@
 
 - (WFProcessEngine *)durableEngineAtURL:(NSURL *)url handler:(WFMapHandler *)handler;
 
+/* Turns the store at url, which the current model wrote, into one the
+ * older version model wrote, as an engine of that version would have
+ * left it: what model lacks is gone. For the migration tests. */
+- (void)downgradeStoreAtURL:(NSURL *)url toModel:(NSManagedObjectModel *)model;
+
+/* Whether the store at url opens with the current model when nothing
+ * migrates it: NO for a store an older version wrote. */
+- (BOOL)opensWithoutMigrationStoreAtURL:(NSURL *)url;
+
 - (void)deploy:(WFProcessDefinition *)definition engine:(WFProcessEngine *)engine;
 
 /* Deploys, starts, and waits for the engine's own work on the instance. */

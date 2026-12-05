@@ -320,6 +320,9 @@ WFCaughtCode(NSString *code)
 	case WFEventTriggerTerminate:
 		definition = WFElement(@"bpmn:terminateEventDefinition");
 		break;
+	case WFEventTriggerCancel:
+		definition = WFElement(@"bpmn:cancelEventDefinition");
+		break;
 	case WFEventTriggerTimer: {
 		/* A literal as ISO-8601 text, which any modeler reads; a computed
 		 * timer as its FEEL. */
@@ -623,7 +626,7 @@ WFCaughtCode(NSString *code)
 				[NSString stringWithFormat:@"%ld", (long)call.calledElementVersion] ]];
 		}
 	} else if ([node isKindOfClass:[WFSubProcess class]]) {
-		tag = @"bpmn:subProcess";
+		tag = [(WFSubProcess *)node isTransaction] ? @"bpmn:transaction" : @"bpmn:subProcess";
 		if ([(WFSubProcess *)node isTriggeredByEvent]) {
 			[attributes addObject:@[ @"triggeredByEvent", @"true" ]];
 		}
@@ -840,6 +843,11 @@ WFIgnoredElements(void)
 /* Reading an event subprocess's own elements, whose start event may be an
  * error start. */
 @property (nonatomic) BOOL inEventSubProcess;
+/* Reading a transaction's own elements, where a cancel end event may be. */
+@property (nonatomic) BOOL inTransaction;
+/* Reading an embedded subprocess's own elements (a transaction's too),
+ * where a compensation event subprocess may be. */
+@property (nonatomic) BOOL inEmbeddedSubProcess;
 @end
 
 @implementation WFBpmnReadContext
@@ -1485,7 +1493,8 @@ WFIgnoredElements(void)
 		    && ![name isEqualToString:@"escalationEventDefinition"]
 		    && ![name isEqualToString:@"compensateEventDefinition"]
 		    && ![name isEqualToString:@"linkEventDefinition"]
-		    && ![name isEqualToString:@"conditionalEventDefinition"]) {
+		    && ![name isEqualToString:@"conditionalEventDefinition"]
+		    && ![name isEqualToString:@"cancelEventDefinition"]) {
 			*unsupported = name;
 			return nil;
 		}
@@ -1777,6 +1786,7 @@ WFIgnoredElements(void)
 	BOOL escalation = [trigger isEqualToString:@"escalationEventDefinition"];
 	BOOL compensate = [trigger isEqualToString:@"compensateEventDefinition"];
 	BOOL link = [trigger isEqualToString:@"linkEventDefinition"];
+	BOOL cancel = [trigger isEqualToString:@"cancelEventDefinition"];
 	NSString *linkName = link ? [self attr:@"name" of:definition] : nil;
 	if (link && [linkName length] == 0) {
 		[self fail:context error:WFBpmnError(@"%@: link event without a name", elementId)];
@@ -1838,9 +1848,12 @@ WFIgnoredElements(void)
 			}
 			[builder addEscalationStart:elementId code:escalationCode];
 		} else if (compensate) {
-			[self fail:context error:WFBpmnError(
-				@"%@: compensation event subprocesses are not supported yet", elementId)];
-			return NO;
+			if (!context.inEventSubProcess) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a compensation start event can only start an event subprocess", elementId)];
+				return NO;
+			}
+			[builder addCompensationStart:elementId];
 		} else if (condition != nil) {
 			[[builder addConditionalStart:elementId condition:@"true"]
 				setCondition:condition forElement:elementId];
@@ -1864,6 +1877,13 @@ WFIgnoredElements(void)
 			[builder addEscalationEnd:elementId code:escalationCode];
 		} else if (compensate) {
 			[builder addCompensationEnd:elementId activity:[self attr:@"activityRef" of:definition]];
+		} else if (cancel) {
+			if (!context.inTransaction) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a cancel end event can only be in a transaction", elementId)];
+				return NO;
+			}
+			[builder addCancelEnd:elementId];
 		} else if (definition != nil) {
 			[self fail:context error:WFBpmnError(
 				@"%@: %@ end events are not supported yet", elementId, trigger)];
@@ -1930,13 +1950,18 @@ WFIgnoredElements(void)
 		} else if (compensate) {
 			/* Its handler comes from the association, read with the scope. */
 			[builder addBoundaryCompensation:elementId onTask:host handler:nil];
+		} else if (cancel) {
+			[builder addBoundaryCancel:elementId onTask:host];
+			if (!interrupting) {
+				[builder setInterrupting:NO forElement:elementId];
+			}
 		} else if (condition != nil) {
 			[[builder addBoundaryConditional:elementId onTask:host condition:@"true"
 			                    interrupting:interrupting]
 				setCondition:condition forElement:elementId];
 		} else {
 			[self fail:context error:WFBpmnError(
-				@"%@: a boundary event needs a message, timer, signal, error, escalation, compensation or condition",
+				@"%@: a boundary event needs a message, timer, signal, error, escalation, compensation, cancel or condition",
 				elementId)];
 		}
 	} else if ([name isEqualToString:@"userTask"]) {
@@ -2036,15 +2061,25 @@ WFIgnoredElements(void)
 		[builder addEventBased:elementId];
 	} else if ([name isEqualToString:@"callActivity"]) {
 		return [self readCall:element id:elementId into:builder context:context];
-	} else if ([name isEqualToString:@"subProcess"]) {
-		BOOL triggered = [[self attr:@"triggeredByEvent" of:element] isEqualToString:@"true"];
+	} else if ([name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"]) {
+		/* A transaction's method (#Compensate, #Store, #Image) is not read:
+		 * it is always compensated. */
+		BOOL transaction = [name isEqualToString:@"transaction"];
+		BOOL triggered = !transaction && [[self attr:@"triggeredByEvent" of:element] isEqualToString:@"true"];
 		WFDefinitionBuilder *inner =
 			[WFDefinitionBuilder process:elementId
 			                        name:[self attr:@"name" of:element] ?: elementId];
+		inner.eventSubProcess = triggered;
 		BOOL outer = context.inEventSubProcess;
+		BOOL outerTransaction = context.inTransaction;
+		BOOL outerEmbedded = context.inEmbeddedSubProcess;
 		context.inEventSubProcess = triggered;
+		context.inTransaction = transaction;
+		context.inEmbeddedSubProcess = !triggered;
 		[self readScope:element into:inner context:context];
 		context.inEventSubProcess = outer;
+		context.inTransaction = outerTransaction;
+		context.inEmbeddedSubProcess = outerEmbedded;
 		if (context.error != nil) {
 			return NO;
 		}
@@ -2055,7 +2090,16 @@ WFIgnoredElements(void)
 				[buildError localizedDescription])];
 			return NO;
 		}
-		if (triggered) {
+		if (triggered && [scope startEvent].trigger == WFEventTriggerCompensation && !outerEmbedded) {
+			[self fail:context error:WFBpmnError(
+				@"%@: a compensation event subprocess can only be in a subprocess", elementId)];
+			return NO;
+		}
+		if (transaction) {
+			[builder addTransaction:elementId
+			                   name:[self attr:@"name" of:element] ?: elementId
+			                  inner:scope];
+		} else if (triggered) {
 			[builder addEventSubProcess:elementId
 			                       name:[self attr:@"name" of:element] ?: elementId
 			                      inner:scope];

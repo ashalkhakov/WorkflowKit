@@ -21,7 +21,7 @@ NSString * const WFHistoricStateExternallyTerminated = @"EXTERNALLY_TERMINATED";
 
 - (BOOL)isProcessInstance
 {
-	return self.parent == nil;
+	return self.parent == nil && self.eventScopeParent == nil;
 }
 
 - (WFExecutionEntity *)processInstance

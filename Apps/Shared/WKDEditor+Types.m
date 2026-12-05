@@ -42,7 +42,7 @@ WKDEvents(NSString *type, NSString *noun, NSArray<NSString *> *definitions)
 	                         @"signalEventDefinition": @"Signal ", @"conditionalEventDefinition": @"Conditional ",
 	                         @"errorEventDefinition": @"Error ", @"escalationEventDefinition": @"Escalation ",
 	                         @"compensateEventDefinition": @"Compensation ", @"linkEventDefinition": @"Link ",
-	                         @"terminateEventDefinition": @"Terminate " };
+	                         @"terminateEventDefinition": @"Terminate ", @"cancelEventDefinition": @"Cancel " };
 	NSMutableArray *types = [NSMutableArray array];
 	for (NSString *definition in definitions) {
 		[types addObject:[WKDNodeType type:type eventDefinition:definition
@@ -139,10 +139,14 @@ WKDOwnExtensions(void)
 		return @[];
 	}
 	if ([shape.type isEqualToString:@"boundaryEvent"]) {
-		return WKDEvents(@"boundaryEvent", @"Boundary Event",
-		                 @[ @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
-		                    @"conditionalEventDefinition", @"errorEventDefinition", @"escalationEventDefinition",
-		                    @"compensateEventDefinition" ]);
+		NSMutableArray *boundaries = [@[ @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
+		                                 @"conditionalEventDefinition", @"errorEventDefinition",
+		                                 @"escalationEventDefinition", @"compensateEventDefinition" ] mutableCopy];
+		/* A transaction's cancel is caught on it alone. */
+		if ([shape.host.type isEqualToString:@"transaction"]) {
+			[boundaries addObject:@"cancelEventDefinition"];
+		}
+		return WKDEvents(@"boundaryEvent", @"Boundary Event", boundaries);
 	}
 	BOOL incoming = NO, outgoing = NO;
 	for (WKDConnection *connection in [self.diagram connectionsOf:shape]) {
@@ -157,8 +161,13 @@ WKDOwnExtensions(void)
 		NSMutableArray *starts = [@[ @"", @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
 		                            @"conditionalEventDefinition" ] mutableCopy];
 		if (shape.parent.eventSubProcess) {
-			[starts addObjectsFromArray:@[ @"errorEventDefinition", @"escalationEventDefinition",
-			                               @"compensateEventDefinition" ]];
+			[starts addObjectsFromArray:@[ @"errorEventDefinition", @"escalationEventDefinition" ]];
+			/* A compensation event subprocess compensates the subprocess it
+			 * is in. */
+			if (shape.parent.parent != nil && WKDIsContainerType(shape.parent.parent.type)
+			    && !shape.parent.parent.eventSubProcess) {
+				[starts addObject:@"compensateEventDefinition"];
+			}
 		}
 		[types addObjectsFromArray:WKDEvents(@"startEvent", @"Start Event", starts)];
 	}
@@ -170,10 +179,14 @@ WKDOwnExtensions(void)
 	                                        @"escalationEventDefinition", @"compensateEventDefinition",
 	                                        @"linkEventDefinition" ])];
 	if (!outgoing) {
-		[types addObjectsFromArray:WKDEvents(@"endEvent", @"End Event",
-		                                     @[ @"", @"messageEventDefinition", @"errorEventDefinition",
-		                                        @"signalEventDefinition", @"escalationEventDefinition",
-		                                        @"compensateEventDefinition", @"terminateEventDefinition" ])];
+		NSMutableArray *ends = [@[ @"", @"messageEventDefinition", @"errorEventDefinition", @"signalEventDefinition",
+		                           @"escalationEventDefinition", @"compensateEventDefinition",
+		                           @"terminateEventDefinition" ] mutableCopy];
+		/* A cancel end event is only ever directly in a transaction. */
+		if ([shape.parent.type isEqualToString:@"transaction"]) {
+			[ends addObject:@"cancelEventDefinition"];
+		}
+		[types addObjectsFromArray:WKDEvents(@"endEvent", @"End Event", ends)];
 	}
 	return types;
 }

@@ -392,6 +392,48 @@ static NSMutableArray *WFTestEntries;
 	return [self engineOnStoreAtURL:url handler:handler];
 }
 
+/* A store at a URL is a SQLite file, in memory's suite as in SQLite's. */
+- (void)downgradeStoreAtURL:(NSURL *)url toModel:(NSManagedObjectModel *)model
+{
+	NSError *error = nil;
+	NSManagedObjectModel *current = [WFStore model];
+	NSMappingModel *mapping = [NSMappingModel inferredMappingModelForSourceModel:current
+	                                                            destinationModel:model
+	                                                                       error:&error];
+	XCTAssertNotNil(mapping, @"%@", error);
+	NSURL *older = [NSURL fileURLWithPath:[[url path] stringByAppendingString:@"~older"]];
+	@autoreleasepool {
+		NSMigrationManager *manager = [[NSMigrationManager alloc] initWithSourceModel:current
+		                                                             destinationModel:model];
+		XCTAssertTrue([manager migrateStoreFromURL:url type:NSSQLiteStoreType options:nil
+		                          withMappingModel:mapping toDestinationURL:older
+		                           destinationType:NSSQLiteStoreType destinationOptions:nil
+		                                     error:&error], @"%@", error);
+	}
+#ifdef __APPLE__
+	NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+		initWithManagedObjectModel:model];
+	XCTAssertTrue([coordinator replacePersistentStoreAtURL:url destinationOptions:nil
+	                            withPersistentStoreFromURL:older sourceOptions:nil
+	                                             storeType:NSSQLiteStoreType error:&error], @"%@", error);
+	XCTAssertTrue([coordinator destroyPersistentStoreAtURL:older withType:NSSQLiteStoreType
+	                                               options:nil error:&error], @"%@", error);
+#else
+	XCTAssertTrue([[NSFileManager defaultManager] removeItemAtURL:url error:&error], @"%@", error);
+	XCTAssertTrue([[NSFileManager defaultManager] moveItemAtURL:older toURL:url error:&error], @"%@", error);
+#endif
+}
+
+- (BOOL)opensWithoutMigrationStoreAtURL:(NSURL *)url
+{
+	@autoreleasepool {
+		NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+			initWithManagedObjectModel:[WFStore model]];
+		return [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil
+		                                           URL:url options:nil error:NULL] != nil;
+	}
+}
+
 - (void)deploy:(WFProcessDefinition *)definition engine:(WFProcessEngine *)engine
 {
 	NSError *error = nil;
@@ -737,8 +779,8 @@ WFMappingStrings(NSArray<WFVariableMapping *> *mappings)
 }
 
 /* Named after the URL, so that a second engine at the same URL finds the
- * same schema. */
-- (WFStore *)storeAtURL:(NSURL *)url
+ * same schema; dropped after the test. */
+- (NSDictionary *)optionsForURL:(NSURL *)url
 {
 	NSString *schema = [[[[(url ?: [self temporaryStoreURL]) lastPathComponent]
 		stringByDeletingPathExtension]
@@ -750,13 +792,46 @@ WFMappingStrings(NSArray<WFVariableMapping *> *mappings)
 	if (![_schemas containsObject:options]) {
 		[_schemas addObject:options];
 	}
+	return options;
+}
+
+- (WFStore *)storeAtURL:(NSURL *)url
+{
 	NSError *error = nil;
 	WFStore *store = [[WFStore alloc] initWithStoreType:[self storeType]
 	                                               URL:[self serverURL]
-	                                           options:options
+	                                           options:[self optionsForURL:url]
 	                                             error:&error];
 	XCTAssertNotNil(store, @"%@", error);
 	return store;
+}
+
+/* The schema is altered in place, as the store migrates it up. */
+- (void)downgradeStoreAtURL:(NSURL *)url toModel:(NSManagedObjectModel *)model
+{
+	NSMutableDictionary *options = [[self optionsForURL:url] mutableCopy];
+	[options setObject:@YES forKey:@"CDSQLStoreMigrateSchema"];
+	[options setObject:@YES forKey:NSIgnorePersistentStoreVersioningOption];
+	NSError *error = nil;
+	@autoreleasepool {
+		NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+			initWithManagedObjectModel:model];
+		XCTAssertNotNil([coordinator addPersistentStoreWithType:[self storeType] configuration:nil
+		                                                    URL:[self serverURL] options:options
+		                                                  error:&error], @"%@", error);
+	}
+}
+
+- (BOOL)opensWithoutMigrationStoreAtURL:(NSURL *)url
+{
+	@autoreleasepool {
+		NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+			initWithManagedObjectModel:[WFStore model]];
+		return [coordinator addPersistentStoreWithType:[self storeType] configuration:nil
+		                                           URL:[self serverURL]
+		                                       options:[self optionsForURL:url]
+		                                         error:NULL] != nil;
+	}
 }
 
 @end

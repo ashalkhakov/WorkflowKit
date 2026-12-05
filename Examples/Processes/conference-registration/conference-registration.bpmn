@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="conference-registration-definitions" targetNamespace="https://workflowkit.local/examples">
+  <bpmn:process id="conference-registration" name="Conference registration" isExecutable="true">
+    <bpmn:documentation>A registration is a seat and a hotel room, reserved together and then paid for, as one transaction. When the fee cannot be charged, the transaction is cancelled: the room and the seat are given back, newest first, and only then is the attendee told.</bpmn:documentation>
+    <bpmn:startEvent id="received" name="Registration received"/>
+    <bpmn:transaction id="register" name="Register">
+      <bpmn:startEvent id="registering"/>
+      <bpmn:serviceTask id="reserveSeat" name="Reserve seat" camunda:type="external" camunda:topic="reserve-seat"/>
+      <bpmn:boundaryEvent id="undoSeat" attachedToRef="reserveSeat">
+        <bpmn:compensateEventDefinition/>
+      </bpmn:boundaryEvent>
+      <bpmn:serviceTask id="releaseSeat" name="Release seat" isForCompensation="true" camunda:type="external" camunda:topic="release-seat"/>
+      <bpmn:subProcess id="hotel" name="Book hotel">
+        <bpmn:documentation>The room number the hotel gives is the subprocess's own variable; cancelling it again needs it.</bpmn:documentation>
+        <bpmn:extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="room"/>
+          </camunda:inputOutput>
+        </bpmn:extensionElements>
+        <bpmn:startEvent id="booking"/>
+        <bpmn:serviceTask id="reserveRoom" name="Reserve room" camunda:type="external" camunda:topic="reserve-room"/>
+        <bpmn:endEvent id="roomReserved"/>
+        <bpmn:sequenceFlow id="toReserveRoom" sourceRef="booking" targetRef="reserveRoom"/>
+        <bpmn:sequenceFlow id="toRoomReserved" sourceRef="reserveRoom" targetRef="roomReserved"/>
+        <bpmn:subProcess id="cancelHotel" name="Cancel hotel" triggeredByEvent="true">
+          <bpmn:startEvent id="compensatingHotel">
+            <bpmn:compensateEventDefinition/>
+          </bpmn:startEvent>
+          <bpmn:serviceTask id="cancelRoom" name="Cancel room" camunda:type="external" camunda:topic="cancel-room"/>
+          <bpmn:endEvent id="roomCancelled"/>
+          <bpmn:sequenceFlow id="toCancelRoom" sourceRef="compensatingHotel" targetRef="cancelRoom"/>
+          <bpmn:sequenceFlow id="toRoomCancelled" sourceRef="cancelRoom" targetRef="roomCancelled"/>
+        </bpmn:subProcess>
+      </bpmn:subProcess>
+      <bpmn:serviceTask id="chargeFee" name="Charge fee" camunda:type="external" camunda:topic="charge-fee"/>
+      <bpmn:exclusiveGateway id="paidGateway" name="Paid?" default="toNotPaid"/>
+      <bpmn:endEvent id="registered"/>
+      <bpmn:endEvent id="notPaid" name="Not paid">
+        <bpmn:cancelEventDefinition/>
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="toReserveSeat" sourceRef="registering" targetRef="reserveSeat"/>
+      <bpmn:sequenceFlow id="toHotel" sourceRef="reserveSeat" targetRef="hotel"/>
+      <bpmn:sequenceFlow id="toChargeFee" sourceRef="hotel" targetRef="chargeFee"/>
+      <bpmn:sequenceFlow id="toPaidGateway" sourceRef="chargeFee" targetRef="paidGateway"/>
+      <bpmn:sequenceFlow id="toRegistered" name="yes" sourceRef="paidGateway" targetRef="registered">
+        <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">paid = true</bpmn:conditionExpression>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="toNotPaid" sourceRef="paidGateway" targetRef="notPaid"/>
+      <bpmn:association id="undoSeatHandler" associationDirection="One" sourceRef="undoSeat" targetRef="releaseSeat"/>
+    </bpmn:transaction>
+    <bpmn:boundaryEvent id="cancelled" name="Registration cancelled" attachedToRef="register">
+      <bpmn:cancelEventDefinition/>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="tellAttendee" name="Tell attendee" camunda:candidateGroups="registrations"/>
+    <bpmn:endEvent id="done" name="Registered"/>
+    <bpmn:endEvent id="notRegistered" name="Not registered"/>
+    <bpmn:sequenceFlow id="toRegister" sourceRef="received" targetRef="register"/>
+    <bpmn:sequenceFlow id="toDone" sourceRef="register" targetRef="done"/>
+    <bpmn:sequenceFlow id="toTellAttendee" sourceRef="cancelled" targetRef="tellAttendee"/>
+    <bpmn:sequenceFlow id="toNotRegistered" sourceRef="tellAttendee" targetRef="notRegistered"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="conference-registration-diagram">
+    <bpmndi:BPMNPlane id="conference-registration-plane" bpmnElement="conference-registration">
+      <bpmndi:BPMNShape id="received_di" bpmnElement="received">
+        <dc:Bounds x="80" y="382" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="register_di" bpmnElement="register" isExpanded="true">
+        <dc:Bounds x="186" y="80" width="1224" height="640"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="registering_di" bpmnElement="registering">
+        <dc:Bounds x="226" y="312" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="reserveSeat_di" bpmnElement="reserveSeat">
+        <dc:Bounds x="332" y="290" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="undoSeat_di" bpmnElement="undoSeat">
+        <dc:Bounds x="364" y="352" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="releaseSeat_di" bpmnElement="releaseSeat">
+        <dc:Bounds x="688" y="600" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="hotel_di" bpmnElement="hotel" isExpanded="true">
+        <dc:Bounds x="502" y="120" width="472" height="420"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="booking_di" bpmnElement="booking">
+        <dc:Bounds x="542" y="182" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="reserveRoom_di" bpmnElement="reserveRoom">
+        <dc:Bounds x="648" y="160" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="roomReserved_di" bpmnElement="roomReserved">
+        <dc:Bounds x="818" y="182" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="cancelHotel_di" bpmnElement="cancelHotel" isExpanded="true">
+        <dc:Bounds x="542" y="300" width="392" height="200"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="compensatingHotel_di" bpmnElement="compensatingHotel">
+        <dc:Bounds x="582" y="362" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="cancelRoom_di" bpmnElement="cancelRoom">
+        <dc:Bounds x="688" y="340" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="roomCancelled_di" bpmnElement="roomCancelled">
+        <dc:Bounds x="858" y="362" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="chargeFee_di" bpmnElement="chargeFee">
+        <dc:Bounds x="1044" y="290" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="paidGateway_di" bpmnElement="paidGateway" isMarkerVisible="true">
+        <dc:Bounds x="1214" y="305" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="registered_di" bpmnElement="registered">
+        <dc:Bounds x="1334" y="264" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="notPaid_di" bpmnElement="notPaid">
+        <dc:Bounds x="1334" y="360" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="cancelled_di" bpmnElement="cancelled">
+        <dc:Bounds x="780" y="702" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="tellAttendee_di" bpmnElement="tellAttendee">
+        <dc:Bounds x="1480" y="780" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="done_di" bpmnElement="done">
+        <dc:Bounds x="1512" y="382" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="notRegistered_di" bpmnElement="notRegistered">
+        <dc:Bounds x="1650" y="802" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="toRegister_di" bpmnElement="toRegister">
+        <di:waypoint x="116" y="400"/>
+        <di:waypoint x="186" y="400"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toReserveSeat_di" bpmnElement="toReserveSeat">
+        <di:waypoint x="262" y="330"/>
+        <di:waypoint x="332" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="undoSeatHandler_di" bpmnElement="undoSeatHandler">
+        <di:waypoint x="382" y="388"/>
+        <di:waypoint x="382" y="640"/>
+        <di:waypoint x="688" y="640"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toHotel_di" bpmnElement="toHotel">
+        <di:waypoint x="432" y="330"/>
+        <di:waypoint x="502" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toReserveRoom_di" bpmnElement="toReserveRoom">
+        <di:waypoint x="578" y="200"/>
+        <di:waypoint x="648" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toRoomReserved_di" bpmnElement="toRoomReserved">
+        <di:waypoint x="748" y="200"/>
+        <di:waypoint x="818" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toCancelRoom_di" bpmnElement="toCancelRoom">
+        <di:waypoint x="618" y="380"/>
+        <di:waypoint x="688" y="380"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toRoomCancelled_di" bpmnElement="toRoomCancelled">
+        <di:waypoint x="788" y="380"/>
+        <di:waypoint x="858" y="380"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toChargeFee_di" bpmnElement="toChargeFee">
+        <di:waypoint x="974" y="330"/>
+        <di:waypoint x="1044" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toPaidGateway_di" bpmnElement="toPaidGateway">
+        <di:waypoint x="1144" y="330"/>
+        <di:waypoint x="1214" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toRegistered_di" bpmnElement="toRegistered">
+        <di:waypoint x="1239" y="305"/>
+        <di:waypoint x="1239" y="282"/>
+        <di:waypoint x="1334" y="282"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toNotPaid_di" bpmnElement="toNotPaid">
+        <di:waypoint x="1239" y="355"/>
+        <di:waypoint x="1239" y="378"/>
+        <di:waypoint x="1334" y="378"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toDone_di" bpmnElement="toDone">
+        <di:waypoint x="1410" y="400"/>
+        <di:waypoint x="1512" y="400"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toTellAttendee_di" bpmnElement="toTellAttendee">
+        <di:waypoint x="798" y="738"/>
+        <di:waypoint x="798" y="820"/>
+        <di:waypoint x="1480" y="820"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toNotRegistered_di" bpmnElement="toNotRegistered">
+        <di:waypoint x="1580" y="820"/>
+        <di:waypoint x="1650" y="820"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -326,6 +326,7 @@
 		07FA1FC571B99B65CA32CD45 /* WFExternalTaskTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFExternalTaskTests.inc; sourceTree = "<group>"; };
 		08C32B435BCEC2F67BFB8754 /* WKDEditor.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDEditor.m; sourceTree = "<group>"; };
 		09C94C2B2CF68470F191FFF5 /* WFStore.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WFStore.h; sourceTree = "<group>"; };
+		0AD997F7862952BEBEAF9623 /* WorkflowKit 2.xcdatamodel */ = { isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "WorkflowKit 2.xcdatamodel"; sourceTree = "<group>"; };
 		0D1FB1C599D4D34F84B4390A /* WDOperationsWindowController.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WDOperationsWindowController.m; sourceTree = "<group>"; };
 		0D9E881A6CBBB60E5366EA0B /* GNUmakefile */ = { isa = PBXFileReference; lastKnownFileType = text; path = GNUmakefile; sourceTree = "<group>"; };
 		0DE2A8B934CE80EDBCE4F927 /* WFMultiInstanceTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFMultiInstanceTests.inc; sourceTree = "<group>"; };
@@ -392,6 +393,7 @@
 		48A161F49A9C3B5D5CDC550F /* WFMigrationTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFMigrationTests.inc; sourceTree = "<group>"; };
 		4A8866F19E8989B9F0BFC597 /* WFTaskKindsTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFTaskKindsTests.inc; sourceTree = "<group>"; };
 		4B2F821E275C5D147FEA73CF /* WFModificationTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFModificationTests.inc; sourceTree = "<group>"; };
+		4C696024AB96F35C50FE4675 /* WFTransactionTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFTransactionTests.inc; sourceTree = "<group>"; };
 		4C83306FB780A5CDBF111DB6 /* WDInterface.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WDInterface.m; sourceTree = "<group>"; };
 		549A090589F57133B293D64F /* WFTimers.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFTimers.m; sourceTree = "<group>"; };
 		5559340D0975380CE5724634 /* WKDLayout.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDLayout.m; sourceTree = "<group>"; };
@@ -493,6 +495,7 @@
 		C041313B6A2DE568592A7112 /* WKDDocument.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WKDDocument.h; sourceTree = "<group>"; };
 		C27CAE65E61048A81C943A74 /* WFHandlers.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFHandlers.m; sourceTree = "<group>"; };
 		C2C1368D9040E930B2524858 /* WKDServerProcessesController.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDServerProcessesController.m; sourceTree = "<group>"; };
+		C761F8E20A3BEA94C5966C25 /* WFStoreMigrationTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFStoreMigrationTests.inc; sourceTree = "<group>"; };
 		C95B021C2403400659F662B3 /* WFDelegation.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WFDelegation.h; sourceTree = "<group>"; };
 		CA45130A37EA2EEE31CABA0F /* ../Examples/Plugins/WFExampleDelegates.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../Examples/Plugins/WFExampleDelegates.m; sourceTree = "<group>"; };
 		CF5D7D1827B0471A570B6A4A /* WorkflowDesk.app */ = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WorkflowDesk.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -776,12 +779,14 @@
 				6A1E9AF4DEDB378BF4BB16D2 /* WFODataSupport.inc */,
 				97C333D838694B18AE80ED1F /* WFODataTests.inc */,
 				D07C8B4779BECC110E3278A7 /* WFOperationsTests.inc */,
+				C761F8E20A3BEA94C5966C25 /* WFStoreMigrationTests.inc */,
 				6BEC7F52D7040725EEB5536E /* WFSubprocessTests.inc */,
 				44A3FD1AC6AC91A463437904 /* WFTaskAssignmentTests.inc */,
 				4A8866F19E8989B9F0BFC597 /* WFTaskKindsTests.inc */,
 				E1D81AEC76F2D4CF11A1C7E6 /* WFTaskQueryTests.inc */,
 				256993C8A240F5C1E562CB7A /* WFTimerTests.inc */,
 				057B76C20B4D2BB22BE39EA4 /* WFTracingTests.inc */,
+				4C696024AB96F35C50FE4675 /* WFTransactionTests.inc */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -1967,9 +1972,10 @@
 		EBA0AA6EBDB0FF2CB12DC371 /* WorkflowKit.xcdatamodeld */ = {
 			isa = XCVersionGroup;
 			children = (
+				0AD997F7862952BEBEAF9623 /* WorkflowKit 2.xcdatamodel */,
 				0746C845740A71BBC9C7CF8D /* WorkflowKit.xcdatamodel */,
 			);
-			currentVersion = 0746C845740A71BBC9C7CF8D /* WorkflowKit.xcdatamodel */;
+			currentVersion = 0AD997F7862952BEBEAF9623 /* WorkflowKit 2.xcdatamodel */;
 			path = WorkflowKit.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;

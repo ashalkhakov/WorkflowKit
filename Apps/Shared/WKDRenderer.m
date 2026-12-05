@@ -174,6 +174,13 @@ WKDEventMarker(NSString *definition, NSRect circle, BOOL throwing)
 		              WKDP(cx - r * 0.45, cy + r * 0.15) ], throwing);
 	} else if ([definition isEqualToString:@"terminateEventDefinition"]) {
 		[[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(circle, r * 0.4, r * 0.4)] fill];
+	} else if ([definition isEqualToString:@"cancelEventDefinition"]) {
+		/* An X. */
+		double a = r * 0.45, w = r * 0.13;
+		WKDPolygon(@[ WKDP(cx - a, cy - a + w), WKDP(cx - a + w, cy - a), WKDP(cx, cy - w), WKDP(cx + a - w, cy - a),
+		              WKDP(cx + a, cy - a + w), WKDP(cx + w, cy), WKDP(cx + a, cy + a - w), WKDP(cx + a - w, cy + a),
+		              WKDP(cx, cy + w), WKDP(cx - a + w, cy + a), WKDP(cx - a, cy + a - w), WKDP(cx - w, cy) ],
+		           throwing);
 	}
 }
 

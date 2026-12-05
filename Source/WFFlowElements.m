@@ -197,6 +197,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @interface WFSubProcess ()
 @property (nonatomic, readwrite, getter=isTriggeredByEvent) BOOL triggeredByEvent;
+@property (nonatomic, readwrite, getter=isTransaction) BOOL transaction;
 @end
 
 @implementation WFEventCondition

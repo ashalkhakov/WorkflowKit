@@ -308,6 +308,38 @@
 	XCTAssertTrue([[self passed:declined engine:engine] containsObject:@"failed"]);
 }
 
+/* Paid: registered. Not paid: the transaction is cancelled, and the room
+ * (by its number, kept in the hotel's own variable) and the seat are given
+ * back, newest first, before the attendee is told. */
+- (void)testConferenceRegistration
+{
+	WFMapHandler *handler = [[WFMapHandler alloc] init];
+	[handler.results setObject:@{ @"room": @"204" } forKey:@"reserve-room"];
+	[handler.results setObject:@{ @"paid": @YES } forKey:@"charge-fee"];
+	WFProcessEngine *engine = [self engineWithHandler:handler];
+	[self deployExample:@"conference-registration" engine:engine];
+
+	NSString *paid = [self startExample:@"conference-registration" businessKey:@"R-1" variables:nil engine:engine];
+	XCTAssertTrue([self ended:paid engine:engine]);
+	XCTAssertEqualObjects([handler topicsFor:paid], (@[ @"reserve-seat", @"reserve-room", @"charge-fee" ]));
+	XCTAssertTrue([[self passed:paid engine:engine] containsObject:@"done"]);
+
+	[handler.results setObject:@{ @"paid": @NO } forKey:@"charge-fee"];
+	NSString *unpaid = [self startExample:@"conference-registration" businessKey:@"R-2" variables:nil engine:engine];
+	XCTAssertEqualObjects([handler topicsFor:unpaid],
+	                      (@[ @"reserve-seat", @"reserve-room", @"charge-fee", @"cancel-room", @"release-seat" ]));
+	for (WFServiceInvocation *invocation in handler.invocations) {
+		if ([invocation.processInstanceId isEqualToString:unpaid] && [invocation.topic isEqualToString:@"cancel-room"]) {
+			XCTAssertEqualObjects([invocation.variables objectForKey:@"room"], @"204");
+		}
+	}
+	XCTAssertNil([[engine.runtimeService variablesForProcessInstance:unpaid error:NULL] objectForKey:@"room"],
+	             @"the room is the hotel's own");
+	[self complete:@"tellAttendee" of:unpaid engine:engine variables:nil];
+	XCTAssertTrue([self ended:unpaid engine:engine]);
+	XCTAssertTrue([[self passed:unpaid engine:engine] containsObject:@"notRegistered"]);
+}
+
 /* Reminded after a week, documents in: the checks a large customer abroad
  * needs run together, and the account manager is chased after two days. */
 - (void)testCustomerOnboarding

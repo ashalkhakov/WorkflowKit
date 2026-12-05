@@ -52,6 +52,11 @@
 + (instancetype)process:(NSString *)processId;
 + (instancetype)process:(NSString *)processId name:(NSString *)name;
 
+/* Building the inside of an event subprocess, whose compensation throws
+ * compensate the scope around it and so may name its activities: they
+ * are checked when the event subprocess is added there. */
+@property (nonatomic) BOOL eventSubProcess;
+
 - (instancetype)addStart:(NSString *)elementId;
 - (instancetype)addMessageStart:(NSString *)elementId message:(NSString *)messageName;
 - (instancetype)addTimerStart:(NSString *)elementId duration:(NSTimeInterval)duration;
@@ -143,6 +148,16 @@
 - (instancetype)addSubProcess:(NSString *)elementId
                          name:(NSString *)name
                         inner:(WFProcessDefinition *)inner;
+/* A transaction subprocess. A cancel end event inside it (and only there)
+ * cancels it: what runs in it is interrupted, the activities it completed
+ * are compensated, newest first, and the path leaves through its cancel
+ * boundary event, which it must then have. */
+- (instancetype)addTransaction:(NSString *)elementId
+                          name:(NSString *)name
+                         inner:(WFProcessDefinition *)inner;
+- (instancetype)addCancelEnd:(NSString *)elementId;
+/* Always interrupting; at most one on a transaction. */
+- (instancetype)addBoundaryCancel:(NSString *)elementId onTask:(NSString *)transactionId;
 /* Calls the latest version of the process with that key; the binding,
  * inputs and outputs are set afterwards. */
 - (instancetype)addCallActivity:(NSString *)elementId
@@ -205,6 +220,13 @@
                                  onTask:(NSString *)taskId
                                 handler:(NSString *)handlerId;
 - (instancetype)addCompensationThrow:(NSString *)elementId activity:(NSString *)activityId;
+/* A compensation event subprocess's start, always interrupting. One in a
+ * subprocess (only there, and not beside a compensation boundary event on
+ * it) is its handler: compensating the completed subprocess runs it, in
+ * place of its activities' handlers, over the subprocess's variables as
+ * they were when it completed. A compensation throw in it compensates
+ * those activities. */
+- (instancetype)addCompensationStart:(NSString *)elementId;
 - (instancetype)addCompensationEnd:(NSString *)elementId activity:(NSString *)activityId;
 /* camunda:errorCodeVariable or escalationCodeVariable on a catch. */
 - (instancetype)setCodeVariable:(NSString *)name forElement:(NSString *)elementId;

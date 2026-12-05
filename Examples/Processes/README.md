@@ -118,6 +118,23 @@ are drawn by its renderer: after changing a file, run
 - An error boundary catching the BPMN error `card-declined` that a worker
   answers with.
 
+## Conference registration
+
+`conference-registration/` — a seat and a hotel room, reserved and paid
+for as one transaction.
+
+![Conference registration](../../docs/examples/conference-registration.png)
+
+- A transaction subprocess, cancelled by a cancel end event when the fee
+  is not paid: what it reserved is given back, newest first, and the path
+  leaves through its cancel boundary event to tell the attendee.
+- A compensation boundary event on the seat's reservation, with its
+  handler.
+- A subprocess compensated by its compensation event subprocess, which
+  cancels the room by the number the hotel gave: a variable of the
+  subprocess (an input parameter with no value), which the handler sees
+  as the subprocess left it.
+
 ## Customer onboarding
 
 `customer-onboarding/` — wait for documents, then check what the customer

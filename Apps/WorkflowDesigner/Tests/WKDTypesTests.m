@@ -39,6 +39,66 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	XCTAssertFalse([WKDTitles([editor typesFor:@"late"]) containsObject:@"End Event"]);
 }
 
+- (void)testACancelEndEventIsOnlyInATransaction
+{
+	XCTAssertFalse([WKDTitles([[self modeller] typesFor:@"shipEnd"]) containsObject:@"Cancel End Event"],
+	               @"a plain subprocess is not canceled");
+	NSString *xml = [[WKDModellerFile stringByReplacingOccurrencesOfString:@"<bpmn:subProcess id=\"ship\""
+	                                                            withString:@"<bpmn:transaction id=\"ship\""]
+		stringByReplacingOccurrencesOfString:@"</bpmn:subProcess>" withString:@"</bpmn:transaction>"];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(xml) undoManager:nil];
+	XCTAssertTrue([WKDTitles([editor typesFor:@"shipEnd"]) containsObject:@"Cancel End Event"]);
+	XCTAssertFalse([WKDTitles([editor typesFor:@"refused"]) containsObject:@"Cancel End Event"],
+	               @"nor is the process");
+	XCTAssertFalse([WKDTitles([editor typesFor:@"late"]) containsObject:@"Cancel Boundary Event"],
+	               @"only on a transaction");
+	NSString *reason = nil;
+	XCTAssertTrue([editor changeType:@"shipEnd" to:[WKDNodeType type:@"endEvent"
+	                                               eventDefinition:@"cancelEventDefinition" title:nil]
+	                           error:&reason], @"%@", reason);
+	XCTAssertEqualObjects([editor.diagram shapeWithId:@"shipEnd"].eventDefinition, @"cancelEventDefinition");
+}
+
+/* An event subprocess in the subprocess ship (undoShip) and one in the
+ * process (onSignal), each with a none start. */
+- (WKDEditor *)withEventSubProcesses
+{
+	NSString *xml = [[[WKDModellerFile stringByReplacingOccurrencesOfString:@"</bpmn:subProcess>"
+		withString:@"<bpmn:subProcess id=\"undoShip\" triggeredByEvent=\"true\">"
+		           @"<bpmn:startEvent id=\"undoStart\"/></bpmn:subProcess></bpmn:subProcess>"
+		           @"<bpmn:subProcess id=\"onSignal\" triggeredByEvent=\"true\">"
+		           @"<bpmn:startEvent id=\"signalStart\"/></bpmn:subProcess>"]
+		stringByReplacingOccurrencesOfString:@"<bpmndi:BPMNShape id=\"shipStart_di\""
+		withString:@"<bpmndi:BPMNShape id=\"undoShip_di\" bpmnElement=\"undoShip\" isExpanded=\"true\">"
+		           @"<dc:Bounds x=\"490\" y=\"150\" width=\"120\" height=\"60\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"undoStart_di\" bpmnElement=\"undoStart\">"
+		           @"<dc:Bounds x=\"500\" y=\"162\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"onSignal_di\" bpmnElement=\"onSignal\" isExpanded=\"true\">"
+		           @"<dc:Bounds x=\"470\" y=\"260\" width=\"120\" height=\"60\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"signalStart_di\" bpmnElement=\"signalStart\">"
+		           @"<dc:Bounds x=\"480\" y=\"272\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"shipStart_di\""]
+		self];
+	return [[WKDEditor alloc] initWithDocument:WKDParse(xml) undoManager:nil];
+}
+
+- (void)testACompensationStartIsOnlyInASubprocessEventSubprocess
+{
+	WKDEditor *editor = [self withEventSubProcesses];
+	XCTAssertEqualObjects([editor.diagram shapeWithId:@"undoStart"].parent.elementId, @"undoShip");
+	XCTAssertTrue([WKDTitles([editor typesFor:@"undoStart"]) containsObject:@"Compensation Start Event"]);
+	NSArray *process = WKDTitles([editor typesFor:@"signalStart"]);
+	XCTAssertTrue([process containsObject:@"Error Start Event"], @"it is an event subprocess");
+	XCTAssertFalse([process containsObject:@"Compensation Start Event"], @"but the process is not compensated");
+	XCTAssertFalse([WKDTitles([editor typesFor:@"shipStart"]) containsObject:@"Compensation Start Event"],
+	               @"nor does a subprocess start on it");
+	NSString *reason = nil;
+	XCTAssertTrue([editor changeType:@"undoStart" to:[WKDNodeType type:@"startEvent"
+	                                                   eventDefinition:@"compensateEventDefinition" title:nil]
+	                           error:&reason], @"%@", reason);
+	XCTAssertEqualObjects([editor.diagram shapeWithId:@"undoStart"].eventDefinition, @"compensateEventDefinition");
+}
+
 - (void)testATaskBecomesAnother
 {
 	WKDEditor *editor = [self modeller];

@@ -52,6 +52,7 @@
 
 @interface WFSubProcess (WFBuilderAccess)
 - (void)setTriggeredByEvent:(BOOL)triggeredByEvent;
+- (void)setTransaction:(BOOL)transaction;
 @end
 
 @interface WFCallActivity (WFBuilderAccess)
@@ -675,6 +676,29 @@
 	return [self addNode:node];
 }
 
+- (instancetype)addTransaction:(NSString *)elementId
+                          name:(NSString *)name
+                         inner:(WFProcessDefinition *)inner
+{
+	WFSubProcess *node = [[WFSubProcess alloc] initWithElementId:elementId
+	                                                        name:name
+	                                            innerDefinition:inner];
+	[node setTransaction:YES];
+	return [self addNode:node];
+}
+
+- (instancetype)addCancelEnd:(NSString *)elementId
+{
+	return [self addEvent:elementId kind:WFEventKindEnd trigger:WFEventTriggerCancel
+	          messageName:nil timer:nil attachedToId:nil errorRef:nil interrupting:YES];
+}
+
+- (instancetype)addBoundaryCancel:(NSString *)elementId onTask:(NSString *)transactionId
+{
+	return [self addEvent:elementId kind:WFEventKindBoundary trigger:WFEventTriggerCancel
+	          messageName:nil timer:nil attachedToId:transactionId errorRef:nil interrupting:YES];
+}
+
 - (instancetype)addCallActivity:(NSString *)elementId
                   calledElement:(NSString *)processKey
 {
@@ -867,6 +891,12 @@
 {
 	return [self addEvent:elementId kind:WFEventKindIntermediateThrow trigger:WFEventTriggerCompensation
 	          messageName:activityId timer:nil attachedToId:nil errorRef:nil interrupting:YES];
+}
+
+- (instancetype)addCompensationStart:(NSString *)elementId
+{
+	return [self addEvent:elementId kind:WFEventKindStart trigger:WFEventTriggerCompensation
+	          messageName:nil timer:nil attachedToId:nil errorRef:nil interrupting:YES];
 }
 
 - (instancetype)addCompensationEnd:(NSString *)elementId activity:(NSString *)activityId
@@ -1165,12 +1195,59 @@
 - (BOOL)validateSubProcess:(WFSubProcess *)node error:(NSError **)error
 {
 	WFEvent *start = [node.innerDefinition startEvent];
+	BOOL cancels = NO;
+	for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
+		if ([inner isKindOfClass:[WFEvent class]] && [(WFEvent *)inner kind] == WFEventKindEnd
+		    && [(WFEvent *)inner trigger] == WFEventTriggerCancel) {
+			cancels = YES;
+		}
+	}
+	if (cancels && !node.isTransaction) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a cancel end event can only be in a transaction", node.elementId]];
+	}
+	if (cancels && [[self cancelBoundariesOn:node.elementId] count] == 0) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a transaction with a cancel end event needs a cancel boundary event", node.elementId]];
+	}
 	if (!node.isTriggeredByEvent) {
 		if (start.trigger != WFEventTriggerNone) {
 			return [self fail:error message:[NSString stringWithFormat:
 				@"%@: an embedded subprocess starts from a none start event", node.elementId]];
 		}
+		NSUInteger handlers = 0;
+		for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
+			if ([inner isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)inner isTriggeredByEvent]
+			    && [[(WFSubProcess *)inner innerDefinition] startEvent].trigger == WFEventTriggerCompensation) {
+				handlers += 1;
+			}
+		}
+		if (handlers > 1) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a subprocess has at most one compensation event subprocess", node.elementId]];
+		}
+		if (handlers == 1) {
+			for (WFFlowNode *other in [self.nodes allValues]) {
+				WFEvent *event = [other isKindOfClass:[WFEvent class]] ? (WFEvent *)other : nil;
+				if (event.kind == WFEventKindBoundary && event.trigger == WFEventTriggerCompensation
+				    && [event.attachedToId isEqualToString:node.elementId]) {
+					return [self fail:error message:[NSString stringWithFormat:
+						@"%@: a subprocess is compensated by its compensation event subprocess or by a compensation boundary event, not both",
+						node.elementId]];
+				}
+			}
+		}
 		return YES;
+	}
+	/* Its compensation throws compensate this scope's activities, or its
+	 * own. */
+	for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
+		NSString *target = [inner isKindOfClass:[WFEvent class]]
+			&& [(WFEvent *)inner trigger] == WFEventTriggerCompensation ? [(WFEvent *)inner activityRef] : nil;
+		if (target != nil && [node.innerDefinition nodeWithId:target] == nil && [self.nodes objectForKey:target] == nil) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@ compensates %@, which is not in its scope", inner.elementId, target]];
+		}
 	}
 	if ([node.incomingFlowIds count] > 0 || [node.outgoingFlowIds count] > 0) {
 		return [self fail:error message:[NSString stringWithFormat:
@@ -1182,16 +1259,34 @@
 	}
 	if (start.trigger != WFEventTriggerMessage && start.trigger != WFEventTriggerTimer
 	    && start.trigger != WFEventTriggerSignal && start.trigger != WFEventTriggerError
-	    && start.trigger != WFEventTriggerEscalation && start.trigger != WFEventTriggerConditional) {
+	    && start.trigger != WFEventTriggerEscalation && start.trigger != WFEventTriggerConditional
+	    && start.trigger != WFEventTriggerCompensation) {
 		return [self fail:error message:[NSString stringWithFormat:
-			@"%@: an event subprocess starts from a message, timer, signal, error, escalation or conditional start event",
+			@"%@: an event subprocess starts from a message, timer, signal, error, escalation, conditional or compensation start event",
 			node.elementId]];
+	}
+	if (start.trigger == WFEventTriggerCompensation && !start.isInterrupting) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a compensation start event always interrupts", node.elementId]];
 	}
 	if (start.trigger == WFEventTriggerError && !start.isInterrupting) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: an error start event always interrupts", node.elementId]];
 	}
 	return YES;
+}
+
+- (NSArray<WFEvent *> *)cancelBoundariesOn:(NSString *)activityId
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		WFEvent *event = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
+		if (event.kind == WFEventKindBoundary && event.trigger == WFEventTriggerCancel
+		    && [event.attachedToId isEqualToString:activityId]) {
+			[found addObject:event];
+		}
+	}
+	return found;
 }
 
 - (BOOL)validateMultiInstance:(WFFlowNode *)node error:(NSError **)error
@@ -1365,6 +1460,17 @@
 						@"boundary %@ needs a task, subprocess or call activity host",
 						node.elementId]];
 			}
+			if (boundary.trigger == WFEventTriggerCancel
+			    && (![host isKindOfClass:[WFSubProcess class]] || ![(WFSubProcess *)host isTransaction])) {
+				return [self fail:error message:[NSString stringWithFormat:
+					@"cancel boundary %@ can only be on a transaction", node.elementId]];
+			}
+			if (boundary.trigger == WFEventTriggerCancel
+			    && (!boundary.isInterrupting || [[self cancelBoundariesOn:host.elementId] count] > 1)) {
+				return [self fail:error message:[NSString stringWithFormat:
+					@"cancel boundary %@ always interrupts, and is the only one on %@", node.elementId,
+					host.elementId]];
+			}
 			if (boundary.trigger == WFEventTriggerCompensation) {
 				/* Its handler hangs off an association, not a flow. */
 				WFFlowNode *handler = [self.nodes objectForKey:boundary.compensationHandlerId];
@@ -1393,7 +1499,7 @@
 
 		if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node trigger] == WFEventTriggerCompensation) {
 			NSString *target = [(WFEvent *)node activityRef];
-			if (target != nil && [self.nodes objectForKey:target] == nil) {
+			if (target != nil && [self.nodes objectForKey:target] == nil && !self.eventSubProcess) {
 				return [self fail:error message:[NSString stringWithFormat:
 					@"%@ compensates %@, which is not in its scope", node.elementId, target]];
 			}

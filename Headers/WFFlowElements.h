@@ -273,6 +273,10 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
  * event -- message, timer, signal or error -- starts it while the scope
  * around it is active, interrupting that scope or running beside it. */
 @property (nonatomic, readonly, getter=isTriggeredByEvent) BOOL triggeredByEvent;
+/* A transaction subprocess: one a cancel end event inside it cancels,
+ * compensating what it completed before it leaves through its cancel
+ * boundary event. */
+@property (nonatomic, readonly, getter=isTransaction) BOOL transaction;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                  innerDefinition:(WFProcessDefinition *)innerDefinition NS_DESIGNATED_INITIALIZER;
