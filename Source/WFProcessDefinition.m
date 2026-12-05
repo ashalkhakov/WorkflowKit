@@ -29,6 +29,7 @@
 @end
 
 @interface WFTask (WFBuilderAccess)
+- (void)setInstantiate:(BOOL)instantiate;
 - (void)setDelegate:(WFDelegateReference *)delegate;
 - (void)addTaskListener:(WFListener *)listener;
 - (void)setDecisionRef:(NSString *)decisionRef;
@@ -186,6 +187,16 @@
 		if ([node isKindOfClass:[WFEvent class]]
 		    && [(WFEvent *)node kind] == WFEventKindStart) {
 			return (WFEvent *)node;
+		}
+	}
+	return nil;
+}
+
+- (WFTask *)instantiatingTask
+{
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node isInstantiate]) {
+			return (WFTask *)node;
 		}
 	}
 	return nil;
@@ -597,6 +608,15 @@
 - (instancetype)addReceiveTask:(NSString *)elementId message:(NSString *)messageName
 {
 	return [self addTask:elementId kind:WFTaskKindReceive actionKey:messageName];
+}
+
+- (instancetype)setInstantiate:(BOOL)instantiate forElement:(NSString *)elementId
+{
+	WFFlowNode *node = [self.nodes objectForKey:elementId];
+	if ([node isKindOfClass:[WFTask class]]) {
+		[(WFTask *)node setInstantiate:instantiate];
+	}
+	return self;
 }
 
 - (instancetype)addManualTask:(NSString *)elementId
@@ -1309,7 +1329,7 @@
 			@"%@: a transaction with a cancel end event needs a cancel boundary event", node.elementId]];
 	}
 	if (!node.isTriggeredByEvent) {
-		if (start.trigger != WFEventTriggerNone) {
+		if (start == nil || start.trigger != WFEventTriggerNone) {
 			return [self fail:error message:[NSString stringWithFormat:
 				@"%@: an embedded subprocess starts from a none start event", node.elementId]];
 		}
@@ -1430,6 +1450,9 @@
 	NSUInteger ends = 0;
 
 	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node isInstantiate]) {
+			starts += 1;
+		}
 		if ([node isKindOfClass:[WFEvent class]]) {
 			WFEvent *event = (WFEvent *)node;
 			if (event.kind == WFEventKindStart) {
@@ -1443,7 +1466,8 @@
 	/* With elements unread, how many starts and ends there are is not known. */
 	if ([self.unread count] == 0) {
 		if (starts != 1) {
-			valid = [self fail:error message:@"definition needs exactly one start event"];
+			valid = [self fail:error message:
+				@"definition needs exactly one start event, or one receive task that instantiates it in its place"];
 		}
 		if (ends < 1) {
 			valid = [self fail:error message:@"definition needs at least one end event"];
@@ -1547,8 +1571,15 @@
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a receive task needs its message", node.elementId]];
 	}
-	BOOL isStart = [node isKindOfClass:[WFEvent class]]
-		&& [(WFEvent *)node kind] == WFEventKindStart;
+	BOOL instantiates = [node isKindOfClass:[WFTask class]] && [(WFTask *)node isInstantiate];
+	if (instantiates && ([(WFTask *)node kind] != WFTaskKindReceive || [node.incomingFlowIds count] > 0
+	                     || node.multiInstance != nil || node.isForCompensation || node.isAsyncBefore)) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a receive task that instantiates its process has no incoming flow, loop, asyncBefore or compensation",
+			node.elementId]];
+	}
+	BOOL isStart = ([node isKindOfClass:[WFEvent class]]
+		&& [(WFEvent *)node kind] == WFEventKindStart) || instantiates;
 	BOOL isEnd = [node isKindOfClass:[WFEvent class]]
 		&& [(WFEvent *)node kind] == WFEventKindEnd;
 	BOOL isBoundary = [node isKindOfClass:[WFEvent class]]

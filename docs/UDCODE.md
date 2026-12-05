@@ -187,6 +187,8 @@ the element is:
 - **Business rule task:** Decision (decision, binding, version, result
   variable, how the result maps).
 - **Script task:** Action (`wf:action`).
+- **Receive task:** Message (the message, and whether it starts the
+  process).
 - **Call activity:** Called Process (process key, binding, version).
 - **Event:** its definition's details: a timer's kind and value; a message
   or signal by name; an error or escalation by its code; a condition. A

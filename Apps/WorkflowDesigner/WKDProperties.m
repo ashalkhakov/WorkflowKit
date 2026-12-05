@@ -1403,7 +1403,8 @@ WKDSectionsFor(WKDEditor *editor, NSString *elementId)
 			@[ WKDCallVariables(YES), WKDCallVariables(NO) ]])];
 	} else if ([type isEqualToString:@"receiveTask"]) {
 		[sections addObject:WKDMakeSection(@"Message", @[ WKDReference(@"Message", nil, @"messageRef", @"message",
-		                                                                @"name") ])];
+		                                                                @"name"),
+		                                                  WKDFlag(@"Starts the process", nil, @"instantiate", NO) ])];
 	} else if (WKDIsContainerType(type)) {
 		[sections addObject:WKDMakeSection(@"Subprocess", @[ WKDFlag(@"Event subprocess", nil, @"triggeredByEvent", NO) ])];
 	}

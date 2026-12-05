@@ -338,6 +338,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @end
 
 @interface WFTask ()
+@property (nonatomic, readwrite, getter=isInstantiate) BOOL instantiate;
 @property (nonatomic, readwrite, strong) WFDelegateReference *delegate;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *mutableTaskListeners;
 @property (nonatomic, readwrite, copy) NSString *decisionRef;

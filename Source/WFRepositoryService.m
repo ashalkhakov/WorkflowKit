@@ -462,7 +462,9 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 		}
 		record.formDocuments = documents;
 		WFEvent *start = [definition startEvent];
-		if (start.trigger == WFEventTriggerMessage) {
+		if (start == nil) {
+			record.messageStartName = [[definition instantiatingTask] messageName];
+		} else if (start.trigger == WFEventTriggerMessage) {
 			record.messageStartName = start.messageName;
 		} else if (start.trigger == WFEventTriggerSignal) {
 			record.signalStartName = start.signalName;

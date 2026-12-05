@@ -41,7 +41,12 @@
 @property (nonatomic, readonly, copy) NSArray<NSString *> *flowOrder;
 
 - (instancetype)init NS_UNAVAILABLE;
+/* Where an instance starts: the start event, or nil for a process that
+ * starts at its instantiating receive task. */
 - (WFEvent *)startEvent;
+/* The receive task with instantiate="true" the process starts at; nil
+ * for one with a start event. */
+- (WFTask *)instantiatingTask;
 - (WFFlowNode *)nodeWithId:(NSString *)elementId;
 - (WFSequenceFlow *)flowWithId:(NSString *)flowId;
 - (NSArray<WFSequenceFlow *> *)outgoingFlowsFrom:(NSString *)nodeId;
@@ -136,6 +141,8 @@
 - (instancetype)addListener:(WFListener *)listener forElement:(NSString *)elementId;
 /* Waits for the message, as a message catch event does. */
 - (instancetype)addReceiveTask:(NSString *)elementId message:(NSString *)messageName;
+/* instantiate="true": the receive task is where the process starts. */
+- (instancetype)setInstantiate:(BOOL)instantiate forElement:(NSString *)elementId;
 /* A manual task, or a plain task: the path passes through. */
 - (instancetype)addManualTask:(NSString *)elementId;
 - (instancetype)addTask:(NSString *)elementId;

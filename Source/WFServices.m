@@ -726,8 +726,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 			}
 			WFExecutionEntity *root = [command startProcessInstance:definition
 			                                            businessKey:businessKey
-			                                              variables:variables
-			                                             startEvent:[definition startEvent]];
+			                                     onMessageVariables:variables];
 			if (root == nil) {
 				return NO;
 			}

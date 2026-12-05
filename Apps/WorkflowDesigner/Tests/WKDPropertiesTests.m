@@ -291,6 +291,19 @@
 	XCTAssertNotNil(WKDChild(review, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
 }
 
+- (void)testAReceiveTaskThatStartsTheProcess
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	NSString *receive = [editor insertNodeOfType:@"receiveTask" eventDefinition:nil at:NSMakePoint(1000, 300)
+	                                       error:NULL];
+	XCTAssertNotNil(receive);
+	XCTAssertEqualObjects([self get:@"Starts the process" of:receive in:editor], @"false");
+	[self set:@"Starts the process" of:receive to:@"true" in:editor];
+	XCTAssertEqualObjects(WKDAttribute([editor elementWithId:receive], @"instantiate"), @"true");
+	[self set:@"Starts the process" of:receive to:@"false" in:editor];
+	XCTAssertNil(WKDAttribute([editor elementWithId:receive], @"instantiate"));
+}
+
 - (void)testTheProcessItself
 {
 	WKDEditor *editor = [self editorOf:WKDUndrawnFile];

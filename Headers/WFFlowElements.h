@@ -273,6 +273,11 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @property (nonatomic, readonly, copy) NSString *actionKey;
 /* The message a receive task waits for: the actionKey it was made with. */
 @property (nonatomic, readonly, copy) NSString *messageName;
+/* instantiate="true": the receive task, with no incoming flow, is where
+ * its process starts, in place of a start event. Its message starts an
+ * instance, which begins with the task done; an instance started
+ * otherwise -- by key, or by a call activity -- waits there for it. */
+@property (nonatomic, readonly, getter=isInstantiate) BOOL instantiate;
 /* A service, send or business rule task's code: camunda:class or
  * camunda:delegateExpression; nil for an external task. */
 @property (nonatomic, readonly, strong) WFDelegateReference *delegate;

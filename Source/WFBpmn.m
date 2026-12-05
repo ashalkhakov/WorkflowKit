@@ -644,6 +644,9 @@ WFCaughtCode(NSString *code)
 			tag = @"bpmn:receiveTask";
 			[attributes addObject:@[ @"messageRef",
 				[self idFor:task.messageName prefix:@"Message_" in:context.messages] ]];
+			if (task.isInstantiate) {
+				[attributes addObject:@[ @"instantiate", @"true" ]];
+			}
 		} else if (task.kind == WFTaskKindManual) {
 			tag = @"bpmn:manualTask";
 		} else if (task.kind == WFTaskKindNone) {
@@ -2388,16 +2391,19 @@ WFIsExpressionText(NSString *text)
 			[builder addBusinessRuleTask:elementId action:topic];
 		}
 	} else if ([name isEqualToString:@"receiveTask"]) {
-		if ([[self attr:@"instantiate" of:element] isEqualToString:@"true"]) {
-			[self fail:context error:WFBpmnError(
-				@"%@: a receive task cannot start a process; use a message start event", elementId)];
-			return NO;
-		}
 		NSString *messageName = [self messageNameOf:element id:elementId context:context];
 		if (messageName == nil) {
 			return NO;
 		}
 		[builder addReceiveTask:elementId message:messageName];
+		if ([[self attr:@"instantiate" of:element] isEqualToString:@"true"]) {
+			if (context.inEmbeddedSubProcess || context.inEventSubProcess) {
+				[self fail:context error:WFBpmnError(
+					@"%@: only a process's own receive task can instantiate it", elementId)];
+				return NO;
+			}
+			[builder setInstantiate:YES forElement:elementId];
+		}
 	} else if ([name isEqualToString:@"manualTask"]) {
 		[builder addManualTask:elementId];
 	} else if ([name isEqualToString:@"task"]) {

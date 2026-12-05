@@ -217,6 +217,8 @@ WFCommandError(WFErrorCode code, NSString *message)
 	NSMutableArray *_afterCommit;
 	NSError *_failure;
 	NSMutableDictionary *_definitions;
+	/* Instances a message started at an instantiating receive task. */
+	NSMutableSet *_messageStarts;
 	NSMutableDictionary *_historicVariables;
 	NSMutableDictionary *_openActivities;
 	/* Variable changes conditional events have yet to see: @[owner
@@ -235,6 +237,7 @@ WFCommandError(WFErrorCode code, NSString *message)
 		_agenda = [NSMutableArray array];
 		_afterCommit = [NSMutableArray array];
 		_definitions = [NSMutableDictionary dictionary];
+		_messageStarts = [NSMutableSet set];
 		_historicVariables = [NSMutableDictionary dictionary];
 		_openActivities = [NSMutableDictionary dictionary];
 		_watchedDefinitions = [NSMutableDictionary dictionary];
@@ -478,7 +481,7 @@ WFGone(NSManagedObject *object)
                                  startEvent:(WFEvent *)startEvent
                              superExecution:(WFExecutionEntity *)superExecution
 {
-	WFEvent *start = startEvent ?: [definition startEvent];
+	WFFlowNode *start = startEvent ?: [definition startEvent] ?: [definition instantiatingTask];
 	if (start == nil) {
 		[self fail:WFCommandError(WFErrorInvalidDefinition,
 			@"the definition has no start event")];
@@ -526,6 +529,18 @@ WFGone(NSManagedObject *object)
 			[self enter:start execution:root];
 		}
 	}];
+	return root;
+}
+
+- (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
+                                businessKey:(NSString *)businessKey
+                         onMessageVariables:(NSDictionary *)variables
+{
+	WFExecutionEntity *root = [self startProcessInstance:definition businessKey:businessKey variables:variables
+	                                          startEvent:[definition startEvent]];
+	if (root != nil && [definition startEvent] == nil) {
+		[_messageStarts addObject:root.processInstanceId];
+	}
 	return root;
 }
 
@@ -3680,6 +3695,12 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 		return;
 	}
 	if (task.kind == WFTaskKindReceive) {
+		if (task.isInstantiate && [_messageStarts containsObject:execution.processInstanceId]) {
+			/* Its message started the instance: it has come. */
+			[_messageStarts removeObject:execution.processInstanceId];
+			[self completeActivity:execution];
+			return;
+		}
 		[self subscribe:execution message:task.messageName activity:task.elementId];
 		return;
 	}
