@@ -29,3 +29,4 @@ released engine has used is a new version, never an edit of an old one:
 |---|---|
 | 1 | the model as first released |
 | 2 | event scopes: `WFExecution.eventScopes`/`eventScopeParent`, `WFEventSubscription.configuration` |
+| 3 | version tags: `WFDefinitionRecord.versionTag` |

@@ -462,7 +462,8 @@ WKDImplementationProperties(void)
 static NSArray *
 WKDBindingChoice(void)
 {
-	return @[ @[ @"", @"deployment", @"version" ], @[ @"Latest", @"Same deployment", @"Version" ] ];
+	return @[ @[ @"", @"deployment", @"version", @"versionTag" ],
+	          @[ @"Latest", @"Same deployment", @"Version", @"Version tag" ] ];
 }
 
 static NSArray *
@@ -478,6 +479,7 @@ WKDBusinessRuleProperties(void)
 	return @[ WKDCamunda(@"Decision", @"decisionRef"), edit,
 	          WKDChoice(WKDCamunda(@"Binding", @"decisionRefBinding"), binding[0], binding[1]),
 	          WKDCamunda(@"Version", @"decisionRefVersion"),
+	          WKDCamunda(@"Version tag", @"decisionRefVersionTag"),
 	          WKDCamunda(@"Result variable", @"resultVariable"),
 	          WKDChoice(WKDCamunda(@"Map result", @"mapDecisionResult"),
 	                    @[ @"", @"singleResult", @"singleEntry", @"collectEntries" ],
@@ -488,9 +490,15 @@ static NSArray *
 WKDCallActivityProperties(void)
 {
 	NSArray *binding = WKDBindingChoice();
-	return @[ WKDPlain(@"Called process", @"calledElement"),
+	WKDProperty *called = WKDPlain(@"Called process", @"calledElement");
+	called.placeholder = @"A process key, or ${expression}";
+	WKDProperty *mapping = WKDCamunda(@"Mapping delegate", @"variableMappingDelegateExpression");
+	mapping.placeholder = @"${mapper}";
+	return @[ called,
 	          WKDChoice(WKDCamunda(@"Binding", @"calledElementBinding"), binding[0], binding[1]),
-	          WKDCamunda(@"Version", @"calledElementVersion") ];
+	          WKDCamunda(@"Version", @"calledElementVersion"),
+	          WKDCamunda(@"Version tag", @"calledElementVersionTag"),
+	          WKDCamunda(@"Mapping class", @"variableMappingClass"), mapping ];
 }
 
 static WKDProperty *
@@ -695,6 +703,7 @@ WKDProcessSections(void)
 	groups.placeholder = @"Anyone may start it";
 	return @[ WKDMakeSection(@"Process", @[ WKDIdProperty(), WKDPlain(@"Name", @"name"),
 	                                        WKDFlag(@"Executable", nil, @"isExecutable", NO),
+	                                        WKDCamunda(@"Version tag", @"versionTag"),
 	                                        WKDDocumentation() ]),
 	          WKDMakeSection(@"Starting", @[ groups, WKDCamunda(@"Starter users", @"candidateStarterUsers") ]),
 	          WKDMakeSection(@"Running", @[ WKDCamunda(@"History days", @"historyTimeToLive"),
@@ -953,26 +962,36 @@ WKDListeners(BOOL task, NSArray *events)
 	return table;
 }
 
-/* A call activity's camunda:in or camunda:out: a variable by name, every
- * variable, or the business key passed on. */
+/* A call activity's camunda:in or camunda:out: a variable by name, an
+ * expression's value (sourceExpression), every variable, or the business
+ * key passed on; read from the activity's own variables or all it sees
+ * (local), or set on it or where the variable is. */
 static WKDProperty *
 WKDCallVariables(BOOL inputs)
 {
 	NSString *local = inputs ? @"in" : @"out";
-	NSArray *kinds = inputs ? @[ @"variable", @"all", @"businessKey" ] : @[ @"variable", @"all" ];
-	NSArray *kindTitles = inputs ? @[ @"Variable", @"All", @"Business key" ] : @[ @"Variable", @"All" ];
+	NSArray *kinds = inputs ? @[ @"variable", @"expression", @"all", @"businessKey" ]
+		: @[ @"variable", @"expression", @"all" ];
+	NSArray *kindTitles = inputs ? @[ @"Variable", @"Expression", @"All", @"Business key" ]
+		: @[ @"Variable", @"Expression", @"All" ];
 	WKDEntries entries = ^NSArray *(NSXMLElement *element) {
 		NSXMLElement *extensions = WKDExtensions(element);
 		return extensions != nil ? WKDChildren(extensions, WKDCamundaNamespace, local) : @[];
 	};
 	WKDReadRow read = ^NSArray *(NSXMLElement *mapping, NSXMLDocument *document) {
+		NSString *scope = [WKDAttribute(mapping, @"local") isEqualToString:@"true"] ? @"local" : @"";
 		if (WKDAttribute(mapping, @"businessKey") != nil) {
-			return @[ @"businessKey", @"", @"" ];
+			return @[ @"businessKey", @"", @"", @"" ];
 		}
 		if ([WKDAttribute(mapping, @"variables") isEqualToString:@"all"]) {
-			return @[ @"all", @"", @"" ];
+			return @[ @"all", @"", @"", scope ];
 		}
-		return @[ @"variable", WKDAttribute(mapping, @"source") ?: @"", WKDAttribute(mapping, @"target") ?: @"" ];
+		if (WKDAttribute(mapping, @"sourceExpression") != nil) {
+			return @[ @"expression", WKDAttribute(mapping, @"sourceExpression"),
+			          WKDAttribute(mapping, @"target") ?: @"", scope ];
+		}
+		return @[ @"variable", WKDAttribute(mapping, @"source") ?: @"", WKDAttribute(mapping, @"target") ?: @"",
+		          scope ];
 	};
 	WKDWriteRow write = ^(NSXMLElement *mapping, NSArray *values, NSXMLDocument *document) {
 		for (NSString *attribute in @[ @"source", @"target", @"variables", @"businessKey", @"sourceExpression", @"local" ]) {
@@ -980,19 +999,25 @@ WKDCallVariables(BOOL inputs)
 		}
 		if ([values[0] isEqualToString:@"businessKey"]) {
 			WKDSetAttribute(mapping, @"businessKey", @"#{execution.processBusinessKey}");
-		} else if ([values[0] isEqualToString:@"all"]) {
+			return;
+		}
+		if ([values[0] isEqualToString:@"all"]) {
 			WKDSetAttribute(mapping, @"variables", @"all");
 		} else {
-			WKDSetAttribute(mapping, @"source", [values[1] length] > 0 ? values[1] : nil);
+			WKDSetAttribute(mapping, [values[0] isEqualToString:@"expression"] ? @"sourceExpression" : @"source",
+			                [values[1] length] > 0 ? values[1] : nil);
 			WKDSetAttribute(mapping, @"target", [values[2] length] > 0 ? values[2] : nil);
 		}
+		WKDSetAttribute(mapping, @"local", [values[3] isEqualToString:@"local"] ? @"true" : nil);
 	};
 	WKDMakeEntry make = ^NSXMLElement *(NSXMLElement *element, NSXMLDocument *document) {
 		return WKDAppendCamunda(document, WKDEnsureChild(document, element, WKDBpmnNamespace, @"extensionElements"), local);
 	};
 	WKDProperty *table = WKDTable(inputs ? @"Passed in" : @"Passed back",
-		@[ WKDChoiceColumn(@"What", kinds, kindTitles, 1.35), WKDTextColumn(@"From", 1), WKDTextColumn(@"To", 1) ],
-		@[ @"variable", @"", @"" ], entries, read, write, make,
+		@[ WKDChoiceColumn(@"What", kinds, kindTitles, 1.35), WKDTextColumn(@"From", 1), WKDTextColumn(@"To", 1),
+		   WKDChoiceColumn(inputs ? @"Reads" : @"Sets", @[ @"", @"local" ],
+		                   inputs ? @[ @"All it sees", @"Its own" ] : @[ @"Where it is", @"Its own" ], 1.1) ],
+		@[ @"variable", @"", @"", @"" ], entries, read, write, make,
 		^(NSXMLElement *element) {
 			WKDTidyExtensions(element, nil);
 		});

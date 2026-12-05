@@ -132,6 +132,43 @@ static NSMutableArray *WFTestEntries;
 
 @end
 
+@implementation WFRecordingVariableMapping
+
+static BOOL
+WFRefuses(WFDelegateExecution *execution, NSError **error)
+{
+	if ([execution variableNamed:@"refuse"] == nil) {
+		return NO;
+	}
+	if (error != NULL) {
+		*error = [NSError errorWithDomain:@"test" code:1 userInfo:@{ NSLocalizedDescriptionKey: @"refused" }];
+	}
+	return YES;
+}
+
+- (NSDictionary *)inputVariables:(NSDictionary *)inputs
+                     fromCalling:(WFDelegateExecution *)execution
+                           error:(NSError **)error
+{
+	if (WFRefuses(execution, error)) {
+		return nil;
+	}
+	NSMutableDictionary *variables = [inputs mutableCopy];
+	[variables setObject:[NSNumber numberWithUnsignedInteger:[inputs count]] forKey:@"mappedIn"];
+	[variables setObject:execution.activityId forKey:@"caller"];
+	return variables;
+}
+
+- (BOOL)outputVariables:(NSDictionary *)calledVariables
+              toCalling:(WFDelegateExecution *)execution
+                  error:(NSError **)error
+{
+	return [execution setVariable:@"mappedOut" value:[calledVariables objectForKey:@"verdict"] ?: [NSNull null]
+	                        error:error];
+}
+
+@end
+
 @implementation WFFailingDelegate
 
 - (BOOL)executeWithExecution:(WFDelegateExecution *)execution error:(NSError **)error

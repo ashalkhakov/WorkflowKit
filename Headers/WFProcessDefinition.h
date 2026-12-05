@@ -20,6 +20,10 @@
 /* camunda:historyTimeToLive, in days: how long history of an ended
  * instance is kept. nil keeps it. */
 @property (nonatomic, readonly, strong) NSNumber *historyTimeToLive;
+/* camunda:versionTag on the process: a release's name for this version,
+ * which a call activity's versionTag binding picks it by. nil when not
+ * set. */
+@property (nonatomic, readonly, copy) NSString *versionTag;
 /* Who may start it: camunda:candidateStarterUsers and
  * camunda:candidateStarterGroups (a group, or name:value, a claim: see
  * WFIdentity.h). Anyone, when it names none. */
@@ -108,6 +112,15 @@
 - (instancetype)setDecisionBinding:(WFCalledElementBinding)binding
                            version:(NSInteger)version
                         forElement:(NSString *)elementId;
+/* The versionTag binding: the latest version of the decision carrying the
+ * tag. */
+- (instancetype)setDecisionVersionTag:(NSString *)versionTag forElement:(NSString *)elementId;
+/* A business rule task whose decision's key is an expression's value,
+ * evaluated as the task is entered. */
+- (instancetype)addBusinessRuleTask:(NSString *)elementId
+                 decisionExpression:(WFFeelExpression *)decisionRef
+                     resultVariable:(NSString *)resultVariable
+                            mapping:(WFDecisionResultMapping)mapping;
 /* A service task running code the host brings: see WFDelegation.h. */
 - (instancetype)addServiceTask:(NSString *)elementId delegate:(WFDelegateReference *)delegate;
 /* The code a service, send or business rule task runs instead of being an
@@ -166,8 +179,17 @@
 - (instancetype)setBinding:(WFCalledElementBinding)binding
                    version:(NSInteger)version
                 forElement:(NSString *)elementId;
+/* A call activity whose process key is an expression's value, evaluated
+ * as the activity is entered. */
+- (instancetype)addCallActivity:(NSString *)elementId
+        calledElementExpression:(WFFeelExpression *)processKey;
+/* The versionTag binding: the latest version of the called process
+ * carrying the tag. */
+- (instancetype)setVersionTag:(NSString *)versionTag forElement:(NSString *)elementId;
 - (instancetype)addInput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
 - (instancetype)addOutput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
+/* A WFVariableMappingDelegate for the call activity (WFDelegation.h). */
+- (instancetype)setVariableMapping:(WFDelegateReference *)delegate forElement:(NSString *)elementId;
 /* An event subprocess: inner's start event is its trigger. It takes no
  * sequence flows. */
 - (instancetype)addEventSubProcess:(NSString *)elementId
@@ -266,6 +288,8 @@
 /* Process-level settings. */
 - (instancetype)setDefaultTaskPriority:(NSInteger)priority;
 - (instancetype)setHistoryTimeToLive:(NSInteger)days;
+/* camunda:versionTag on the process. */
+- (instancetype)setProcessVersionTag:(NSString *)versionTag;
 - (instancetype)setCandidateStarterUsers:(NSArray<NSString *> *)users groups:(NSArray<NSString *> *)groups;
 /* Names a node or a sequence flow already added. */
 - (instancetype)setName:(NSString *)name forElement:(NSString *)elementId;

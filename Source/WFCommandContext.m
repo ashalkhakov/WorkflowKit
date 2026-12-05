@@ -1947,15 +1947,43 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 
 #pragma mark - Call activities
 
+/* A key that is literal, or an expression's value over the path's
+ * variables: nil, with the command failed, when that is not text. */
+- (NSString *)keyFrom:(NSString *)literal
+           expression:(WFFeelExpression *)expression
+                   of:(NSString *)activityId
+                 what:(NSString *)what
+            execution:(WFExecutionEntity *)execution
+{
+	if (expression == nil) {
+		return literal;
+	}
+	id value = [expression valueWithVariables:[self visibleVariables:execution]];
+	if ([value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0) {
+		return value;
+	}
+	[self fail:WFCommandError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+		@"%@: %@ is %@, not the key of a %@", activityId, [expression expressionString],
+		value == [NSNull null] ? @"null" : value, what])];
+	return nil;
+}
+
 /* The version of the called process the activity's binding picks. */
 - (WFProcessDefinition *)calledDefinition:(WFCallActivity *)call
                                 execution:(WFExecutionEntity *)execution
 {
 	WFRepositoryService *repository = self.engine.repositoryService;
-	NSString *key = call.calledElement;
+	NSString *key = [self keyFrom:call.calledElement expression:call.calledElementExpression
+	                           of:call.elementId what:@"process" execution:execution];
+	if (key == nil) {
+		return nil;
+	}
 	NSError *error = nil;
 	WFProcessDefinition *called = nil;
 	switch (call.binding) {
+	case WFCalledElementBindingVersionTag:
+		called = [repository definitionForKey:key versionTag:call.calledElementVersionTag error:&error];
+		break;
 	case WFCalledElementBindingLatest:
 		called = [repository latestDefinitionForKey:key error:&error];
 		break;
@@ -1986,18 +2014,48 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	return called;
 }
 
-/* The mappings applied to the variables on one side of the call. */
-- (NSDictionary *)map:(NSArray<WFVariableMapping *> *)mappings from:(NSDictionary *)variables
+/* One mapping applied to the variables it reads. */
+static void
+WFApplyMapping(WFVariableMapping *mapping, NSDictionary *variables, NSMutableDictionary *result)
+{
+	if (mapping.isAllVariables) {
+		[result addEntriesFromDictionary:variables];
+	} else if (mapping.sourceExpression != nil) {
+		[result setObject:[mapping.sourceExpression valueWithVariables:variables] forKey:mapping.target];
+	} else if (!mapping.isBusinessKey) {
+		/* A source that does not exist passes null, as the reference
+		 * does. */
+		[result setObject:[variables objectForKey:mapping.source] ?: [NSNull null]
+		           forKey:mapping.target];
+	}
+}
+
+/* What the inputs pass to the called instance: a local one reads the
+ * activity's own variables, the others every variable visible there. */
+- (NSDictionary *)inputsOf:(WFCallActivity *)call execution:(WFExecutionEntity *)execution
+{
+	NSDictionary *visible = [self visibleVariables:execution];
+	NSMutableDictionary *local = [NSMutableDictionary dictionary];
+	for (WFVariableEntity *variable in execution.variables) {
+		if (![variable isDeleted]) {
+			[local setObject:[variable wf_value] ?: [NSNull null] forKey:variable.name];
+		}
+	}
+	NSMutableDictionary *result = [NSMutableDictionary dictionary];
+	for (WFVariableMapping *mapping in call.inputs) {
+		WFApplyMapping(mapping, mapping.isLocal ? local : visible, result);
+	}
+	return result;
+}
+
+/* What the outputs bring back from the called instance's variables: the
+ * local ones' and the others', set as their mappings say. */
+- (NSDictionary *)outputsOf:(WFCallActivity *)call from:(NSDictionary *)calledVariables local:(BOOL)local
 {
 	NSMutableDictionary *result = [NSMutableDictionary dictionary];
-	for (WFVariableMapping *mapping in mappings) {
-		if (mapping.isAllVariables) {
-			[result addEntriesFromDictionary:variables];
-		} else if (!mapping.isBusinessKey) {
-			/* A source that does not exist passes null, as the reference
-			 * does. */
-			[result setObject:[variables objectForKey:mapping.source] ?: [NSNull null]
-			           forKey:mapping.target];
+	for (WFVariableMapping *mapping in call.outputs) {
+		if (mapping.isLocal == local) {
+			WFApplyMapping(mapping, calledVariables, result);
 		}
 	}
 	return result;
@@ -2005,7 +2063,29 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 
 - (NSDictionary *)outputsOf:(WFCallActivity *)call from:(NSDictionary *)calledVariables
 {
-	return [self map:call.outputs from:calledVariables];
+	return [self outputsOf:call from:calledVariables local:NO];
+}
+
+/* The call's variable mapping delegate, called with the calling path; NO,
+ * with the command failed, when it fails. */
+- (BOOL)mapVariablesOf:(WFCallActivity *)call
+             execution:(WFExecutionEntity *)execution
+                invoke:(BOOL (^)(id<WFVariableMappingDelegate> delegate, WFDelegateExecution *context,
+                                 NSError **error))invoke
+{
+	WFDelegateExecution *context = [[WFDelegateExecution alloc] initWithCommand:self execution:execution];
+	context.activityId = call.elementId;
+	context.fields = @{};
+	NSError *error = nil;
+	if (![self call:call.variableMapping protocol:@protocol(WFVariableMappingDelegate) fields:context.fields
+	          error:&error invoke:^BOOL(id delegate, NSError **callError) {
+		return invoke(delegate, context, callError);
+	}]) {
+		[self fail:WFCommandError(WFErrorHandler, [NSString stringWithFormat:@"the variable mapping of %@: %@",
+			call.elementId, [error localizedDescription]])];
+		return NO;
+	}
+	return _failure == nil;
 }
 
 /* The activity starts an instance of the called process, in this command,
@@ -2022,10 +2102,21 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 			businessKey = [execution processInstance].businessKey;
 		}
 	}
+	__block NSDictionary *inputs = [self inputsOf:call execution:execution];
+	if (call.variableMapping != nil
+	    && ![self mapVariablesOf:call execution:execution
+	                      invoke:^BOOL(id<WFVariableMappingDelegate> delegate, WFDelegateExecution *context,
+	                                   NSError **error) {
+		NSDictionary *mapped = [delegate inputVariables:inputs fromCalling:context error:error];
+		inputs = mapped;
+		return mapped != nil;
+	}]) {
+		return;
+	}
 	WFExecutionEntity *child =
 		[self startProcessInstance:called
 		               businessKey:businessKey
-		                 variables:[self map:call.inputs from:[self visibleVariables:execution]]
+		                 variables:inputs
 		                startEvent:nil
 		            superExecution:execution];
 	WFHistoricActivityInstanceEntity *row =
@@ -2044,10 +2135,25 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 				caller.activityId])];
 		return;
 	}
-	if ([self setVariables:[self outputsOf:(WFCallActivity *)node from:calledVariables]
-	                  from:caller]) {
-		[self completeActivity:caller];
+	WFCallActivity *call = (WFCallActivity *)node;
+	if (![self setVariables:[self outputsOf:call from:calledVariables local:NO] from:caller]) {
+		return;
 	}
+	NSDictionary *local = [self outputsOf:call from:calledVariables local:YES];
+	for (NSString *name in local) {
+		if (![self setLocal:name value:[local objectForKey:name] on:caller]) {
+			return;
+		}
+	}
+	if (call.variableMapping != nil
+	    && ![self mapVariablesOf:call execution:caller
+	                      invoke:^BOOL(id<WFVariableMappingDelegate> delegate, WFDelegateExecution *context,
+	                                   NSError **error) {
+		return [delegate outputVariables:calledVariables toCalling:context error:error];
+	}]) {
+		return;
+	}
+	[self completeActivity:caller];
 }
 
 #pragma mark - Multi-instance
@@ -3479,7 +3585,7 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 		[self subscribe:execution message:task.messageName activity:task.elementId];
 		return;
 	}
-	if (task.kind == WFTaskKindBusinessRule && task.decisionRef != nil) {
+	if (task.kind == WFTaskKindBusinessRule && (task.decisionRef != nil || task.decisionRefExpression != nil)) {
 		[self evaluateDecisionOf:task execution:execution];
 		return;
 	}
@@ -3608,20 +3714,28 @@ WFJSONValue(id value)
 /* The version of the task's decision its binding picks. */
 - (WFDecisionDefinition *)decisionOf:(WFTask *)task execution:(WFExecutionEntity *)execution
 {
+	NSString *key = [self keyFrom:task.decisionRef expression:task.decisionRefExpression
+	                           of:task.elementId what:@"decision" execution:execution];
+	if (key == nil) {
+		return nil;
+	}
 	NSError *error = nil;
 	WFRepositoryService *repository = self.engine.repositoryService;
 	WFDecisionDefinition *decision = nil;
 	switch (task.decisionBinding) {
 	case WFCalledElementBindingLatest:
-		decision = [repository latestDecisionForKey:task.decisionRef error:&error];
+		decision = [repository latestDecisionForKey:key error:&error];
 		break;
 	case WFCalledElementBindingDeployment:
-		decision = [repository decisionForKey:task.decisionRef
+		decision = [repository decisionForKey:key
 		                          inDeployment:[[self definitionForExecution:execution] deploymentId]
 		                                 error:&error];
 		break;
 	case WFCalledElementBindingVersion:
-		decision = [repository decisionForKey:task.decisionRef version:task.decisionVersion error:&error];
+		decision = [repository decisionForKey:key version:task.decisionVersion error:&error];
+		break;
+	case WFCalledElementBindingVersionTag:
+		decision = [repository decisionForKey:key versionTag:task.decisionVersionTag error:&error];
 		break;
 	}
 	if (decision == nil) {

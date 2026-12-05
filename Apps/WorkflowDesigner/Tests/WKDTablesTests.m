@@ -215,25 +215,39 @@
 	[editor connect:@"StartEvent_1" to:call error:NULL];
 	[editor connect:call to:end error:NULL];
 	XCTAssertTrue([[self table:@"Inputs" of:call in:editor].columns count] == 2, @"a call activity maps parameters too");
-	WKDProperty *calledProcess = nil;
+	NSMutableDictionary *properties = [NSMutableDictionary dictionary];
 	for (WKDSection *section in WKDSectionsFor(editor, call)) {
 		for (WKDProperty *property in section.properties) {
-			if ([property.label isEqualToString:@"Called process"]) {
-				calledProcess = property;
+			if (property.label != nil) {
+				[properties setObject:property forKey:property.label];
 			}
 		}
 	}
-	XCTAssertTrue([calledProcess setValue:@"pack" in:editor of:call error:NULL]);
-	[self add:@[ @[ @"variable", @"items", @"parcels" ], @[ @"businessKey", @"", @"" ], @[ @"all", @"", @"" ] ]
+	XCTAssertTrue([properties[@"Called process"] setValue:@"pack" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Binding"] setValue:@"versionTag" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Version tag"] setValue:@"2.0" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Mapping delegate"] setValue:@"${mapper}" in:editor of:call error:NULL]);
+	[self add:@[ @[ @"variable", @"items", @"parcels", @"" ], @[ @"businessKey", @"", @"", @"" ],
+	             @[ @"all", @"", @"", @"local" ], @[ @"expression", @"=count(items)", @"many", @"" ] ]
 	       to:@"Passed in" of:call in:editor master:NSNotFound];
-	[self add:@[ @[ @"variable", @"tracking", @"trackingNumber" ] ] to:@"Passed back" of:call in:editor master:NSNotFound];
+	[self add:@[ @[ @"variable", @"tracking", @"trackingNumber", @"local" ] ]
+	       to:@"Passed back" of:call in:editor master:NSNotFound];
 	WFCallActivity *node = (WFCallActivity *)[[self engineRead:editor] flowNodeWithId:call];
-	XCTAssertEqual([node.inputs count], (NSUInteger)3);
+	XCTAssertEqual(node.binding, WFCalledElementBindingVersionTag);
+	XCTAssertEqualObjects(node.calledElementVersionTag, @"2.0");
+	XCTAssertEqualObjects(node.variableMapping.delegateName, @"mapper");
+	XCTAssertEqual([node.inputs count], (NSUInteger)4);
 	XCTAssertEqualObjects(node.inputs[0].source, @"items");
 	XCTAssertEqualObjects(node.inputs[0].target, @"parcels");
+	XCTAssertFalse(node.inputs[0].local);
 	XCTAssertTrue(node.inputs[1].businessKey);
 	XCTAssertTrue(node.inputs[2].allVariables);
+	XCTAssertTrue(node.inputs[2].local, @"only its own");
+	NSDictionary *variables = @{ @"items": @[ @1, @2 ] };
+	XCTAssertEqualObjects([node.inputs[3].sourceExpression valueWithVariables:variables],
+	                      [NSDecimalNumber numberWithInt:2]);
 	XCTAssertEqualObjects(node.outputs[0].target, @"trackingNumber");
+	XCTAssertTrue(node.outputs[0].local, @"set on the activity");
 }
 
 - (void)testADelegatesFields

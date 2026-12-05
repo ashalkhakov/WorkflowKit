@@ -234,6 +234,21 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 	return [self decisionForRecord:record error:error];
 }
 
+- (WFDecisionDefinition *)decisionForKey:(NSString *)key
+                              versionTag:(NSString *)versionTag
+                                   error:(NSError **)error
+{
+	WFDecisionRecord *record = [_store decisionRecordForKey:key versionTag:versionTag];
+	if (record == nil) {
+		if (error != NULL) {
+			*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+				@"no version of decision %@ tagged %@ is deployed", key, versionTag]);
+		}
+		return nil;
+	}
+	return [self decisionForRecord:record error:error];
+}
+
 - (WFDecisionDefinition *)decisionWithId:(NSString *)definitionId error:(NSError **)error
 {
 	@synchronized (_decisions) {
@@ -416,6 +431,7 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 		record.name = definition.name;
 		record.resourceName = [pair objectAtIndex:1];
 		record.historyTimeToLive = definition.historyTimeToLive;
+		record.versionTag = definition.versionTag;
 		record.forms = WFFormsOf(definition);
 		record.candidateStarterUsers = definition.candidateStarterUsers;
 		record.candidateStarterGroups = definition.candidateStarterGroups;
@@ -541,6 +557,21 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 				? [NSString stringWithFormat:@"%@ version %ld is not deployed",
 					key, (long)version]
 				: [NSString stringWithFormat:@"%@ is not deployed", key]);
+		}
+		return nil;
+	}
+	return [self definitionForRecord:record error:error];
+}
+
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                               versionTag:(NSString *)versionTag
+                                    error:(NSError **)error
+{
+	WFDefinitionRecord *record = [_store definitionRecordForKey:key versionTag:versionTag];
+	if (record == nil) {
+		if (error != NULL) {
+			*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+				@"no version of %@ tagged %@ is deployed", key, versionTag]);
 		}
 		return nil;
 	}

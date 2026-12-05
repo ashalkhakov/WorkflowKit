@@ -50,6 +50,10 @@
 - (WFProcessDefinition *)definitionForKey:(NSString *)key
                                   version:(NSInteger)version
                                     error:(NSError **)error;
+/* The latest version of the key whose camunda:versionTag is the tag. */
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                               versionTag:(NSString *)versionTag
+                                    error:(NSError **)error;
 - (WFProcessDefinition *)definitionWithId:(NSString *)definitionId error:(NSError **)error;
 
 - (WFDecisionDefinition *)latestDecisionForKey:(NSString *)key error:(NSError **)error;
@@ -61,6 +65,10 @@
 - (WFDecisionDefinition *)decisionForKey:(NSString *)key
                              inDeployment:(NSString *)deploymentId
                                     error:(NSError **)error;
+/* The latest version of the key whose camunda:versionTag is the tag. */
+- (WFDecisionDefinition *)decisionForKey:(NSString *)key
+                              versionTag:(NSString *)versionTag
+                                   error:(NSError **)error;
 - (WFDecisionDefinition *)decisionWithId:(NSString *)definitionId error:(NSError **)error;
 
 /* A suspended definition starts no instances -- by the API, a message, a

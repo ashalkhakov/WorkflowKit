@@ -32,6 +32,8 @@
 - (void)setDecisionRef:(NSString *)decisionRef;
 - (void)setDecisionBinding:(WFCalledElementBinding)binding;
 - (void)setDecisionVersion:(NSInteger)version;
+- (void)setDecisionRefExpression:(WFFeelExpression *)expression;
+- (void)setDecisionVersionTag:(NSString *)versionTag;
 - (void)setResultVariable:(NSString *)resultVariable;
 - (void)setMapDecisionResult:(WFDecisionResultMapping)mapping;
 - (void)setAssigneeExpression:(WFFeelExpression *)expression;
@@ -58,6 +60,9 @@
 @interface WFCallActivity (WFBuilderAccess)
 - (void)setBinding:(WFCalledElementBinding)binding;
 - (void)setCalledElementVersion:(NSInteger)version;
+- (void)setCalledElementVersionTag:(NSString *)versionTag;
+- (void)setCalledElementExpression:(WFFeelExpression *)expression;
+- (void)setVariableMapping:(WFDelegateReference *)delegate;
 - (void)addInput:(WFVariableMapping *)mapping;
 - (void)addOutput:(WFVariableMapping *)mapping;
 @end
@@ -69,6 +74,7 @@
 @property (nonatomic, readwrite, copy) NSString *resourceName;
 @property (nonatomic, readwrite, strong) NSNumber *defaultTaskPriority;
 @property (nonatomic, readwrite, strong) NSNumber *historyTimeToLive;
+@property (nonatomic, readwrite, copy) NSString *versionTag;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterUsers;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterGroups;
 @property (nonatomic, readwrite, copy) NSArray<WFListener *> *executionListeners;
@@ -144,6 +150,7 @@
 	copy.resourceName = resourceName;
 	copy.defaultTaskPriority = self.defaultTaskPriority;
 	copy.historyTimeToLive = self.historyTimeToLive;
+	copy.versionTag = self.versionTag;
 	copy.candidateStarterUsers = self.candidateStarterUsers;
 	copy.candidateStarterGroups = self.candidateStarterGroups;
 	copy.executionListeners = self.executionListeners;
@@ -239,6 +246,7 @@
 @property (nonatomic, copy) NSString *processName;
 @property (nonatomic, strong) NSNumber *processTaskPriority;
 @property (nonatomic, strong) NSNumber *processTimeToLive;
+@property (nonatomic, copy) NSString *tagOfProcess;
 @property (nonatomic, copy) NSArray<NSString *> *starterUsers;
 @property (nonatomic, copy) NSArray<NSString *> *starterGroups;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *processListeners;
@@ -555,7 +563,29 @@
 	if ([task isKindOfClass:[WFTask class]]) {
 		[task setDecisionBinding:binding];
 		[task setDecisionVersion:binding == WFCalledElementBindingVersion ? version : 0];
+		[task setDecisionVersionTag:nil];
 	}
+	return self;
+}
+
+- (instancetype)setDecisionVersionTag:(NSString *)versionTag forElement:(NSString *)elementId
+{
+	WFTask *task = (WFTask *)[self.nodes objectForKey:elementId];
+	if ([task isKindOfClass:[WFTask class]]) {
+		[task setDecisionBinding:WFCalledElementBindingVersionTag];
+		[task setDecisionVersion:0];
+		[task setDecisionVersionTag:versionTag];
+	}
+	return self;
+}
+
+- (instancetype)addBusinessRuleTask:(NSString *)elementId
+                 decisionExpression:(WFFeelExpression *)decisionRef
+                     resultVariable:(NSString *)resultVariable
+                            mapping:(WFDecisionResultMapping)mapping
+{
+	[self addBusinessRuleTask:elementId decision:nil resultVariable:resultVariable mapping:mapping];
+	[(WFTask *)[self.nodes objectForKey:elementId] setDecisionRefExpression:decisionRef];
 	return self;
 }
 
@@ -727,6 +757,30 @@
 	WFCallActivity *node = [self callActivity:elementId];
 	[node setBinding:binding];
 	[node setCalledElementVersion:binding == WFCalledElementBindingVersion ? version : 0];
+	[node setCalledElementVersionTag:nil];
+	return self;
+}
+
+- (instancetype)addCallActivity:(NSString *)elementId
+        calledElementExpression:(WFFeelExpression *)processKey
+{
+	[self addCallActivity:elementId calledElement:nil];
+	[[self callActivity:elementId] setCalledElementExpression:processKey];
+	return self;
+}
+
+- (instancetype)setVersionTag:(NSString *)versionTag forElement:(NSString *)elementId
+{
+	WFCallActivity *node = [self callActivity:elementId];
+	[node setBinding:WFCalledElementBindingVersionTag];
+	[node setCalledElementVersion:0];
+	[node setCalledElementVersionTag:versionTag];
+	return self;
+}
+
+- (instancetype)setVariableMapping:(WFDelegateReference *)delegate forElement:(NSString *)elementId
+{
+	[[self callActivity:elementId] setVariableMapping:delegate];
 	return self;
 }
 
@@ -1046,6 +1100,12 @@
 	return self;
 }
 
+- (instancetype)setProcessVersionTag:(NSString *)versionTag
+{
+	self.tagOfProcess = versionTag;
+	return self;
+}
+
 - (instancetype)setCandidateStarterUsers:(NSArray<NSString *> *)users groups:(NSArray<NSString *> *)groups
 {
 	self.starterUsers = users;
@@ -1184,9 +1244,13 @@
 
 - (BOOL)validateCall:(WFCallActivity *)call error:(NSError **)error
 {
-	if ([call.calledElement length] == 0) {
+	if ([call.calledElement length] == 0 && call.calledElementExpression == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a call activity needs the key of the process it calls", call.elementId]];
+	}
+	if (call.binding == WFCalledElementBindingVersionTag && [call.calledElementVersionTag length] == 0) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: the versionTag binding needs a version tag", call.elementId]];
 	}
 	if (call.binding == WFCalledElementBindingVersion && call.calledElementVersion < 1) {
 		return [self fail:error message:[NSString stringWithFormat:
@@ -1200,7 +1264,8 @@
 					@"%@: the business key can only be passed in", call.elementId]];
 			}
 			if (!mapping.isBusinessKey && !mapping.isAllVariables
-			    && ([mapping.source length] == 0 || [mapping.target length] == 0)) {
+			    && (([mapping.source length] == 0 && mapping.sourceExpression == nil)
+			        || [mapping.target length] == 0)) {
 				return [self fail:error message:[NSString stringWithFormat:
 					@"%@: a variable mapping needs a source and a target", call.elementId]];
 			}
@@ -1432,7 +1497,8 @@
 			@"%@: only service, send and business rule tasks run a delegate", node.elementId]];
 	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindBusinessRule
-	    && [[(WFTask *)node decisionRef] length] == 0 && [[(WFTask *)node actionKey] length] == 0
+	    && [[(WFTask *)node decisionRef] length] == 0 && [(WFTask *)node decisionRefExpression] == nil
+	    && [[(WFTask *)node actionKey] length] == 0
 	    && [(WFTask *)node delegate] == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a business rule task needs a decision or an external task's topic", node.elementId]];
@@ -1441,6 +1507,11 @@
 	    && [(WFTask *)node decisionVersion] < 1) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a decision bound by version needs the version", node.elementId]];
+	}
+	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node decisionBinding] == WFCalledElementBindingVersionTag
+	    && [[(WFTask *)node decisionVersionTag] length] == 0) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a decision bound by versionTag needs the version tag", node.elementId]];
 	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindReceive
 	    && [[(WFTask *)node messageName] length] == 0) {
@@ -1625,6 +1696,7 @@
 		                                     flowOrder:self.flowOrder];
 	definition.defaultTaskPriority = self.processTaskPriority;
 	definition.historyTimeToLive = self.processTimeToLive;
+	definition.versionTag = self.tagOfProcess;
 	definition.candidateStarterUsers = self.starterUsers ?: @[];
 	definition.candidateStarterGroups = self.starterGroups ?: @[];
 	definition.executionListeners = self.processListeners ?: @[];

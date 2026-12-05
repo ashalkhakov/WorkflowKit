@@ -303,6 +303,8 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @property (nonatomic, readwrite, copy) NSString *decisionRef;
 @property (nonatomic, readwrite) WFCalledElementBinding decisionBinding;
 @property (nonatomic, readwrite) NSInteger decisionVersion;
+@property (nonatomic, readwrite, strong) WFFeelExpression *decisionRefExpression;
+@property (nonatomic, readwrite, copy) NSString *decisionVersionTag;
 @property (nonatomic, readwrite, copy) NSString *resultVariable;
 @property (nonatomic, readwrite) WFDecisionResultMapping mapDecisionResult;
 @property (nonatomic, readwrite, strong) WFFeelExpression *assigneeExpression;
@@ -398,6 +400,8 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @end
 
 @interface WFVariableMapping ()
+@property (nonatomic, readwrite, strong) WFFeelExpression *sourceExpression;
+@property (nonatomic, readwrite, getter=isLocal) BOOL local;
 - (instancetype)initWithSource:(NSString *)source
                         target:(NSString *)target
                   allVariables:(BOOL)allVariables
@@ -436,11 +440,30 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	return [[self alloc] initWithSource:nil target:nil allVariables:NO businessKey:YES];
 }
 
++ (instancetype)mappingFromExpression:(WFFeelExpression *)expression to:(NSString *)target
+{
+	WFVariableMapping *mapping = [[self alloc] initWithSource:nil target:target allVariables:NO businessKey:NO];
+	mapping.sourceExpression = expression;
+	return mapping;
+}
+
+- (instancetype)localMapping
+{
+	WFVariableMapping *mapping = [[[self class] alloc] initWithSource:_source target:_target
+	                                                     allVariables:_allVariables businessKey:_businessKey];
+	mapping.sourceExpression = _sourceExpression;
+	mapping.local = !_businessKey;
+	return mapping;
+}
+
 @end
 
 @interface WFCallActivity ()
 @property (nonatomic, readwrite) WFCalledElementBinding binding;
 @property (nonatomic, readwrite) NSInteger calledElementVersion;
+@property (nonatomic, readwrite, copy) NSString *calledElementVersionTag;
+@property (nonatomic, readwrite, strong) WFFeelExpression *calledElementExpression;
+@property (nonatomic, readwrite, strong) WFDelegateReference *variableMapping;
 @property (nonatomic, strong) NSMutableArray<WFVariableMapping *> *mutableInputs;
 @property (nonatomic, strong) NSMutableArray<WFVariableMapping *> *mutableOutputs;
 @end

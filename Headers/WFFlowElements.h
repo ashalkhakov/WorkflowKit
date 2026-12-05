@@ -193,7 +193,11 @@ typedef NS_ENUM(NSInteger, WFCalledElementBinding) {
 	/* The version deployed together with the calling process. */
 	WFCalledElementBindingDeployment,
 	/* The version camunda:calledElementVersion names. */
-	WFCalledElementBindingVersion
+	WFCalledElementBindingVersion,
+	/* The latest version carrying the version tag
+	 * camunda:calledElementVersionTag (camunda:decisionRefVersionTag)
+	 * names: camunda:versionTag on the process, or on the decision. */
+	WFCalledElementBindingVersionTag
 };
 
 /* What of a decision's result a business rule task keeps, as
@@ -226,9 +230,15 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
  * mapping has it, or nowhere when nil. A business rule task without a
  * decision is an external task. */
 @property (nonatomic, readonly, copy) NSString *decisionRef;
+/* camunda:decisionRef given as an expression, ${key} or =FEEL: evaluated
+ * over the variables as the task is entered, to the decision's key. When
+ * set, decisionRef is nil. */
+@property (nonatomic, readonly, strong) WFFeelExpression *decisionRefExpression;
 @property (nonatomic, readonly) WFCalledElementBinding decisionBinding;
 /* For WFCalledElementBindingVersion; 0 otherwise. */
 @property (nonatomic, readonly) NSInteger decisionVersion;
+/* For WFCalledElementBindingVersionTag; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *decisionVersionTag;
 @property (nonatomic, readonly, copy) NSString *resultVariable;
 @property (nonatomic, readonly) WFDecisionResultMapping mapDecisionResult;
 /* A user task's assignee when it is literal text; nil when it is computed
@@ -294,19 +304,32 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @end
 
 /* One camunda:in or camunda:out of a call activity: a variable copied to
- * another name, every variable, or the business key. */
+ * another name, an expression's value, every variable, or the business
+ * key. */
 @interface WFVariableMapping : NSObject
-/* nil for all variables or the business key. */
+/* nil for an expression, all variables or the business key. */
 @property (nonatomic, readonly, copy) NSString *source;
+/* camunda:sourceExpression: evaluated over the variables of the side it
+ * maps from -- the calling path's for an input, the called instance's for
+ * an output -- its value set as target. */
+@property (nonatomic, readonly, strong) WFFeelExpression *sourceExpression;
 @property (nonatomic, readonly, copy) NSString *target;
+/* local="true": an input reads only the call activity's own variables
+ * (its input parameters'), not those of the scopes around it; an output
+ * is set as a variable of the call activity's own, for its output
+ * parameters to read, not where it is visible. */
+@property (nonatomic, readonly, getter=isLocal) BOOL local;
 /* variables="all": every variable, under its own name. */
 @property (nonatomic, readonly, getter=isAllVariables) BOOL allVariables;
 /* businessKey="#{execution.processBusinessKey}": the calling instance's
  * business key becomes the called one's. Inputs only. */
 @property (nonatomic, readonly, getter=isBusinessKey) BOOL businessKey;
 + (instancetype)mappingFrom:(NSString *)source to:(NSString *)target;
++ (instancetype)mappingFromExpression:(WFFeelExpression *)expression to:(NSString *)target;
 + (instancetype)allVariables;
 + (instancetype)businessKey;
+/* The same mapping, local="true". Not for the business key. */
+- (instancetype)localMapping;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -318,13 +341,22 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
  * on the process instance).
  */
 @interface WFCallActivity : WFFlowNode
-/* The called process's key. */
+/* The called process's key; nil when it is an expression. */
 @property (nonatomic, readonly, copy) NSString *calledElement;
+/* calledElement given as an expression, ${key} or =FEEL: evaluated over
+ * the variables as the activity is entered, to the called process's key. */
+@property (nonatomic, readonly, strong) WFFeelExpression *calledElementExpression;
 @property (nonatomic, readonly) WFCalledElementBinding binding;
 /* For WFCalledElementBindingVersion; 0 otherwise. */
 @property (nonatomic, readonly) NSInteger calledElementVersion;
+/* For WFCalledElementBindingVersionTag; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *calledElementVersionTag;
 @property (nonatomic, readonly, copy) NSArray<WFVariableMapping *> *inputs;
 @property (nonatomic, readonly, copy) NSArray<WFVariableMapping *> *outputs;
+/* camunda:variableMappingClass or camunda:variableMappingDelegateExpression:
+ * a WFVariableMappingDelegate that adds to what the inputs pass in and to
+ * what the outputs bring back (WFDelegation.h). */
+@property (nonatomic, readonly, strong) WFDelegateReference *variableMapping;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                     calledElement:(NSString *)calledElement NS_DESIGNATED_INITIALIZER;

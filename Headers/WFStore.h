@@ -20,6 +20,8 @@
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic) NSInteger version;
+/* camunda:versionTag on the process; nil when not set. */
+@property (nonatomic, copy) NSString *versionTag;
 @property (nonatomic, copy) NSString *deploymentId;
 @property (nonatomic, copy) NSString *resourceName;
 @property (nonatomic) BOOL suspended;
@@ -118,10 +120,14 @@
 - (NSArray<WFDefinitionRecord *> *)definitionRecordsInDeployment:(NSString *)deploymentId;
 /* version 0 means the latest. */
 - (WFDefinitionRecord *)definitionRecordForKey:(NSString *)key version:(NSInteger)version;
+/* The latest version of the key carrying the tag. */
+- (WFDefinitionRecord *)definitionRecordForKey:(NSString *)key versionTag:(NSString *)versionTag;
 - (WFDefinitionRecord *)definitionRecordWithId:(NSString *)definitionId;
 - (NSArray<WFDecisionRecord *> *)decisionRecordsInDeployment:(NSString *)deploymentId;
 /* version 0 means the latest. */
 - (WFDecisionRecord *)decisionRecordForKey:(NSString *)key version:(NSInteger)version;
+/* The latest version of the key carrying the tag. */
+- (WFDecisionRecord *)decisionRecordForKey:(NSString *)key versionTag:(NSString *)versionTag;
 - (WFDecisionRecord *)decisionRecordWithId:(NSString *)definitionId;
 
 @end

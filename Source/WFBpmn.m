@@ -178,6 +178,7 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 	WFSet(process, @"isExecutable", @"true");
 	WFSet(process, @"camunda:taskPriority", [definition.defaultTaskPriority stringValue]);
 	WFSet(process, @"camunda:historyTimeToLive", [definition.historyTimeToLive stringValue]);
+	WFSet(process, @"camunda:versionTag", definition.versionTag);
 	WFSet(process, @"camunda:candidateStarterUsers", [definition.candidateStarterUsers componentsJoinedByString:@","]);
 	WFSet(process, @"camunda:candidateStarterGroups", [definition.candidateStarterGroups componentsJoinedByString:@","]);
 	if ([definition.executionListeners count] > 0) {
@@ -421,9 +422,15 @@ WFCaughtCode(NSString *code)
 		WFSet(element, @"variables", @"all");
 	} else if (mapping.isBusinessKey) {
 		WFSet(element, @"businessKey", WFBusinessKeyExpression);
+	} else if (mapping.sourceExpression != nil) {
+		WFSet(element, @"sourceExpression", [@"=" stringByAppendingString:[mapping.sourceExpression expressionString]]);
+		WFSet(element, @"target", mapping.target);
 	} else {
 		WFSet(element, @"source", mapping.source);
 		WFSet(element, @"target", mapping.target);
+	}
+	if (mapping.isLocal) {
+		WFSet(element, @"local", @"true");
 	}
 	return element;
 }
@@ -564,15 +571,20 @@ WFCaughtCode(NSString *code)
 						WFAttributeText(expression, (WFAttributeKind)[[attribute objectAtIndex:2] integerValue]) ]];
 				}
 			}
-		} else if (task.kind == WFTaskKindBusinessRule && task.decisionRef != nil) {
+		} else if (task.kind == WFTaskKindBusinessRule
+		           && (task.decisionRef != nil || task.decisionRefExpression != nil)) {
 			tag = @"bpmn:businessRuleTask";
-			[attributes addObject:@[ @"camunda:decisionRef", task.decisionRef ]];
+			[attributes addObject:@[ @"camunda:decisionRef", task.decisionRefExpression != nil
+				? [@"=" stringByAppendingString:[task.decisionRefExpression expressionString]] : task.decisionRef ]];
 			if (task.decisionBinding == WFCalledElementBindingDeployment) {
 				[attributes addObject:@[ @"camunda:decisionRefBinding", @"deployment" ]];
 			} else if (task.decisionBinding == WFCalledElementBindingVersion) {
 				[attributes addObject:@[ @"camunda:decisionRefBinding", @"version" ]];
 				[attributes addObject:@[ @"camunda:decisionRefVersion",
 					[NSString stringWithFormat:@"%ld", (long)task.decisionVersion] ]];
+			} else if (task.decisionBinding == WFCalledElementBindingVersionTag) {
+				[attributes addObject:@[ @"camunda:decisionRefBinding", @"versionTag" ]];
+				[attributes addObject:@[ @"camunda:decisionRefVersionTag", task.decisionVersionTag ?: @"" ]];
 			}
 			if (task.resultVariable != nil) {
 				[attributes addObject:@[ @"camunda:resultVariable", task.resultVariable ]];
@@ -618,13 +630,24 @@ WFCaughtCode(NSString *code)
 	} else if ([node isKindOfClass:[WFCallActivity class]]) {
 		WFCallActivity *call = (WFCallActivity *)node;
 		tag = @"bpmn:callActivity";
-		[attributes addObject:@[ @"calledElement", call.calledElement ?: @"" ]];
+		[attributes addObject:@[ @"calledElement", call.calledElementExpression != nil
+			? [@"=" stringByAppendingString:[call.calledElementExpression expressionString]]
+			: call.calledElement ?: @"" ]];
 		if (call.binding == WFCalledElementBindingDeployment) {
 			[attributes addObject:@[ @"camunda:calledElementBinding", @"deployment" ]];
 		} else if (call.binding == WFCalledElementBindingVersion) {
 			[attributes addObject:@[ @"camunda:calledElementBinding", @"version" ]];
 			[attributes addObject:@[ @"camunda:calledElementVersion",
 				[NSString stringWithFormat:@"%ld", (long)call.calledElementVersion] ]];
+		} else if (call.binding == WFCalledElementBindingVersionTag) {
+			[attributes addObject:@[ @"camunda:calledElementBinding", @"versionTag" ]];
+			[attributes addObject:@[ @"camunda:calledElementVersionTag", call.calledElementVersionTag ?: @"" ]];
+		}
+		if (call.variableMapping.className != nil) {
+			[attributes addObject:@[ @"camunda:variableMappingClass", call.variableMapping.className ]];
+		} else if (call.variableMapping != nil) {
+			[attributes addObject:@[ @"camunda:variableMappingDelegateExpression",
+				[NSString stringWithFormat:@"${%@}", call.variableMapping.delegateName] ]];
 		}
 	} else if ([node isKindOfClass:[WFSubProcess class]]) {
 		tag = [(WFSubProcess *)node isTransaction] ? @"bpmn:transaction" : @"bpmn:subProcess";
@@ -1038,6 +1061,7 @@ WFIgnoredElements(void)
 			return names;
 		};
 		[builder setCandidateStarterUsers:list(@"candidateStarterUsers") groups:list(@"candidateStarterGroups")];
+		[builder setProcessVersionTag:[self attr:@"versionTag" namespace:WFCamundaNamespace of:process]];
 		[self readScope:process into:builder context:context];
 		[self readListenersOf:process id:processId into:builder context:context];
 		WFProcessDefinition *definition = [builder buildCollecting:problems unread:context.unread];
@@ -1318,6 +1342,35 @@ WFIgnoredElements(void)
 /* camunda:class or camunda:delegateExpression="${name}" on the element,
  * with the camunda:field elements in container; nil when it has neither,
  * and nil with the read failed for what the engine does not take. */
+/* The name a delegate expression, ${name}, looks a delegate up by. */
++ (NSString *)delegateNameIn:(NSString *)expression
+                   attribute:(NSString *)attribute
+                          id:(NSString *)elementId
+                     context:(WFBpmnReadContext *)context
+{
+	NSString *text = [self trimmed:expression];
+	if (([text hasPrefix:@"${"] || [text hasPrefix:@"#{"]) && [text hasSuffix:@"}"]) {
+		text = [self trimmed:[text substringWithRange:NSMakeRange(2, [text length] - 3)]];
+	}
+	NSCharacterSet *name = [NSCharacterSet characterSetWithCharactersInString:
+		@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."];
+	if ([text length] == 0 || [[text stringByTrimmingCharactersInSet:name] length] > 0) {
+		[self fail:context error:WFBpmnError(
+			@"%@: %@ \"%@\" is not a name; register the delegate under a name",
+			elementId, attribute, expression)];
+		return nil;
+	}
+	return text;
+}
+
+/* Whether an attribute's text is an expression: ${...}, #{...} or =FEEL. */
+static BOOL
+WFIsExpressionText(NSString *text)
+{
+	return [text rangeOfString:@"${"].location != NSNotFound || [text rangeOfString:@"#{"].location != NSNotFound
+		|| [text hasPrefix:@"="];
+}
+
 + (WFDelegateReference *)delegateOf:(NSXMLElement *)element
                            fieldsIn:(NSXMLElement *)container
                                  id:(NSString *)elementId
@@ -1347,19 +1400,11 @@ WFIgnoredElements(void)
 	}
 	NSString *delegateName = nil;
 	if (expression != nil) {
-		NSString *text = [self trimmed:expression];
-		if (([text hasPrefix:@"${"] || [text hasPrefix:@"#{"]) && [text hasSuffix:@"}"]) {
-			text = [self trimmed:[text substringWithRange:NSMakeRange(2, [text length] - 3)]];
-		}
-		NSCharacterSet *name = [NSCharacterSet characterSetWithCharactersInString:
-			@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."];
-		if ([text length] == 0 || [[text stringByTrimmingCharactersInSet:name] length] > 0) {
-			[self fail:context error:WFBpmnError(
-				@"%@: camunda:delegateExpression \"%@\" is not a name; register the delegate under a name",
-				elementId, expression)];
+		delegateName = [self delegateNameIn:expression attribute:@"camunda:delegateExpression"
+		                                 id:elementId context:context];
+		if (delegateName == nil) {
 			return nil;
 		}
-		delegateName = text;
 	}
 	NSMutableArray *fields = [NSMutableArray array];
 	for (NSXMLElement *field in [self children:container of:WFCamundaNamespace]) {
@@ -1624,9 +1669,14 @@ WFIgnoredElements(void)
                  context:(WFBpmnReadContext *)context
 {
 	NSString *decisionRef = [self attr:@"decisionRef" namespace:WFCamundaNamespace of:element];
-	if ([decisionRef hasPrefix:@"${"] || [decisionRef hasPrefix:@"#{"]) {
-		[self fail:context error:WFBpmnError(@"%@: expressions in camunda:decisionRef are not supported", elementId)];
-		return NO;
+	WFFeelExpression *decisionExpression = nil;
+	if (WFIsExpressionText(decisionRef)) {
+		decisionExpression = [self expressionFrom:decisionRef language:nil
+		                                     what:[NSString stringWithFormat:@"%@: camunda:decisionRef", elementId]
+		                                  context:context];
+		if (decisionExpression == nil) {
+			return NO;
+		}
 	}
 	if ([self attr:@"decisionRefTenantId" namespace:WFCamundaNamespace of:element] != nil) {
 		[self fail:context error:WFBpmnError(@"%@: camunda:decisionRefTenantId is not supported", elementId)];
@@ -1642,10 +1692,15 @@ WFIgnoredElements(void)
 			elementId, mapping)];
 		return NO;
 	}
-	[builder addBusinessRuleTask:elementId
-	                    decision:decisionRef
-	              resultVariable:[self attr:@"resultVariable" namespace:WFCamundaNamespace of:element]
-	                     mapping:(WFDecisionResultMapping)[[mappings objectForKey:mapping] integerValue]];
+	NSString *resultVariable = [self attr:@"resultVariable" namespace:WFCamundaNamespace of:element];
+	WFDecisionResultMapping resultMapping = (WFDecisionResultMapping)[[mappings objectForKey:mapping] integerValue];
+	if (decisionExpression != nil) {
+		[builder addBusinessRuleTask:elementId decisionExpression:decisionExpression
+		              resultVariable:resultVariable mapping:resultMapping];
+	} else {
+		[builder addBusinessRuleTask:elementId decision:decisionRef
+		              resultVariable:resultVariable mapping:resultMapping];
+	}
 	NSString *binding = [self attr:@"decisionRefBinding" namespace:WFCamundaNamespace of:element] ?: @"latest";
 	NSString *version = [self attr:@"decisionRefVersion" namespace:WFCamundaNamespace of:element];
 	long long number = 0;
@@ -1653,9 +1708,13 @@ WFIgnoredElements(void)
 		[builder setDecisionBinding:WFCalledElementBindingDeployment version:0 forElement:elementId];
 	} else if ([binding isEqualToString:@"version"] && WFParseWhole(version, &number) && number > 0) {
 		[builder setDecisionBinding:WFCalledElementBindingVersion version:(NSInteger)number forElement:elementId];
+	} else if ([binding isEqualToString:@"versionTag"]
+	           && [[self attr:@"decisionRefVersionTag" namespace:WFCamundaNamespace of:element] length] > 0) {
+		[builder setDecisionVersionTag:[self attr:@"decisionRefVersionTag" namespace:WFCamundaNamespace of:element]
+		                    forElement:elementId];
 	} else if (![binding isEqualToString:@"latest"]) {
 		[self fail:context error:WFBpmnError(
-			@"%@: camunda:decisionRefBinding \"%@\" is not supported; use latest, deployment, or version with a whole camunda:decisionRefVersion",
+			@"%@: camunda:decisionRefBinding \"%@\" is not supported; use latest, deployment, version with a whole camunda:decisionRefVersion, or versionTag with camunda:decisionRefVersionTag",
 			elementId, binding)];
 		return NO;
 	}
@@ -1668,8 +1727,7 @@ WFIgnoredElements(void)
          context:(WFBpmnReadContext *)context
 {
 	NSUInteger reported = [context.problems count];
-	for (NSString *unsupported in @[ @"calledElementTenantId", @"variableMappingClass",
-	                                 @"variableMappingDelegateExpression", @"caseRef" ]) {
+	for (NSString *unsupported in @[ @"calledElementTenantId", @"caseRef" ]) {
 		if ([self attr:unsupported namespace:WFCamundaNamespace of:element] != nil) {
 			[self fail:context error:WFBpmnError(@"%@: camunda:%@ is not supported",
 				elementId, unsupported)];
@@ -1682,13 +1740,31 @@ WFIgnoredElements(void)
 			@"%@: a call activity needs calledElement, the key of a process", elementId)];
 		return NO;
 	}
-	if ([called rangeOfString:@"{"].location != NSNotFound) {
-		[self fail:context error:WFBpmnError(
-			@"%@: calledElement \"%@\" is an expression; only process keys are supported",
-			elementId, called)];
-		return NO;
+	if (WFIsExpressionText(called)) {
+		WFFeelExpression *expression = [self expressionFrom:called language:nil
+		                                               what:[NSString stringWithFormat:@"%@: calledElement", elementId]
+		                                            context:context];
+		if (expression == nil) {
+			return NO;
+		}
+		[builder addCallActivity:elementId calledElementExpression:expression];
+	} else {
+		[builder addCallActivity:elementId calledElement:called];
 	}
-	[builder addCallActivity:elementId calledElement:called];
+	NSString *mappingClass = [self attr:@"variableMappingClass" namespace:WFCamundaNamespace of:element];
+	NSString *mappingExpression = [self attr:@"variableMappingDelegateExpression" namespace:WFCamundaNamespace
+	                                      of:element];
+	if (mappingClass != nil) {
+		[builder setVariableMapping:[WFDelegateReference referenceToClass:mappingClass fields:@[]]
+		                 forElement:elementId];
+	} else if (mappingExpression != nil) {
+		NSString *name = [self delegateNameIn:mappingExpression attribute:@"camunda:variableMappingDelegateExpression"
+		                                   id:elementId context:context];
+		if (name == nil) {
+			return NO;
+		}
+		[builder setVariableMapping:[WFDelegateReference referenceToDelegate:name fields:@[]] forElement:elementId];
+	}
 
 	NSString *binding = [self attr:@"calledElementBinding" namespace:WFCamundaNamespace of:element];
 	if ([binding isEqualToString:@"deployment"]) {
@@ -1704,6 +1780,14 @@ WFIgnoredElements(void)
 		}
 		[builder setBinding:WFCalledElementBindingVersion version:(NSInteger)version
 		         forElement:elementId];
+	} else if ([binding isEqualToString:@"versionTag"]) {
+		NSString *tag = [self attr:@"calledElementVersionTag" namespace:WFCamundaNamespace of:element];
+		if ([tag length] == 0) {
+			[self fail:context error:WFBpmnError(
+				@"%@: the versionTag binding needs camunda:calledElementVersionTag", elementId)];
+			return NO;
+		}
+		[builder setVersionTag:tag forElement:elementId];
 	} else if (binding != nil && ![binding isEqualToString:@"latest"]) {
 		[self fail:context error:WFBpmnError(
 			@"%@: camunda:calledElementBinding \"%@\" is not supported", elementId, binding)];
@@ -1736,17 +1820,16 @@ WFIgnoredElements(void)
                                 id:(NSString *)elementId
                            context:(WFBpmnReadContext *)context
 {
+	WFVariableMapping *mapping = [self plainMappingFrom:extension input:input id:elementId context:context];
+	return [[self attr:@"local" of:extension] isEqualToString:@"true"] ? [mapping localMapping] : mapping;
+}
+
++ (WFVariableMapping *)plainMappingFrom:(NSXMLElement *)extension
+                                  input:(BOOL)input
+                                     id:(NSString *)elementId
+                                context:(WFBpmnReadContext *)context
+{
 	NSString *kind = input ? @"camunda:in" : @"camunda:out";
-	if ([self attr:@"sourceExpression" of:extension] != nil) {
-		[self fail:context error:WFBpmnError(
-			@"%@: %@ sourceExpression is not supported; map variables by name", elementId, kind)];
-		return nil;
-	}
-	if ([[self attr:@"local" of:extension] isEqualToString:@"true"]) {
-		[self fail:context error:WFBpmnError(
-			@"%@: %@ local=\"true\" is not supported", elementId, kind)];
-		return nil;
-	}
 	NSString *businessKey = [self attr:@"businessKey" of:extension];
 	if (businessKey != nil) {
 		NSString *compact = [[businessKey componentsSeparatedByCharactersInSet:
@@ -1764,12 +1847,20 @@ WFIgnoredElements(void)
 		return [WFVariableMapping allVariables];
 	}
 	NSString *source = [self attr:@"source" of:extension];
+	NSString *sourceExpression = [self attr:@"sourceExpression" of:extension];
 	NSString *target = [self attr:@"target" of:extension];
-	if ([source length] == 0 || [target length] == 0) {
+	if (([source length] == 0 && [sourceExpression length] == 0) || [target length] == 0) {
 		[self fail:context error:WFBpmnError(
-			@"%@: %@ needs source and target, variables=\"all\" or businessKey",
+			@"%@: %@ needs source or sourceExpression and target, variables=\"all\" or businessKey",
 			elementId, kind)];
 		return nil;
+	}
+	if ([source length] == 0) {
+		WFFeelExpression *expression = [self expressionFrom:sourceExpression language:nil
+		                                               what:[NSString stringWithFormat:@"%@: %@ sourceExpression",
+		                                                     elementId, kind]
+		                                            context:context];
+		return expression != nil ? [WFVariableMapping mappingFromExpression:expression to:target] : nil;
 	}
 	return [WFVariableMapping mappingFrom:source to:target];
 }

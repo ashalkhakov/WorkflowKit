@@ -328,6 +328,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	record.key = row.key;
 	record.name = row.name;
 	record.version = (NSInteger)row.version;
+	record.versionTag = row.versionTag;
 	record.deploymentId = row.deployment.deploymentId;
 	record.resourceName = row.resourceName;
 	record.suspended = row.suspended;
@@ -433,6 +434,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 			record.key = definition.key;
 			record.name = definition.name;
 			record.version = [version integerValue];
+			record.versionTag = definition.versionTag;
 			record.deploymentId = deployment.deploymentId;
 			record.resourceName = definition.resourceName;
 			WFDefinitionRecordEntity *definitionRow = [NSEntityDescription
@@ -444,6 +446,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 			definitionRow.version = [version longLongValue];
 			definitionRow.resourceName = record.resourceName;
 			definitionRow.historyTimeToLive = definition.historyTimeToLive;
+			definitionRow.versionTag = definition.versionTag;
 			definitionRow.deployment = row;
 			for (NSString *user in definition.candidateStarterUsers) {
 				WFIdentityLinkEntity *link = [NSEntityDescription insertNewObjectForEntityForName:@"WFIdentityLink"
@@ -633,10 +636,24 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 
 - (WFDefinitionRecord *)definitionRecordForKey:(NSString *)key version:(NSInteger)version
 {
-	NSPredicate *predicate = version > 0
+	return [self definitionRecordWhere:version > 0
 		? [NSPredicate predicateWithFormat:@"key == %@ AND version == %@",
 			key, [NSNumber numberWithInteger:version]]
-		: [NSPredicate predicateWithFormat:@"key == %@", key];
+		: [NSPredicate predicateWithFormat:@"key == %@", key]];
+}
+
+- (WFDefinitionRecord *)definitionRecordForKey:(NSString *)key versionTag:(NSString *)versionTag
+{
+	if (key == nil || versionTag == nil) {
+		return nil;
+	}
+	return [self definitionRecordWhere:[NSPredicate predicateWithFormat:@"key == %@ AND versionTag == %@",
+		key, versionTag]];
+}
+
+/* The latest version that matches. */
+- (WFDefinitionRecord *)definitionRecordWhere:(NSPredicate *)predicate
+{
 	__block WFDefinitionRecord *record = nil;
 	[_context performBlockAndWait:^{
 		NSArray *rows = [self fetch:WFDefinitionEntityName
@@ -697,6 +714,15 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 		? [NSPredicate predicateWithFormat:@"key == %@ AND version == %@", key, [NSNumber numberWithInteger:version]]
 		: [NSPredicate predicateWithFormat:@"key == %@", key];
 	return [[self decisionRecords:predicate limit:1] firstObject];
+}
+
+- (WFDecisionRecord *)decisionRecordForKey:(NSString *)key versionTag:(NSString *)versionTag
+{
+	if (key == nil || versionTag == nil) {
+		return nil;
+	}
+	return [[self decisionRecords:[NSPredicate predicateWithFormat:@"key == %@ AND versionTag == %@",
+		key, versionTag] limit:1] firstObject];
 }
 
 - (WFDecisionRecord *)decisionRecordWithId:(NSString *)definitionId

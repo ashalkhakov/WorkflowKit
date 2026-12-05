@@ -49,6 +49,13 @@
 @interface WFFailingDelegate : NSObject <WFActivityDelegate>
 @end
 
+/* Passes in what the inputs mapped, with "mappedIn" (how many there were)
+ * and the calling activity's id as "caller"; brings back the called
+ * instance's "verdict" as "mappedOut". Refuses to map in when the calling
+ * path has "refuse". */
+@interface WFRecordingVariableMapping : NSObject <WFVariableMappingDelegate>
+@end
+
 /* Records each call; a task listener with a field "assignee" assigns the
  * task to it. */
 @interface WFRecordingListener : NSObject <WFExecutionListener, WFTaskListener>
