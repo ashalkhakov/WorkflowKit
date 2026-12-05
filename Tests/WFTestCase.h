@@ -28,6 +28,8 @@
  * instances that end. */
 @interface WFCompletingDelegate : NSObject <WFProcessEngineDelegate>
 @property (nonatomic, strong) NSMutableArray *ended;
+/* Why the last task it completed was not completed, if it was not. */
+@property (atomic, strong) NSError *failure;
 @end
 
 /* What the delegates and listeners below were called for, in order:

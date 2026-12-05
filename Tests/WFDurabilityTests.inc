@@ -108,6 +108,7 @@
 		}
 		[NSThread sleepForTimeInterval:0.02];
 	}
+	XCTAssertNil(delegate.failure, @"%@", delegate.failure);
 	XCTAssertTrue([self ended:pid engine:engine]);
 	XCTAssertEqualObjects([[self variables:pid engine:engine] objectForKey:@"byDelegate"], @YES);
 }

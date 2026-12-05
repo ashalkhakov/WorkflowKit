@@ -74,10 +74,22 @@
 	}
 	return self;
 }
-/* Completes every task from inside the callback. */
+/* Completes every task from inside the callback, again after a conflict
+ * -- a command of the engine's own may have touched the instance -- as any
+ * caller of the engine's services must. */
 - (void)processEngine:(WFProcessEngine *)engine taskCreated:(WFWorkItem *)task
 {
-	[engine.taskService completeTask:task.taskId variables:@{ @"byDelegate": @YES } error:NULL];
+	NSError *error = nil;
+	for (int attempt = 0; attempt < 5; attempt++) {
+		error = nil;
+		if ([engine.taskService completeTask:task.taskId variables:@{ @"byDelegate": @YES } error:&error]) {
+			break;
+		}
+		if (!([[error domain] isEqualToString:WFErrorDomain] && [error code] == WFErrorConflict)) {
+			break;
+		}
+	}
+	self.failure = error;
 }
 - (void)processEngine:(WFProcessEngine *)engine processInstanceEnded:(WFProcessInstance *)instance
 {
