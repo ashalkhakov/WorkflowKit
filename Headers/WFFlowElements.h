@@ -374,6 +374,9 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @property (nonatomic, readonly, getter=isDefaultFlow) BOOL defaultFlow;
 /* camunda:executionListener: take listeners. */
 @property (nonatomic, readonly, copy) NSArray<WFListener *> *listeners;
+/* Its edge's route in the diagram, the BPMN DI di:waypoints as NSPoint
+ * values, first to last; empty when it has none. */
+@property (nonatomic, readonly, copy) NSArray<NSValue *> *waypoints;
 
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithElementId:(NSString *)elementId

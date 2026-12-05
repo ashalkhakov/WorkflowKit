@@ -507,9 +507,16 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @interface WFSequenceFlow ()
 @property (nonatomic, strong) NSMutableArray<WFListener *> *mutableListeners;
+@property (nonatomic, readwrite, copy) NSString *name;
+@property (nonatomic, readwrite, copy) NSArray<NSValue *> *waypoints;
 @end
 
 @implementation WFSequenceFlow
+
+- (NSArray<NSValue *> *)waypoints
+{
+	return _waypoints ?: @[];
+}
 
 - (NSArray<WFListener *> *)listeners
 {

@@ -24,6 +24,8 @@
 
 @interface WFSequenceFlow (WFBuilderAccess)
 - (void)addListener:(WFListener *)listener;
+- (void)setName:(NSString *)name;
+- (void)setWaypoints:(NSArray<NSValue *> *)waypoints;
 @end
 
 @interface WFTask (WFBuilderAccess)
@@ -1120,17 +1122,8 @@
 		[node setName:name];
 		return self;
 	}
-	WFSequenceFlow *flow = [self.flows objectForKey:elementId];
-	if (flow != nil) {
-		WFSequenceFlow *named =
-			[[WFSequenceFlow alloc] initWithElementId:flow.elementId
-			                                     name:name
-			                                 sourceId:flow.sourceId
-			                                 targetId:flow.targetId
-			                                condition:flow.condition
-			                              defaultFlow:flow.isDefaultFlow];
-		[self.flows setObject:named forKey:elementId];
-	}
+	/* In place: the flow keeps the listeners it was given. */
+	[[self.flows objectForKey:elementId] setName:name];
 	return self;
 }
 
@@ -1145,6 +1138,12 @@
 	node.boundsY = y;
 	node.boundsWidth = width;
 	node.boundsHeight = height;
+	return self;
+}
+
+- (instancetype)setWaypoints:(NSArray<NSValue *> *)waypoints forFlow:(NSString *)flowId
+{
+	[[self.flows objectForKey:flowId] setWaypoints:waypoints];
 	return self;
 }
 

@@ -132,6 +132,44 @@
 	XCTAssertEqualObjects([WFBpmnWriter XMLStringFromDefinition:again error:&error], xml);
 }
 
+/* A flow's edge keeps its route; one without a route is drawn straight
+ * between its nodes' centres. A flow's name does not cost it its
+ * listeners. */
+- (void)testEdgesKeepTheirWaypoints
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"routes"];
+	[[[b addStart:@"start"] addUserTask:@"work" name:@"Work" assignee:@"a"] addEnd:@"end"];
+	[b connect:@"start" to:@"work" flowId:@"routed"];
+	[b connect:@"work" to:@"end" flowId:@"straight"];
+	[b setBoundsFor:@"start" x:100 y:100 width:36 height:36];
+	[b setBoundsFor:@"work" x:200 y:200 width:100 height:80];
+	[b setBoundsFor:@"end" x:400 y:222 width:36 height:36];
+	NSArray *route = @[ [NSValue valueWithPoint:NSMakePoint(118, 136)], [NSValue valueWithPoint:NSMakePoint(118, 240)],
+	                    [NSValue valueWithPoint:NSMakePoint(200, 240)] ];
+	[b setWaypoints:route forFlow:@"routed"];
+	[b addListener:[WFListener listenerOn:WFListenerEventTake
+	                             delegate:[WFDelegateReference referenceToClass:@"org.acme.Take" fields:nil]]
+	    forElement:@"routed"];
+	[b setName:@"Begin" forElement:@"routed"];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	XCTAssertEqual([[definition flowWithId:@"routed"].listeners count], (NSUInteger)1, @"named, it keeps its listener");
+
+	NSString *xml = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertNotNil(xml, @"%@", error);
+	XCTAssertTrue([xml rangeOfString:@"<di:waypoint x=\"118\" y=\"240\"/>"].location != NSNotFound, @"%@", xml);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertNotNil(again, @"%@", error);
+	WFSequenceFlow *routed = [again flowWithId:@"routed"];
+	XCTAssertEqualObjects(routed.waypoints, route);
+	XCTAssertEqualObjects(routed.name, @"Begin");
+	XCTAssertEqual([routed.listeners count], (NSUInteger)1, @"read with its name, it keeps its listener");
+	NSArray *straight = @[ [NSValue valueWithPoint:NSMakePoint(250, 240)], [NSValue valueWithPoint:NSMakePoint(418, 240)] ];
+	XCTAssertEqualObjects([again flowWithId:@"straight"].waypoints, straight);
+	XCTAssertEqualObjects([WFBpmnWriter XMLStringFromDefinition:again error:&error], xml);
+}
+
 static NSString * const WFModelerInvoice =
 	@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 	 @"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
@@ -233,6 +271,8 @@ static NSString * const WFModelerInvoice =
 	XCTAssertEqualObjects(definition.historyTimeToLive, @180);
 	XCTAssertEqualObjects([[definition nodeWithId:@"StartEvent_1"] name], @"Invoice received");
 	XCTAssertEqualWithAccuracy([[definition nodeWithId:@"Task_approve"] boundsX], 370.0, 0.001);
+	NSArray *flow1 = @[ [NSValue valueWithPoint:NSMakePoint(215, 117)], [NSValue valueWithPoint:NSMakePoint(265, 117)] ];
+	XCTAssertEqualObjects([definition flowWithId:@"Flow_1"].waypoints, flow1);
 	XCTAssertEqualObjects([(WFTask *)[definition nodeWithId:@"Task_approve"] assignee], @"demo");
 	XCTAssertEqualObjects([[definition flowWithId:@"Flow_big"].condition expressionString],
 		@"amount > 1000");

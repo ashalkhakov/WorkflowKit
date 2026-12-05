@@ -141,7 +141,6 @@ Refused: `PRIORITY` and `OUTPUT ORDER`, business knowledge models, decision serv
 | Data | data object, data store, data association, properties as BPMN itemAware |
 | Multi-instance extras | `asyncBefore`/`asyncAfter` on the loop characteristics themselves, `loopDataInputRef`/`inputDataItem` and the output side, `complexBehaviorDefinition` |
 | Call activity extras | tenants (`camunda:calledElementTenantId`), CMMN cases (`camunda:caseRef`) |
-| Execution extras | full BPMN DI edge waypoints |
 
 ## 6. XML shape
 
@@ -151,7 +150,7 @@ Standard BPMN 2.0 (`http://www.omg.org/spec/BPMN/20100524/MODEL`), as Camunda Mo
 - Timers as `timeDate`, `timeDuration` or `timeCycle`, as ISO-8601 text or an expression (see section 2).
 - Embedded subprocesses hold their own flow elements.
 - Settings BPMN has no attribute for use Camunda's namespace (`http://camunda.org/schema/1.0/bpmn`, prefix `camunda`); `wf:` (`https://workflowkit.local/bpmn`) is used only for a script task's action.
-- Layout is BPMN DI: a `BPMNShape` with `dc:Bounds` per node that has bounds, and a straight `BPMNEdge` per flow between two such nodes. The engine keeps no edge waypoints.
+- Layout is BPMN DI: a `BPMNShape` with `dc:Bounds` per node that has bounds, and a `BPMNEdge` per flow with its `di:waypoint`s, or, for a flow without them between two nodes with bounds, a straight edge between their centres.
 
 The reader fails on any out-of-scope element, naming it, rather than dropping it. Documentation, extension elements, lanes, annotations and data objects are ignored. Only processes with `isExecutable="true"` are read.
 
@@ -178,8 +177,6 @@ Deploying stores the XML, and the engine runs the definition read back from it, 
 | History | Written in the command's transaction at `historyLevel`: NONE, ACTIVITY (process, activity and task instances), AUDIT (and latest variables; the default), FULL (and variable updates, incidents, the job log, decision evaluations). The store keeps the level. `camunda:historyTimeToLive` (days) lets cleanup remove an ended instance's history. |
 | Persistence | `WFStore`: Core Data (`Model/WorkflowKit.xcdatamodeld`) over in-memory, SQLite or a FreeCoreData SQL backend. |
 
-Node layout for the designer is stored on each `WFFlowNode` as `boundsX/Y/Width/Height` and exported as BPMN DI.
+Layout is stored on each `WFFlowNode` as `boundsX/Y/Width/Height` and on each `WFSequenceFlow` as its `waypoints`, and exported as BPMN DI.
 
 Tests: `Tests/` holds each area's tests in a `WF*Tests.inc`, run on every store -- in memory, SQLite, and FreeCoreData's PostgreSQL and MySQL stores when their servers are given -- by a class per area and backend on a shared `WFTestCase`; FEEL and DMN, which need no store, are plain classes. On GNUstep, `make test` builds the library and runs the bundle under tools-xctest; see `CLAUDE.md` for the patched stack it is built against and how to name the servers.
-
-V3 candidates: full BPMN DI edge waypoints.

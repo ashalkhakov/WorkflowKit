@@ -298,6 +298,9 @@
                            y:(double)y
                        width:(double)width
                       height:(double)height;
+/* A flow's edge in the diagram, as NSPoint values. Without them the
+ * writer draws a straight edge between its nodes' centres. */
+- (instancetype)setWaypoints:(NSArray<NSValue *> *)waypoints forFlow:(NSString *)flowId;
 
 - (instancetype)connect:(NSString *)sourceId to:(NSString *)targetId;
 - (instancetype)connect:(NSString *)sourceId

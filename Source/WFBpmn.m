@@ -802,18 +802,29 @@ WFCaughtCode(NSString *code)
 	}
 	[parent addChild:element];
 
-	/* A straight edge between the shapes' centres: the diagram needs an
-	 * edge to show the flow at all, and we keep no waypoints. */
-	WFFlowNode *source = [scope nodeWithId:flow.sourceId];
-	WFFlowNode *target = [scope nodeWithId:flow.targetId];
-	if (source.boundsWidth > 0 && target.boundsWidth > 0) {
+	/* The flow's own route, or else a straight edge between the shapes'
+	 * centres: the diagram needs an edge to show the flow at all. */
+	NSArray<NSValue *> *points = flow.waypoints;
+	if ([points count] < 2) {
+		WFFlowNode *source = [scope nodeWithId:flow.sourceId];
+		WFFlowNode *target = [scope nodeWithId:flow.targetId];
+		points = nil;
+		if (source.boundsWidth > 0 && target.boundsWidth > 0) {
+			points = @[
+				[NSValue valueWithPoint:NSMakePoint(source.boundsX + source.boundsWidth / 2,
+					source.boundsY + source.boundsHeight / 2)],
+				[NSValue valueWithPoint:NSMakePoint(target.boundsX + target.boundsWidth / 2,
+					target.boundsY + target.boundsHeight / 2)] ];
+		}
+	}
+	if (points != nil) {
 		NSXMLElement *edge = WFElement(@"bpmndi:BPMNEdge");
 		WFSet(edge, @"id", WFXMLId(@"Edge_", flow.elementId));
 		WFSet(edge, @"bpmnElement", flow.elementId);
-		for (WFFlowNode *end in @[ source, target ]) {
+		for (NSValue *point in points) {
 			NSXMLElement *waypoint = WFElement(@"di:waypoint");
-			WFSet(waypoint, @"x", WFNumber(end.boundsX + end.boundsWidth / 2));
-			WFSet(waypoint, @"y", WFNumber(end.boundsY + end.boundsHeight / 2));
+			WFSet(waypoint, @"x", WFNumber([point pointValue].x));
+			WFSet(waypoint, @"y", WFNumber([point pointValue].y));
 			[edge addChild:waypoint];
 		}
 		[context.plane addChild:edge];
@@ -862,6 +873,10 @@ WFIgnoredElements(void)
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *signals;
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *escalations;
 @property (nonatomic, strong) NSDictionary<NSString *, NSXMLElement *> *shapes;
+/* Each flow's BPMNEdge, by the flow's id; and how many sequence flows
+ * have each id, as an edge names one by its id. */
+@property (nonatomic, strong) NSDictionary<NSString *, NSXMLElement *> *edges;
+@property (nonatomic, strong) NSCountedSet<NSString *> *flowIds;
 @property (nonatomic, copy) NSString *expressionLanguage;
 @property (nonatomic, strong) NSError *error;
 /* Every problem, the first the error, and the elements they are about:
@@ -923,6 +938,8 @@ WFIgnoredElements(void)
 }
 
 + (void)collectShapes:(NSXMLElement *)element into:(NSMutableDictionary *)shapes
+                edges:(NSMutableDictionary *)edges
+              flowIds:(NSCountedSet *)flowIds
 {
 	for (NSXMLNode *child in [element children]) {
 		if ([child kind] != NSXMLElementKind) {
@@ -938,7 +955,21 @@ WFIgnoredElements(void)
 				}
 			}
 		}
-		[self collectShapes:e into:shapes];
+		if ([[e URI] isEqualToString:WFBpmnDINamespace]
+		    && [[e localName] isEqualToString:@"BPMNEdge"]) {
+			NSString *ref = [self attr:@"bpmnElement" of:e];
+			if (ref != nil) {
+				[edges setObject:e forKey:ref];
+			}
+		}
+		if ([[e URI] isEqualToString:WFBpmnNamespace]
+		    && [[e localName] isEqualToString:@"sequenceFlow"]) {
+			NSString *flowId = [self attr:@"id" of:e];
+			if (flowId != nil) {
+				[flowIds addObject:flowId];
+			}
+		}
+		[self collectShapes:e into:shapes edges:edges flowIds:flowIds];
 	}
 }
 
@@ -1008,8 +1039,12 @@ WFIgnoredElements(void)
 	context.signals = signals;
 	context.escalations = escalations;
 	NSMutableDictionary *shapes = [NSMutableDictionary dictionary];
-	[self collectShapes:root into:shapes];
+	NSMutableDictionary *edges = [NSMutableDictionary dictionary];
+	NSCountedSet *flowIds = [NSCountedSet set];
+	[self collectShapes:root into:shapes edges:edges flowIds:flowIds];
 	context.shapes = shapes;
+	context.edges = edges;
+	context.flowIds = flowIds;
 
 	if ([processes count] == 0) {
 		[problems addObject:WFBpmnError(@"no executable process (isExecutable=\"true\")")];
@@ -2352,6 +2387,19 @@ WFIsExpressionText(NSString *text)
 	NSString *label = [self attr:@"name" of:element];
 	if (label != nil) {
 		[builder setName:label forElement:flowId];
+	}
+	/* An edge names its flow by id: when flows in different scopes share
+	 * one, which edge is whose cannot be told. */
+	NSXMLElement *edge = [context.flowIds countForObject:flowId] == 1 ? [context.edges objectForKey:flowId] : nil;
+	NSMutableArray *waypoints = [NSMutableArray array];
+	for (NSXMLElement *waypoint in [self children:edge of:WFBpmnDINodesNamespace]) {
+		if ([[waypoint localName] isEqualToString:@"waypoint"]) {
+			[waypoints addObject:[NSValue valueWithPoint:NSMakePoint(
+				[[self attr:@"x" of:waypoint] doubleValue], [[self attr:@"y" of:waypoint] doubleValue])]];
+		}
+	}
+	if ([waypoints count] >= 2) {
+		[builder setWaypoints:waypoints forFlow:flowId];
 	}
 }
 
