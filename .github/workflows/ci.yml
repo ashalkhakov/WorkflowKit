@@ -128,13 +128,15 @@ jobs:
             libpq-dev libmariadb-dev \
             libcairo2-dev libjpeg-dev libtiff-dev libpng-dev libfreetype-dev libfontconfig1-dev \
             libxrender-dev liblcms2-dev libxt-dev libxmu-dev libxft-dev libxrandr-dev \
-            libxfixes-dev libxcursor-dev
+            libxfixes-dev libxcursor-dev libgl-dev libgl1-mesa-dri libsndfile1-dev libao-dev
           # libsqlite3, libpq and MariaDB Connector/C are FreeCoreData's:
           # NSSQLitePersistentStore links the first, its PostgreSQL store
           # the second, and its MySQL store the third, which speaks to MySQL
           # servers too. Cairo and the X libraries are libs-back's; cairo,
           # freetype, fontconfig, Xrender, lcms2 and the image libraries
-          # Opal's, as XFormsKit's CI has them.
+          # Opal's, as XFormsKit's CI has them. GL is libs-back's GLX and
+          # libsndfile and libao libs-gui's sound bundles, which
+          # build-gnustep.sh's verify step requires.
           # The gnustep-2.0 runtime needs ld.gold or lld; ld.gold is gone
           # from binutils on 24.04.
           if [ -x /usr/bin/ld.gold ]; then
