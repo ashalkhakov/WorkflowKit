@@ -285,6 +285,22 @@ WKDNestedCamunda(NSString *label, NSString *outer, NSString *local)
 	}));
 }
 
+/* A camunda flag on the element's child: the loop's camunda:asyncBefore. */
+static WKDProperty *
+WKDNestedFlag(NSString *label, NSString *outer, NSString *local, BOOL byDefault)
+{
+	NSString *fallback = byDefault ? @"true" : @"false";
+	return WKDMake(label, WKDPropertyCheck, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		NSXMLElement *child = WKDChild(element, WKDBpmnNamespace, outer);
+		NSString *value = child != nil ? WKDQualifiedAttribute(document, child, WKDCamundaNamespace, local) : nil;
+		return [value isEqualToString:@"true"] || [value isEqualToString:@"false"] ? value : fallback;
+	}, WKDEditing(label, ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		NSXMLElement *child = WKDEnsureChild(document, element, WKDBpmnNamespace, outer);
+		WKDSetQualifiedAttribute(document, child, WKDCamundaNamespace, local,
+		                         [value isEqualToString:fallback] ? nil : value);
+	}));
+}
+
 #pragma mark General
 
 static WKDProperty *
@@ -573,10 +589,37 @@ WKDLoopProperties(void)
 	WKDProperty *collection = WKDNestedCamunda(@"Collection", @"multiInstanceLoopCharacteristics", @"collection");
 	collection.placeholder = @"reviewers";
 	WKDHoldingExpression(collection, WFExpressionPlaceExpression);
+	/* loopDataOutputRef, a variable's name, and outputDataItem's name. */
+	WKDProperty *outputs = WKDMake(@"Output collection", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDChildText(WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"),
+		                    WKDBpmnNamespace, @"loopDataOutputRef");
+	}, WKDEditing(@"Output collection", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetChildText(document, WKDEnsureChild(document, element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"),
+		                WKDBpmnNamespace, @"loopDataOutputRef", value);
+	}));
+	outputs.placeholder = @"verdicts";
+	WKDProperty *output = WKDMake(@"Output element", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		NSXMLElement *item = WKDChild(WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"),
+		                              WKDBpmnNamespace, @"outputDataItem");
+		return WKDAttribute(item, @"name") ?: WKDAttribute(item, @"id");
+	}, WKDEditing(@"Output element", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		NSXMLElement *characteristics = WKDEnsureChild(document, element, WKDBpmnNamespace,
+		                                               @"multiInstanceLoopCharacteristics");
+		if ([value length] == 0) {
+			[WKDChild(characteristics, WKDBpmnNamespace, @"outputDataItem") detach];
+			return;
+		}
+		WKDSetAttribute(WKDEnsureChild(document, characteristics, WKDBpmnNamespace, @"outputDataItem"), @"name", value);
+	}));
+	output.placeholder = @"verdict";
 	return @[ loop, collection,
 	          WKDNestedCamunda(@"Element variable", @"multiInstanceLoopCharacteristics", @"elementVariable"),
 	          WKDNestedExpression(@"Cardinality", @"multiInstanceLoopCharacteristics", @"loopCardinality", YES),
-	          WKDNestedExpression(@"Completion", @"multiInstanceLoopCharacteristics", @"completionCondition", YES) ];
+	          WKDNestedExpression(@"Completion", @"multiInstanceLoopCharacteristics", @"completionCondition", YES),
+	          outputs, output,
+	          WKDNestedFlag(@"Body asynchronous before", @"multiInstanceLoopCharacteristics", @"asyncBefore", NO),
+	          WKDNestedFlag(@"Body asynchronous after", @"multiInstanceLoopCharacteristics", @"asyncAfter", NO),
+	          WKDNestedFlag(@"Body exclusive", @"multiInstanceLoopCharacteristics", @"exclusive", YES) ];
 }
 
 #pragma mark Events

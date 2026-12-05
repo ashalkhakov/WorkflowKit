@@ -177,6 +177,22 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
                elementVariable:(NSString *)elementVariable
            completionCondition:(WFFeelExpression *)completionCondition
 {
+	return [self initSequential:sequential loopCardinality:loopCardinality collection:collection
+	            elementVariable:elementVariable completionCondition:completionCondition
+	           outputCollection:nil outputElement:nil asyncBefore:NO asyncAfter:NO exclusive:YES];
+}
+
+- (instancetype)initSequential:(BOOL)sequential
+               loopCardinality:(WFFeelExpression *)loopCardinality
+                    collection:(WFFeelExpression *)collection
+               elementVariable:(NSString *)elementVariable
+           completionCondition:(WFFeelExpression *)completionCondition
+              outputCollection:(NSString *)outputCollection
+                 outputElement:(NSString *)outputElement
+                   asyncBefore:(BOOL)asyncBefore
+                    asyncAfter:(BOOL)asyncAfter
+                     exclusive:(BOOL)exclusive
+{
 	self = [super init];
 	if (self) {
 		_sequential = sequential;
@@ -184,6 +200,11 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 		_collection = collection;
 		_elementVariable = [elementVariable copy];
 		_completionCondition = completionCondition;
+		_outputCollection = [outputCollection copy];
+		_outputElement = [outputElement copy];
+		_asyncBefore = asyncBefore;
+		_asyncAfter = asyncAfter;
+		_exclusive = exclusive;
 	}
 	return self;
 }

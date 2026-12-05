@@ -331,11 +331,13 @@ WFLoopDocument(NSString *loop)
 	XCTAssertEqualObjects([loop.completionCondition expressionString], @"approved = false");
 
 	NSDictionary *refused = @{
-		@"<bpmn:multiInstanceLoopCharacteristics camunda:asyncBefore=\"true\">"
-		 @"<bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>":
-			@"camunda:asyncBefore",
-		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopDataInputRef>x</bpmn:loopDataInputRef>"
-		 @"</bpmn:multiInstanceLoopCharacteristics>": @"loopDataInputRef",
+		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>3</bpmn:loopCardinality>"
+		 @"<bpmn:complexBehaviorDefinition/></bpmn:multiInstanceLoopCharacteristics>": @"complexBehaviorDefinition",
+		@"<bpmn:multiInstanceLoopCharacteristics camunda:collection=\"a\">"
+		 @"<bpmn:loopDataInputRef>b</bpmn:loopDataInputRef></bpmn:multiInstanceLoopCharacteristics>": @"not both",
+		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>3</bpmn:loopCardinality>"
+		 @"<bpmn:loopDataOutputRef>all</bpmn:loopDataOutputRef></bpmn:multiInstanceLoopCharacteristics>":
+			@"output collection and an output element",
 		@"<bpmn:standardLoopCharacteristics/>": @"standard loops",
 		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>3</bpmn:loopCardinality>"
 		 @"<bpmn:completionCondition>${size(list) > 1}"
@@ -359,5 +361,113 @@ WFLoopDocument(NSString *loop)
 		XCTAssertNotNil(read, @"%@", error);
 		XCTAssertEqualObjects([[[read nodeWithId:@"review"] multiInstance].completionCondition expressionString],
 			@"nrOfCompletedInstances / nrOfInstances >= 0.6");
+	}
+}
+
+static WFFeelExpression *
+WFFeel(NSString *text)
+{
+	return [WFFeelExpression expressionWithString:text error:NULL];
+}
+
+/* The loop characteristics' asyncBefore and asyncAfter hold the body back:
+ * a job starts its instances, and another takes the flows after the last. */
+- (void)testTheLoopCharacteristicsAsyncIsTheBodys
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	NSString *pid = [self run:[self loop:^(WFDefinitionBuilder *b) {
+		[b setMultiInstance:[[WFMultiInstance alloc] initSequential:NO loopCardinality:WFFeel(@"2") collection:nil
+			elementVariable:nil completionCondition:nil outputCollection:nil outputElement:nil
+			asyncBefore:YES asyncAfter:YES exclusive:NO] forElement:@"work"];
+	} kind:@"user"] engine:engine variables:nil];
+	XCTAssertEqual([[engine.taskService tasksForProcessInstance:pid] count], (NSUInteger)0);
+	WFJob *before = [[engine.managementService jobsForProcessInstance:pid] lastObject];
+	XCTAssertEqualObjects(before.activityId, @"work");
+	XCTAssertEqualObjects(before.jobType, WFJobTypeAsyncBeforeName);
+	XCTAssertFalse(before.isExclusive, @"the loop characteristics' exclusive");
+	XCTAssertTrue([engine.managementService executeJob:before.jobId error:&error], @"%@", error);
+
+	NSArray *tasks = [engine.taskService tasksForProcessInstance:pid];
+	XCTAssertEqual([tasks count], (NSUInteger)2, @"both instances at once");
+	for (WFWorkItem *task in tasks) {
+		XCTAssertTrue([engine.taskService completeTask:task.taskId variables:nil error:&error], @"%@", error);
+	}
+	XCTAssertEqual([[engine.taskService tasksForProcessInstance:pid] count], (NSUInteger)0, @"the flows wait for a job");
+	XCTAssertNotNil([[[self history:pid activity:@"work#multiInstanceBody" engine:engine] lastObject] endTime]);
+	WFJob *after = [[engine.managementService jobsForProcessInstance:pid] lastObject];
+	XCTAssertEqualObjects(after.jobType, WFJobTypeAsyncAfterName);
+	XCTAssertTrue([engine.managementService executeJob:after.jobId error:&error], @"%@", error);
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ]);
+}
+
+/* Each instance's output element goes into the output collection at its
+ * index, whatever order they finish in; the element stays each
+ * instance's own. */
+- (void)testAnOutputCollectionGathersEachInstancesValue
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self loop:^(WFDefinitionBuilder *b) {
+		[b setMultiInstance:[[WFMultiInstance alloc] initSequential:NO loopCardinality:nil collection:WFFeel(@"reviewers")
+			elementVariable:@"reviewer" completionCondition:nil outputCollection:@"verdicts" outputElement:@"verdict"
+			asyncBefore:NO asyncAfter:NO exclusive:YES] forElement:@"work"];
+	} kind:@"service"] engine:engine variables:@{ @"reviewers": @[ @"ann", @"bob", @"cy" ] }];
+	NSArray *tasks = [self fetch:@"work" engine:engine];
+	XCTAssertEqual([tasks count], (NSUInteger)3);
+	for (WFExternalTask *task in [tasks reverseObjectEnumerator]) {
+		[self finish:task engine:engine
+		   variables:@{ @"verdict": [[task.variables objectForKey:@"reviewer"] uppercaseString] }];
+	}
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ]);
+	NSDictionary *variables = [engine.runtimeService variablesForProcessInstance:pid error:NULL];
+	XCTAssertEqualObjects([variables objectForKey:@"verdicts"], (@[ @"ANN", @"BOB", @"CY" ]));
+	XCTAssertNil([variables objectForKey:@"verdict"], @"each instance's own");
+}
+
+/* Instances the completion condition cancels leave their slots null. */
+- (void)testAnOutputCollectionKeepsNullForInstancesThatDidNotFinish
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self loop:^(WFDefinitionBuilder *b) {
+		[b setMultiInstance:[[WFMultiInstance alloc] initSequential:NO loopCardinality:WFFeel(@"3") collection:nil
+			elementVariable:nil completionCondition:WFFeel(@"nrOfCompletedInstances >= 1")
+			outputCollection:@"results" outputElement:@"result" asyncBefore:NO asyncAfter:NO exclusive:YES]
+		       forElement:@"work"];
+	} kind:@"service"] engine:engine variables:nil];
+	NSArray *tasks = [self fetch:@"work" engine:engine];
+	XCTAssertEqual([tasks count], (NSUInteger)3);
+	[self finish:[tasks objectAtIndex:1] engine:engine variables:@{ @"result": @42 }];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ]);
+	XCTAssertEqualObjects([[engine.runtimeService variablesForProcessInstance:pid error:NULL] objectForKey:@"results"],
+		(@[ [NSNull null], @42, [NSNull null] ]));
+}
+
+/* BPMN's loopDataInputRef and inputDataItem are camunda:collection and
+ * camunda:elementVariable; the output side and the body's async are read
+ * and written. */
+- (void)testReadsAndWritesLoopDataAndTheBodysAsync
+{
+	NSError *error = nil;
+	NSString *xml = WFLoopDocument(
+		@"<bpmn:multiInstanceLoopCharacteristics camunda:asyncBefore=\"true\" camunda:asyncAfter=\"true\" "
+		 @"camunda:exclusive=\"false\"><bpmn:loopDataInputRef>reviewers</bpmn:loopDataInputRef>"
+		 @"<bpmn:loopDataOutputRef>verdicts</bpmn:loopDataOutputRef><bpmn:inputDataItem id=\"reviewer\"/>"
+		 @"<bpmn:outputDataItem name=\"verdict\"/></bpmn:multiInstanceLoopCharacteristics>");
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertNotNil(written, @"%@", error);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	for (WFProcessDefinition *each in @[ definition, again ]) {
+		WFMultiInstance *loop = [[each nodeWithId:@"review"] multiInstance];
+		XCTAssertEqualObjects([loop.collection expressionString], @"reviewers");
+		XCTAssertEqualObjects(loop.elementVariable, @"reviewer");
+		XCTAssertEqualObjects(loop.outputCollection, @"verdicts");
+		XCTAssertEqualObjects(loop.outputElement, @"verdict");
+		XCTAssertTrue(loop.isAsyncBefore);
+		XCTAssertTrue(loop.isAsyncAfter);
+		XCTAssertFalse(loop.isExclusive);
 	}
 }

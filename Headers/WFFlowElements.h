@@ -80,12 +80,34 @@
 /* The name each instance sees its item under; nil for none. */
 @property (nonatomic, readonly, copy) NSString *elementVariable;
 @property (nonatomic, readonly, strong) WFFeelExpression *completionCondition;
+/* loopDataOutputRef and outputDataItem: each instance's value of the
+ * output element goes into the list at its index, which is set where the
+ * activity is as it completes; an instance that did not finish leaves
+ * null. Both nil for none. */
+@property (nonatomic, readonly, copy) NSString *outputCollection;
+@property (nonatomic, readonly, copy) NSString *outputElement;
+/* camunda:asyncBefore, asyncAfter and exclusive on the loop
+ * characteristics: the body's, before it starts its instances and after
+ * the last; the activity's own are each instance's. */
+@property (nonatomic, readonly, getter=isAsyncBefore) BOOL asyncBefore;
+@property (nonatomic, readonly, getter=isAsyncAfter) BOOL asyncAfter;
+@property (nonatomic, readonly, getter=isExclusive) BOOL exclusive;
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initSequential:(BOOL)sequential
                loopCardinality:(WFFeelExpression *)loopCardinality
                     collection:(WFFeelExpression *)collection
                elementVariable:(NSString *)elementVariable
-           completionCondition:(WFFeelExpression *)completionCondition NS_DESIGNATED_INITIALIZER;
+           completionCondition:(WFFeelExpression *)completionCondition;
+- (instancetype)initSequential:(BOOL)sequential
+               loopCardinality:(WFFeelExpression *)loopCardinality
+                    collection:(WFFeelExpression *)collection
+               elementVariable:(NSString *)elementVariable
+           completionCondition:(WFFeelExpression *)completionCondition
+              outputCollection:(NSString *)outputCollection
+                 outputElement:(NSString *)outputElement
+                   asyncBefore:(BOOL)asyncBefore
+                    asyncAfter:(BOOL)asyncAfter
+                     exclusive:(BOOL)exclusive NS_DESIGNATED_INITIALIZER;
 @end
 
 typedef NS_ENUM(NSInteger, WFTimerKind) {

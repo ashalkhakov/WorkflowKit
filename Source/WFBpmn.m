@@ -362,8 +362,26 @@ WFCaughtCode(NSString *code)
 	}
 	WFSet(element, @"camunda:collection", [loop.collection expressionString]);
 	WFSet(element, @"camunda:elementVariable", loop.elementVariable);
+	if (loop.isAsyncBefore) {
+		WFSet(element, @"camunda:asyncBefore", @"true");
+	}
+	if (loop.isAsyncAfter) {
+		WFSet(element, @"camunda:asyncAfter", @"true");
+	}
+	if (!loop.isExclusive) {
+		WFSet(element, @"camunda:exclusive", @"false");
+	}
 	if (loop.loopCardinality != nil) {
 		[element addChild:WFFormalExpression(@"bpmn:loopCardinality", [loop.loopCardinality expressionString])];
+	}
+	/* In the schema's order: loopDataOutputRef, then outputDataItem. */
+	if (loop.outputCollection != nil) {
+		NSXMLElement *ref = WFElement(@"bpmn:loopDataOutputRef");
+		[ref setStringValue:loop.outputCollection];
+		[element addChild:ref];
+		NSXMLElement *item = WFElement(@"bpmn:outputDataItem");
+		WFSet(item, @"name", loop.outputElement);
+		[element addChild:item];
 	}
 	if (loop.completionCondition != nil) {
 		[element addChild:WFFormalExpression(@"bpmn:completionCondition",
@@ -2308,23 +2326,29 @@ WFIsExpressionText(NSString *text)
          context:(WFBpmnReadContext *)context
 {
 	NSUInteger reported = [context.problems count];
-	for (NSString *unsupported in @[ @"asyncBefore", @"asyncAfter", @"exclusive" ]) {
-		if ([self attr:unsupported namespace:WFCamundaNamespace of:loop] != nil) {
-			[self fail:context error:WFBpmnError(
-				@"%@: camunda:%@ on the multi-instance body is not supported yet; set it on the activity",
-				elementId, unsupported)];
-			return NO;
-		}
+	if ([self child:loop named:@"complexBehaviorDefinition"] != nil) {
+		[self fail:context error:WFBpmnError(@"%@: complexBehaviorDefinition is not supported", elementId)];
+		return NO;
 	}
-	for (NSString *unsupported in @[ @"loopDataInputRef", @"inputDataItem", @"loopDataOutputRef",
-	                                 @"outputDataItem", @"complexBehaviorDefinition" ]) {
-		if ([self child:loop named:unsupported] != nil) {
-			[self fail:context error:WFBpmnError(
-				@"%@: %@ is not supported; use camunda:collection and camunda:elementVariable",
-				elementId, unsupported)];
-			return NO;
-		}
+	/* BPMN's own form of the collection and the element variable, and the
+	 * only form of the output: loopDataInputRef names the collection, and
+	 * the data items name what an instance sees and gives. */
+	NSString *inputRef = [self trimmed:[[self child:loop named:@"loopDataInputRef"] stringValue]];
+	NSString *inputItem = [self dataItemName:[self child:loop named:@"inputDataItem"]];
+	NSString *outputRef = [self trimmed:[[self child:loop named:@"loopDataOutputRef"] stringValue]];
+	NSString *outputItem = [self dataItemName:[self child:loop named:@"outputDataItem"]];
+	NSString *collectionText = [self attr:@"collection" namespace:WFCamundaNamespace of:loop];
+	NSString *elementVariable = [self attr:@"elementVariable" namespace:WFCamundaNamespace of:loop];
+	if (([inputRef length] > 0 && collectionText != nil) || (inputItem != nil && elementVariable != nil)) {
+		[self fail:context error:WFBpmnError(
+			@"%@: give the collection and the element variable as camunda:collection and camunda:elementVariable or as loopDataInputRef and inputDataItem, not both",
+			elementId)];
+		return NO;
 	}
+	if ([inputRef length] > 0) {
+		collectionText = inputRef;
+	}
+	elementVariable = elementVariable ?: inputItem;
 	WFFeelExpression *cardinality = nil;
 	WFFeelExpression *collection = nil;
 	WFFeelExpression *completion = nil;
@@ -2335,7 +2359,6 @@ WFIsExpressionText(NSString *text)
 		                              what:[NSString stringWithFormat:@"%@: loop cardinality", elementId]
 		                           context:context];
 	}
-	NSString *collectionText = [self attr:@"collection" namespace:WFCamundaNamespace of:loop];
 	if (collectionText != nil) {
 		collection = [self expressionFrom:collectionText
 		                         language:nil
@@ -2353,13 +2376,25 @@ WFIsExpressionText(NSString *text)
 		return NO;
 	}
 	BOOL sequential = [[self attr:@"isSequential" of:loop] isEqualToString:@"true"];
+	NSString *exclusive = [self attr:@"exclusive" namespace:WFCamundaNamespace of:loop];
 	[builder setMultiInstance:[[WFMultiInstance alloc] initSequential:sequential
 		loopCardinality:cardinality
 		     collection:collection
-		elementVariable:[self attr:@"elementVariable" namespace:WFCamundaNamespace of:loop]
-		completionCondition:completion]
+		elementVariable:elementVariable
+		completionCondition:completion
+		outputCollection:[outputRef length] > 0 ? outputRef : nil
+		   outputElement:outputItem
+		     asyncBefore:[[self attr:@"asyncBefore" namespace:WFCamundaNamespace of:loop] isEqualToString:@"true"]
+		      asyncAfter:[[self attr:@"asyncAfter" namespace:WFCamundaNamespace of:loop] isEqualToString:@"true"]
+		       exclusive:exclusive == nil || [exclusive isEqualToString:@"true"]]
 	               forElement:elementId];
 	return YES;
+}
+
+/* A data input or output's name, or else its id. */
++ (NSString *)dataItemName:(NSXMLElement *)item
+{
+	return [self attr:@"name" of:item] ?: [self attr:@"id" of:item];
 }
 
 + (void)readFlow:(NSXMLElement *)element

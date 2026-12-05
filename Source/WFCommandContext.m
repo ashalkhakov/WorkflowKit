@@ -561,14 +561,16 @@ WFGone(NSManagedObject *object)
 
 - (void)enter:(WFFlowNode *)node execution:(WFExecutionEntity *)execution
 {
-	/* A multi-instance activity's asyncBefore is each instance's. */
+	/* A multi-instance activity's asyncBefore is each instance's; the
+	 * loop characteristics' is its body's. */
 	BOOL body = node.multiInstance != nil && ![self isInstance:execution of:node];
-	if (node.isAsyncBefore && !body) {
+	if (body ? node.multiInstance.isAsyncBefore : node.isAsyncBefore) {
 		/* The command stops here; a job enters the node. */
 		execution.activityId = node.elementId;
 		execution.activityInstanceId = [WFCommandContext newId];
 		execution.isActive = YES;
-		[self job:WFJobTypeAsyncBefore execution:execution node:node due:[NSDate date]];
+		[self job:WFJobTypeAsyncBefore execution:execution node:node due:[NSDate date]
+		    exclusive:body ? node.multiInstance.isExclusive : node.isExclusive];
 		return;
 	}
 	[self enterNow:node execution:execution];
@@ -1162,6 +1164,15 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
                node:(WFFlowNode *)node
                 due:(NSDate *)due
 {
+	return [self job:type execution:execution node:node due:due exclusive:node.isExclusive];
+}
+
+- (WFJobEntity *)job:(NSString *)type
+          execution:(WFExecutionEntity *)execution
+               node:(WFFlowNode *)node
+                due:(NSDate *)due
+          exclusive:(BOOL)exclusive
+{
 	NSInteger attempts = WF_DEFAULT_ATTEMPTS;
 	NSArray *delays = nil;
 	WFParseRetryCycle(node.retryTimeCycle, &attempts, &delays);
@@ -1173,12 +1184,11 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	job.dueDate = due;
 	job.createdAt = [NSDate date];
 	job.retries = (int32_t)attempts;
-	job.exclusive = node.isExclusive;
+	job.exclusive = exclusive;
 	job.execution = execution;
 	[self historyJob:job state:WFJobLogStateCreated];
 	NSString *jobId = job.jobId;
 	NSString *processInstanceId = job.processInstanceId;
-	BOOL exclusive = job.exclusive;
 	WFProcessEngine *engine = self.engine;
 	[self afterCommit:^{
 		[engine wf_jobCreated:jobId
@@ -2234,6 +2244,15 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	[self setCount:WFNrOfInstances to:(NSInteger)count on:body];
 	[self setCount:WFNrOfActiveInstances to:(NSInteger)first on:body];
 	[self setCount:WFNrOfCompletedInstances to:0 on:body];
+	NSString *output = node.multiInstance.outputCollection;
+	if (output != nil) {
+		/* A slot for each instance, which it fills as it completes. */
+		NSMutableArray *slots = [NSMutableArray arrayWithCapacity:count];
+		for (NSUInteger i = 0; i < count; i++) {
+			[slots addObject:[NSNull null]];
+		}
+		[self setLocal:output value:slots on:body];
+	}
 	if (count == 0) {
 		[self completeBody:body node:node];
 		return;
@@ -2254,6 +2273,12 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	NSString *elementVariable = node.multiInstance.elementVariable;
 	if (elementVariable != nil) {
 		[self setLocal:elementVariable value:item on:instance];
+	}
+	/* The instance's own, so what completes it sets it there rather than
+	 * where every instance would. */
+	NSString *outputElement = node.multiInstance.outputElement;
+	if (outputElement != nil) {
+		[self setLocal:outputElement value:[NSNull null] on:instance];
 	}
 	[self schedule:^{
 		if (!WFGone(instance)) {
@@ -2300,6 +2325,18 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	[self activityEnded:instance.activityInstanceId canceled:NO];
 	if (![self mapOutputsOf:node from:instance to:body]) {
 		return;
+	}
+	NSString *output = node.multiInstance.outputCollection;
+	if (output != nil) {
+		/* Its slot in the output collection: two instances finishing at
+		 * once both update the list, and conflict. */
+		id value = [[self visibleVariables:instance] objectForKey:node.multiInstance.outputElement];
+		NSUInteger index = [[[instance localVariableNamed:WFLoopCounter] wf_value] unsignedIntegerValue];
+		NSMutableArray *slots = [[[body localVariableNamed:output] wf_value] mutableCopy];
+		if (index < [slots count]) {
+			[slots replaceObjectAtIndex:index withObject:value ?: [NSNull null]];
+			[self setLocal:output value:slots on:body];
+		}
 	}
 	[self remove:instance];
 	/* Two instances finishing at once both update the body's counts, so
@@ -2353,9 +2390,20 @@ static NSString * const WFLoopCounter = @"loopCounter";
 - (void)completeBody:(WFExecutionEntity *)body node:(WFFlowNode *)node
 {
 	WFExecutionEntity *path = body.parent;
+	NSString *output = node.multiInstance.outputCollection;
+	id outputs = output != nil ? [[body localVariableNamed:output] wf_value] : nil;
 	[self remove:body];
 	path.isActive = YES;
 	[self activityEnded:path.activityInstanceId canceled:NO];
+	if (output != nil && ![self setVariables:@{ output: outputs ?: @[] } from:path]) {
+		return;
+	}
+	if (node.multiInstance.isAsyncAfter) {
+		/* The command stops here; a job takes the outgoing flows. */
+		[self job:WFJobTypeAsyncAfter execution:path node:node due:[NSDate date]
+		    exclusive:node.multiInstance.isExclusive];
+		return;
+	}
 	[self leaveNow:node execution:path];
 }
 

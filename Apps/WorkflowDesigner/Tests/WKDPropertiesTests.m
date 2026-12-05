@@ -225,6 +225,32 @@
 	XCTAssertFalse(node.exclusive);
 	XCTAssertEqualObjects(node.retryTimeCycle, @"R5/PT1M");
 	XCTAssertNotNil(node.multiInstance);
+
+	/* Set in another order than BPMN's schema has them, and written in
+	 * its order. */
+	[self set:@"Collection" of:@"review" to:@"" in:editor];
+	[self set:@"Element variable" of:@"review" to:@"" in:editor];
+	[self set:@"Completion" of:@"review" to:@"nrOfCompletedInstances >= 2" in:editor];
+	[self set:@"Output element" of:@"review" to:@"verdict" in:editor];
+	[self set:@"Output collection" of:@"review" to:@"verdicts" in:editor];
+	[self set:@"Cardinality" of:@"review" to:@"3" in:editor];
+	[self set:@"Body asynchronous before" of:@"review" to:@"true" in:editor];
+	[self set:@"Body asynchronous after" of:@"review" to:@"true" in:editor];
+	[self set:@"Body exclusive" of:@"review" to:@"false" in:editor];
+	NSXMLElement *characteristics = WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace,
+	                                         @"multiInstanceLoopCharacteristics");
+	XCTAssertEqualObjects([[characteristics children] valueForKey:@"localName"],
+	                      (@[ @"loopCardinality", @"loopDataOutputRef", @"outputDataItem", @"completionCondition" ]));
+	XCTAssertEqualObjects([self get:@"Output collection" of:@"review" in:editor], @"verdicts");
+	XCTAssertEqualObjects([self get:@"Output element" of:@"review" in:editor], @"verdict");
+	WFMultiInstance *loop = [[[self engineRead:editor] nodeWithId:@"review"] multiInstance];
+	XCTAssertEqualObjects(loop.outputCollection, @"verdicts");
+	XCTAssertEqualObjects(loop.outputElement, @"verdict");
+	XCTAssertTrue(loop.isAsyncBefore);
+	XCTAssertTrue(loop.isAsyncAfter);
+	XCTAssertFalse(loop.isExclusive);
+	[self set:@"Output element" of:@"review" to:@"" in:editor];
+	XCTAssertNil(WKDChild(characteristics, WKDBpmnNamespace, @"outputDataItem"));
 	[self set:@"Instances" of:@"review" to:@"" in:editor];
 	XCTAssertNil(WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
 }

@@ -1391,6 +1391,10 @@
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: an element variable needs a collection", node.elementId]];
 	}
+	if ((loop.outputCollection == nil) != (loop.outputElement == nil)) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: an output collection and an output element go together", node.elementId]];
+	}
 	return YES;
 }
 
