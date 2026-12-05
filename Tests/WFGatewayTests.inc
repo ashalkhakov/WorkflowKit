@@ -133,6 +133,7 @@
 	WFProcessEngine *engine = [self durableEngineAtURL:[self temporaryStoreURL] handler:nil];
 	[self deploy:definition engine:engine];
 	__block NSUInteger conflicts = 0;
+	NSMutableArray *failures = [NSMutableArray array];
 	for (int round = 0; round < 20; round++) {
 		NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"race"
 		                                                        variables:nil error:&error].processInstanceId;
@@ -147,6 +148,9 @@
 				/* A lost race changed nothing: the caller tries again. */
 				while (![engine.taskService completeTask:task.taskId variables:nil error:&completeError]) {
 					if ([completeError code] != WFErrorConflict) {
+						@synchronized (self) {
+							[failures addObject:completeError];
+						}
 						break;
 					}
 					@synchronized (self) {
@@ -157,9 +161,69 @@
 		}
 		dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 		WFDispatchRelease(group);
+		XCTAssertEqualObjects(failures, @[], @"round %d", round);
 		/* The join fired exactly once. */
 		XCTAssertEqualObjects([[engine.taskService tasksForProcessInstance:pid]
 			valueForKey:@"taskDefinitionKey"], @[ @"after" ], @"round %d", round);
 	}
 	NSLog(@"conflicts resolved by retrying: %lu", (unsigned long)conflicts);
+}
+
+/* A path that could still reach an inclusive join ends elsewhere as
+ * another arrives at it: one of the two commands fires the join. */
+- (void)testAPathEndingAsAnotherArrivesFiresTheInclusiveJoin
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"inclusive-race"];
+	[[[[b addStart:@"start"] addInclusive:@"fork" defaultFlow:nil]
+		addUserTask:@"first" name:@"First" assignee:@"a"] addUserTask:@"second" name:@"Second" assignee:@"b"];
+	[[[b addUserTask:@"third" name:@"Third" assignee:@"c"] addExclusive:@"choose" defaultFlow:@"toEnd"]
+		addEnd:@"elsewhere"];
+	[[[b addInclusive:@"join" defaultFlow:nil] addUserTask:@"after" name:@"After" assignee:@"d"] addEnd:@"end"];
+	[b connect:@"start" to:@"fork"];
+	[[[b connect:@"fork" to:@"first" when:@"true"] connect:@"fork" to:@"second" when:@"true"]
+		connect:@"fork" to:@"third" when:@"true"];
+	[[b connect:@"first" to:@"join"] connect:@"second" to:@"join"];
+	[b connect:@"third" to:@"choose"];
+	[b connect:@"choose" to:@"join" when:@"false"];
+	[b connect:@"choose" to:@"elsewhere" flowId:@"toEnd"];
+	[[b connect:@"join" to:@"after"] connect:@"after" to:@"end"];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	WFProcessEngine *engine = [self durableEngineAtURL:[self temporaryStoreURL] handler:nil];
+	[self deploy:definition engine:engine];
+	NSMutableArray *failures = [NSMutableArray array];
+	for (int round = 0; round < 20; round++) {
+		NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"inclusive-race"
+		                                                        variables:nil error:&error].processInstanceId;
+		NSArray *tasks = [engine.taskService tasksForProcessInstance:pid];
+		XCTAssertEqual([tasks count], (NSUInteger)3);
+		for (WFWorkItem *task in tasks) {
+			if ([task.taskDefinitionKey isEqualToString:@"first"]) {
+				XCTAssertTrue([engine.taskService completeTask:task.taskId variables:nil error:&error], @"%@", error);
+			}
+		}
+		dispatch_group_t group = dispatch_group_create();
+		for (WFWorkItem *task in tasks) {
+			if ([task.taskDefinitionKey isEqualToString:@"first"]) {
+				continue;
+			}
+			dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ @autoreleasepool {
+				NSError *completeError = nil;
+				while (![engine.taskService completeTask:task.taskId variables:nil error:&completeError]) {
+					if ([completeError code] != WFErrorConflict) {
+						@synchronized (self) {
+							[failures addObject:completeError];
+						}
+						break;
+					}
+				}
+			}});
+		}
+		dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+		WFDispatchRelease(group);
+		XCTAssertEqualObjects(failures, @[], @"round %d", round);
+		XCTAssertEqualObjects([[engine.taskService tasksForProcessInstance:pid]
+			valueForKey:@"taskDefinitionKey"], @[ @"after" ], @"round %d", round);
+	}
 }
