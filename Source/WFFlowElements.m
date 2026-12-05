@@ -211,6 +211,25 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @end
 
+@implementation WFStandardLoop
+
+- (instancetype)initWithCondition:(WFFeelExpression *)loopCondition
+                       testBefore:(BOOL)testBefore
+                          maximum:(NSNumber *)loopMaximum
+{
+	self = [super initSequential:YES loopCardinality:nil collection:nil elementVariable:nil
+	         completionCondition:nil outputCollection:nil outputElement:nil
+	                 asyncBefore:NO asyncAfter:NO exclusive:YES];
+	if (self) {
+		_loopCondition = loopCondition;
+		_testBefore = testBefore;
+		_loopMaximum = loopMaximum;
+	}
+	return self;
+}
+
+@end
+
 @interface WFEvent ()
 @property (nonatomic, readwrite, getter=isInterrupting) BOOL interrupting;
 @property (nonatomic, readwrite, strong) WFTimer *timer;

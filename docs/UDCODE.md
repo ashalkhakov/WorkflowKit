@@ -191,8 +191,10 @@ the element is:
 - **Event:** its definition's details: a timer's kind and value; a message
   or signal by name; an error or escalation by its code; a condition. A
   boundary event can also be made non-interrupting.
-- **Activity:** Multi-instance (parallel or sequential, collection, element
-  variable, cardinality, completion condition).
+- **Activity:** Loop: multi-instance (parallel or sequential, collection,
+  element variable, cardinality, completion condition, output collection,
+  the body's continuation) or a standard loop (condition, test before,
+  maximum); the section shows the fields of the loop the activity has.
 - **Every node:** Continuation (asynchronous before and after, exclusive,
   and for activities the retry cycle).
 - **Sequence flow:** its condition, and whether it is its source's default.

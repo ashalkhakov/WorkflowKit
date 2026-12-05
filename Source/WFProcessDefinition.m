@@ -1396,6 +1396,18 @@
 			@"%@: only tasks, subprocesses and call activities can be multi-instance",
 			node.elementId]];
 	}
+	if ([loop isKindOfClass:[WFStandardLoop class]]) {
+		WFStandardLoop *standard = (WFStandardLoop *)loop;
+		if (standard.loopCondition == nil && standard.loopMaximum == nil) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a standard loop needs a loop condition or a loop maximum, or it never ends", node.elementId]];
+		}
+		if (standard.loopMaximum != nil && [standard.loopMaximum integerValue] < 0) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a loop maximum is a whole number of zero or more", node.elementId]];
+		}
+		return YES;
+	}
 	if ((loop.loopCardinality == nil) == (loop.collection == nil)) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a multi-instance activity needs a loop cardinality or a collection, not both",

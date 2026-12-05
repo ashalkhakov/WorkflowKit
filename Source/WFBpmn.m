@@ -362,6 +362,18 @@ WFCaughtCode(NSString *code)
 
 + (NSXMLElement *)loopFor:(WFMultiInstance *)loop
 {
+	if ([loop isKindOfClass:[WFStandardLoop class]]) {
+		WFStandardLoop *standard = (WFStandardLoop *)loop;
+		NSXMLElement *element = WFElement(@"bpmn:standardLoopCharacteristics");
+		if (standard.isTestBefore) {
+			WFSet(element, @"testBefore", @"true");
+		}
+		WFSet(element, @"loopMaximum", [standard.loopMaximum stringValue]);
+		if (standard.loopCondition != nil) {
+			[element addChild:WFFormalExpression(@"bpmn:loopCondition", [standard.loopCondition expressionString])];
+		}
+		return element;
+	}
 	NSXMLElement *element = WFElement(@"bpmn:multiInstanceLoopCharacteristics");
 	if (loop.isSequential) {
 		WFSet(element, @"isSequential", @"true");
@@ -1240,16 +1252,19 @@ WFIgnoredElements(void)
 			[self readFlow:element id:elementId into:builder context:context];
 			continue;
 		}
-		if ([self child:element named:@"standardLoopCharacteristics"] != nil) {
-			[self fail:context error:WFBpmnError(
-				@"%@: standard loops are not supported; model the loop with a gateway", elementId)];
+		NSXMLElement *standardLoop = [self child:element named:@"standardLoopCharacteristics"];
+		NSXMLElement *loop = [self child:element named:@"multiInstanceLoopCharacteristics"];
+		if (standardLoop != nil && loop != nil) {
+			[self fail:context error:WFBpmnError(@"%@: an activity has one loop, standard or multi-instance", elementId)];
 			continue;
 		}
 		if (![self readNode:element name:name id:elementId into:builder context:context]) {
 			continue;
 		}
-		NSXMLElement *loop = [self child:element named:@"multiInstanceLoopCharacteristics"];
 		if (loop != nil && ![self readLoop:loop id:elementId into:builder context:context]) {
+			continue;
+		}
+		if (standardLoop != nil && ![self readStandardLoop:standardLoop id:elementId into:builder context:context]) {
 			continue;
 		}
 		NSString *label = [self attr:@"name" of:element];
@@ -2572,6 +2587,42 @@ WFIsExpressionText(NSString *text)
 		     asyncBefore:[[self attr:@"asyncBefore" namespace:WFCamundaNamespace of:loop] isEqualToString:@"true"]
 		      asyncAfter:[[self attr:@"asyncAfter" namespace:WFCamundaNamespace of:loop] isEqualToString:@"true"]
 		       exclusive:exclusive == nil || [exclusive isEqualToString:@"true"]]
+	               forElement:elementId];
+	return YES;
+}
+
+/* standardLoopCharacteristics: testBefore, loopMaximum and the
+ * loopCondition. */
++ (BOOL)readStandardLoop:(NSXMLElement *)loop
+                      id:(NSString *)elementId
+                    into:(WFDefinitionBuilder *)builder
+                 context:(WFBpmnReadContext *)context
+{
+	NSString *maximumText = [self attr:@"loopMaximum" of:loop];
+	NSNumber *maximum = nil;
+	if (maximumText != nil) {
+		NSScanner *scanner = [NSScanner scannerWithString:maximumText];
+		NSInteger value = 0;
+		if (![scanner scanInteger:&value] || ![scanner isAtEnd] || value < 0) {
+			[self fail:context error:WFBpmnError(@"%@: the loop maximum %@ is not a whole number of zero or more",
+				elementId, maximumText)];
+			return NO;
+		}
+		maximum = [NSNumber numberWithInteger:value];
+	}
+	WFFeelExpression *condition = nil;
+	NSXMLElement *conditionElement = [self child:loop named:@"loopCondition"];
+	if (conditionElement != nil && [[self trimmed:[conditionElement stringValue]] length] > 0) {
+		condition = [self expressionFrom:[conditionElement stringValue]
+		                        language:[self attr:@"language" of:conditionElement]
+		                            what:[NSString stringWithFormat:@"%@: loop condition", elementId]
+		                         context:context];
+		if (condition == nil) {
+			return NO;
+		}
+	}
+	[builder setMultiInstance:[[WFStandardLoop alloc] initWithCondition:condition
+		testBefore:[[self attr:@"testBefore" of:loop] isEqualToString:@"true"] maximum:maximum]
 	               forElement:elementId];
 	return YES;
 }

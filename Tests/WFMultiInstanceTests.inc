@@ -338,7 +338,10 @@ WFLoopDocument(NSString *loop)
 		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>3</bpmn:loopCardinality>"
 		 @"<bpmn:loopDataOutputRef>all</bpmn:loopDataOutputRef></bpmn:multiInstanceLoopCharacteristics>":
 			@"output collection and an output element",
-		@"<bpmn:standardLoopCharacteristics/>": @"standard loops",
+		@"<bpmn:standardLoopCharacteristics/>": @"never ends",
+		@"<bpmn:standardLoopCharacteristics loopMaximum=\"-1\"/>": @"whole number",
+		@"<bpmn:standardLoopCharacteristics loopMaximum=\"2\"/><bpmn:multiInstanceLoopCharacteristics>"
+		 @"<bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>": @"one loop",
 		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>3</bpmn:loopCardinality>"
 		 @"<bpmn:completionCondition>${size(list) > 1}"
 		 @"</bpmn:completionCondition></bpmn:multiInstanceLoopCharacteristics>": @"completion condition",
@@ -469,5 +472,104 @@ WFFeel(NSString *text)
 		XCTAssertTrue(loop.isAsyncBefore);
 		XCTAssertTrue(loop.isAsyncAfter);
 		XCTAssertFalse(loop.isExclusive);
+	}
+}
+
+#pragma mark Standard loops
+
+/* Runs again while the condition holds, which sees what each run set. */
+- (void)testAStandardLoopRunsWhileItsConditionHolds
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self loop:^(WFDefinitionBuilder *b) {
+		[b setMultiInstance:[[WFStandardLoop alloc] initWithCondition:WFFeel(@"approved = false") testBefore:NO
+			maximum:nil] forElement:@"work"];
+	} kind:@"service"] engine:engine variables:@{ @"approved": @YES }];
+	for (NSUInteger run = 0; run < 3; run++) {
+		NSArray *tasks = [self fetch:@"work" engine:engine];
+		XCTAssertEqual([tasks count], (NSUInteger)1, @"one run at a time");
+		WFExternalTask *task = [tasks firstObject];
+		XCTAssertEqualObjects([task.variables objectForKey:@"loopCounter"], @(run));
+		XCTAssertEqualObjects([task.variables objectForKey:@"nrOfCompletedInstances"], @(run));
+		[self finish:task engine:engine variables:@{ @"approved": run == 2 ? @YES : @NO }];
+	}
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ]);
+	XCTAssertEqual([[self history:pid activity:@"work" engine:engine] count], (NSUInteger)3);
+	XCTAssertEqual([[self history:pid activity:@"work#multiInstanceBody" engine:engine] count], (NSUInteger)1);
+	XCTAssertNil([[engine.runtimeService variablesForProcessInstance:pid error:NULL] objectForKey:@"loopCounter"]);
+}
+
+/* testBefore asks before the first run too, so a loop may not run at
+ * all; without it the first run always happens. */
+- (void)testATestBeforeLoopMayNotRunAtAll
+{
+	for (NSNumber *before in @[ @YES, @NO ]) {
+		WFProcessEngine *engine = [self engineWithHandler:nil];
+		NSString *pid = [self run:[self loop:^(WFDefinitionBuilder *b) {
+			[b setMultiInstance:[[WFStandardLoop alloc] initWithCondition:WFFeel(@"more")
+				testBefore:[before boolValue] maximum:nil] forElement:@"work"];
+		} kind:@"service"] engine:engine variables:@{ @"more": @NO }];
+		NSArray *tasks = [self fetch:@"work" engine:engine];
+		XCTAssertEqual([tasks count], (NSUInteger)([before boolValue] ? 0 : 1), @"testBefore %@", before);
+		for (WFExternalTask *task in tasks) {
+			[self finish:task engine:engine variables:nil];
+		}
+		XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ], @"testBefore %@", before);
+	}
+}
+
+/* The maximum stops it whatever the condition says, and a timer on the
+ * activity cancels the run under way. */
+- (void)testALoopMaximumAndABoundaryTimer
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self loop:^(WFDefinitionBuilder *b) {
+		[b setMultiInstance:[[WFStandardLoop alloc] initWithCondition:WFFeel(@"true") testBefore:YES
+			maximum:@2] forElement:@"work"];
+	} kind:@"subprocess"] engine:engine variables:nil];
+	for (NSUInteger run = 0; run < 2; run++) {
+		NSArray *steps = [self fetch:@"step" engine:engine];
+		XCTAssertEqual([steps count], (NSUInteger)1);
+		[self finish:[steps firstObject] engine:engine variables:nil];
+	}
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ]);
+
+	engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	pid = [self run:[self loop:^(WFDefinitionBuilder *b) {
+		[b setMultiInstance:[[WFStandardLoop alloc] initWithCondition:nil testBefore:NO maximum:@5]
+		         forElement:@"work"];
+		[b addBoundaryTimer:@"late" onTask:@"work" duration:3600 interrupting:YES];
+		[b connect:@"late" to:@"after"];
+	} kind:@"service"] engine:engine variables:nil];
+	[self finish:[[self fetch:@"work" engine:engine] firstObject] engine:engine variables:nil];
+	NSArray *jobs = [engine.managementService jobsForProcessInstance:pid];
+	XCTAssertEqual([jobs count], (NSUInteger)1, @"the timer stays armed on the body between runs");
+	NSError *error = nil;
+	XCTAssertTrue([engine.managementService executeJob:[[jobs firstObject] jobId] error:&error], @"%@", error);
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ]);
+	XCTAssertEqual([[self fetch:@"work" engine:engine] count], (NSUInteger)0);
+}
+
+- (void)testReadsAndWritesStandardLoops
+{
+	NSError *error = nil;
+	NSString *xml = WFLoopDocument(
+		@"<bpmn:standardLoopCharacteristics testBefore=\"true\" loopMaximum=\"10\">"
+		 @"<bpmn:loopCondition xsi:type=\"bpmn:tFormalExpression\">${!approved}</bpmn:loopCondition>"
+		 @"</bpmn:standardLoopCharacteristics>");
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertNotNil(written, @"%@", error);
+	XCTAssertTrue([written rangeOfString:@"standardLoopCharacteristics"].location != NSNotFound, @"%@", written);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	for (WFProcessDefinition *each in @[ definition, again ]) {
+		WFStandardLoop *loop = (WFStandardLoop *)[[each nodeWithId:@"review"] multiInstance];
+		XCTAssertTrue([loop isKindOfClass:[WFStandardLoop class]], @"%@", written);
+		XCTAssertTrue(loop.isTestBefore);
+		XCTAssertEqualObjects(loop.loopMaximum, @10);
+		XCTAssertEqualObjects([loop.loopCondition expressionString], @"not(approved)", @"%@", written);
 	}
 }

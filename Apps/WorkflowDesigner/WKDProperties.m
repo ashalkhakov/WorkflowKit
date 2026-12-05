@@ -565,27 +565,63 @@ WKDAsyncProperties(BOOL activity)
 	return properties;
 }
 
-/* Multi-instance: none, parallel or sequential, and what it runs over. */
+/* The loop: none, multi-instance -- parallel or sequential, and what it
+ * runs over -- or a standard loop, with its condition and maximum. Only
+ * the element's kind of loop shows its fields. */
 static NSArray *
-WKDLoopProperties(void)
+WKDLoopProperties(NSXMLElement *activity)
 {
-	WKDProperty *loop = WKDMake(@"Instances", WKDPropertyChoice, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+	WKDProperty *loop = WKDMake(@"Loop", WKDPropertyChoice, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		if (WKDChild(element, WKDBpmnNamespace, @"standardLoopCharacteristics") != nil) {
+			return @"standard";
+		}
 		NSXMLElement *characteristics = WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics");
 		if (characteristics == nil) {
 			return @"";
 		}
 		return [WKDAttribute(characteristics, @"isSequential") isEqualToString:@"true"] ? @"sequential" : @"parallel";
-	}, WKDEditing(@"Multi-instance", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+	}, WKDEditing(@"Loop", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		BOOL standard = [value isEqualToString:@"standard"];
+		/* An activity has one loop or the other. */
+		[WKDChild(element, WKDBpmnNamespace, standard ? @"multiInstanceLoopCharacteristics"
+		                                              : @"standardLoopCharacteristics") detach];
 		if ([value length] == 0) {
 			[WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics") detach];
+			return;
+		}
+		if (standard) {
+			WKDEnsureChild(document, element, WKDBpmnNamespace, @"standardLoopCharacteristics");
 			return;
 		}
 		NSXMLElement *characteristics = WKDEnsureChild(document, element, WKDBpmnNamespace,
 		                                               @"multiInstanceLoopCharacteristics");
 		WKDSetAttribute(characteristics, @"isSequential", [value isEqualToString:@"sequential"] ? @"true" : nil);
 	}));
-	loop.values = @[ @"", @"parallel", @"sequential" ];
-	loop.titles = @[ @"One", @"Parallel", @"Sequential" ];
+	loop.values = @[ @"", @"parallel", @"sequential", @"standard" ];
+	loop.titles = @[ @"None", @"Parallel instances", @"Sequential instances", @"Standard loop" ];
+	WKDProperty *condition = WKDNestedExpression(@"Loop condition", @"standardLoopCharacteristics", @"loopCondition",
+	                                             YES);
+	condition.placeholder = @"not(approved)";
+	WKDProperty *testBefore = WKDMake(@"Test before", WKDPropertyCheck, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		NSXMLElement *standard = WKDChild(element, WKDBpmnNamespace, @"standardLoopCharacteristics");
+		return [WKDAttribute(standard, @"testBefore") isEqualToString:@"true"] ? @"true" : @"false";
+	}, WKDEditing(@"Test before", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetAttribute(WKDEnsureChild(document, element, WKDBpmnNamespace, @"standardLoopCharacteristics"),
+		                @"testBefore", [value isEqualToString:@"true"] ? @"true" : nil);
+	}));
+	WKDProperty *maximum = WKDMake(@"Loop maximum", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDAttribute(WKDChild(element, WKDBpmnNamespace, @"standardLoopCharacteristics"), @"loopMaximum");
+	}, WKDEditing(@"Loop maximum", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetAttribute(WKDEnsureChild(document, element, WKDBpmnNamespace, @"standardLoopCharacteristics"),
+		                @"loopMaximum", [value length] > 0 ? value : nil);
+	}));
+	maximum.placeholder = @"10";
+	if (WKDChild(activity, WKDBpmnNamespace, @"standardLoopCharacteristics") != nil) {
+		return @[ loop, condition, testBefore, maximum ];
+	}
+	if (WKDChild(activity, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics") == nil) {
+		return @[ loop ];
+	}
 	WKDProperty *collection = WKDNestedCamunda(@"Collection", @"multiInstanceLoopCharacteristics", @"collection");
 	collection.placeholder = @"reviewers";
 	WKDHoldingExpression(collection, WFExpressionPlaceExpression);
@@ -1383,7 +1419,7 @@ WKDSectionsFor(WKDEditor *editor, NSString *elementId)
 	}
 	if (kind == WKDShapeActivity) {
 		[sections addObject:WKDMakeSection(@"Input/Output", @[ WKDParameters(YES), WKDParameters(NO) ])];
-		[sections addObject:WKDMakeSection(@"Multi-instance", WKDLoopProperties())];
+		[sections addObject:WKDMakeSection(@"Loop", WKDLoopProperties(element))];
 	}
 	if (flowNode && kind != WKDShapeArtifact) {
 		NSMutableArray *listeners = [NSMutableArray arrayWithObject:WKDListeners(NO, @[ @"start", @"end" ])];

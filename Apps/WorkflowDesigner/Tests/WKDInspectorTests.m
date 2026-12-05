@@ -72,8 +72,8 @@
 		XCTAssertTrue([row.control isKindOfClass:expected], @"%@ is a %@", row.property.label, [row.control class]);
 	}
 	XCTAssertEqualObjects([[self row:@"Name" of:inspector].control stringValue], @"Review");
-	NSPopUpButton *instances = [self row:@"Instances" of:inspector].control;
-	XCTAssertEqual([instances numberOfItems], (NSInteger)[[self row:@"Instances" of:inspector].property.titles count]);
+	NSPopUpButton *instances = [self row:@"Loop" of:inspector].control;
+	XCTAssertEqual([instances numberOfItems], (NSInteger)[[self row:@"Loop" of:inspector].property.titles count]);
 }
 
 - (void)testTheRowsAreBoundToTheirSection

@@ -110,6 +110,37 @@
                      exclusive:(BOOL)exclusive NS_DESIGNATED_INITIALIZER;
 @end
 
+/*
+ * standardLoopCharacteristics: the activity runs again, one run after
+ * another, while the loop condition holds -- tested after each run, and
+ * before the first too when testBefore -- and at most loopMaximum times.
+ * It runs as a sequential multi-instance activity does, under a body that
+ * holds nrOfCompletedInstances and nrOfActiveInstances and carries the
+ * boundary events, each run with its loopCounter; it has no cardinality,
+ * collection or completion condition of its own.
+ */
+@interface WFStandardLoop : WFMultiInstance
+/* Whether to run again; nil to run loopMaximum times. Evaluated where
+ * the body is, which sees what the runs set outside themselves. */
+@property (nonatomic, readonly, strong) WFFeelExpression *loopCondition;
+@property (nonatomic, readonly, getter=isTestBefore) BOOL testBefore;
+/* The most runs; nil for no limit but the condition. */
+@property (nonatomic, readonly, strong) NSNumber *loopMaximum;
+- (instancetype)initSequential:(BOOL)sequential
+               loopCardinality:(WFFeelExpression *)loopCardinality
+                    collection:(WFFeelExpression *)collection
+               elementVariable:(NSString *)elementVariable
+           completionCondition:(WFFeelExpression *)completionCondition
+              outputCollection:(NSString *)outputCollection
+                 outputElement:(NSString *)outputElement
+                   asyncBefore:(BOOL)asyncBefore
+                    asyncAfter:(BOOL)asyncAfter
+                     exclusive:(BOOL)exclusive NS_UNAVAILABLE;
+- (instancetype)initWithCondition:(WFFeelExpression *)loopCondition
+                       testBefore:(BOOL)testBefore
+                          maximum:(NSNumber *)loopMaximum NS_DESIGNATED_INITIALIZER;
+@end
+
 typedef NS_ENUM(NSInteger, WFTimerKind) {
 	/* timeDate: at a date and time. */
 	WFTimerKindDate = 0,

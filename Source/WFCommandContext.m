@@ -2228,7 +2228,8 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	execution.activityId = node.elementId;
 	execution.activityInstanceId = [WFCommandContext newId];
 	[self bodyStarted:node execution:execution];
-	NSArray *items = [self itemsOf:node execution:execution];
+	NSArray *items = [node.multiInstance isKindOfClass:[WFStandardLoop class]] ? @[]
+		: [self itemsOf:node execution:execution];
 	if (items == nil) {
 		return;
 	}
@@ -2238,6 +2239,12 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	body.isActive = NO;
 	execution.isActive = NO;
 	[self armBoundaryEventsOf:node scope:scope on:body];
+	if ([node.multiInstance isKindOfClass:[WFStandardLoop class]]) {
+		[self setCount:WFNrOfActiveInstances to:0 on:body];
+		[self setCount:WFNrOfCompletedInstances to:0 on:body];
+		[self loop:node body:body runs:0 test:[(WFStandardLoop *)node.multiInstance isTestBefore]];
+		return;
+	}
 	NSUInteger count = [items count];
 	BOOL sequential = node.multiInstance.isSequential;
 	NSUInteger first = sequential ? MIN(count, (NSUInteger)1) : count;
@@ -2347,6 +2354,10 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	NSInteger total = [self count:WFNrOfInstances of:body];
 	[self setCount:WFNrOfCompletedInstances to:completed on:body];
 	[self setCount:WFNrOfActiveInstances to:active on:body];
+	if ([node.multiInstance isKindOfClass:[WFStandardLoop class]]) {
+		[self loop:node body:body runs:completed test:YES];
+		return;
+	}
 
 	WFFeelExpression *condition = node.multiInstance.completionCondition;
 	if (condition != nil) {
@@ -2384,6 +2395,28 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	if (active <= 0) {
 		[self completeBody:body node:node];
 	}
+}
+
+/* A standard loop has run runs times: it runs again unless that is its
+ * maximum or, when test says to ask, its condition does not hold. */
+- (void)loop:(WFFlowNode *)node body:(WFExecutionEntity *)body runs:(NSInteger)runs test:(BOOL)test
+{
+	WFStandardLoop *loop = (WFStandardLoop *)node.multiInstance;
+	BOOL again = loop.loopMaximum == nil || runs < [loop.loopMaximum integerValue];
+	if (again && test && loop.loopCondition != nil) {
+		NSError *error = nil;
+		again = [loop.loopCondition evaluateWithVariables:[self visibleVariables:body] error:&error];
+		if (error != nil) {
+			[self fail:error];
+			return;
+		}
+	}
+	if (!again) {
+		[self completeBody:body node:node];
+		return;
+	}
+	[self setCount:WFNrOfActiveInstances to:1 on:body];
+	[self newInstance:(NSUInteger)runs of:node body:body item:nil];
 }
 
 /* Every instance is done: the path that arrived leaves the activity. */
