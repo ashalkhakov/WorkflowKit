@@ -120,6 +120,12 @@ include $(GNUSTEP_MAKEFILES)/coredata-model.make
 
 include $(GNUSTEP_MAKEFILES)/library.make
 
+# The libraries of LIBRARY_NAME build side by side under make -j, and
+# WorkflowKitOData links libWorkflowKit: it waits for it.
+ifneq ($(filter WorkflowKitOData,$(LIBRARY_NAME)),)
+WorkflowKitOData.all.library.variables: WorkflowKit.all.library.variables
+endif
+
 .PHONY: examples test server
 examples: all
 	$(MAKE) -C Examples
