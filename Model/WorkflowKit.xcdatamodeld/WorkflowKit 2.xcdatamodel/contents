@@ -13,6 +13,7 @@
         <attribute name="resourceName" attributeType="String"/>
         <attribute name="suspended" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
         <attribute name="version" attributeType="Integer 64" defaultValueString="0" usesScalarValueType="YES"/>
+        <attribute name="versionTag" optional="YES" attributeType="String"/>
         <relationship name="starterLinks" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="WFIdentityLink" inverseName="definition" inverseEntity="WFIdentityLink"/>
         <relationship name="forms" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="WFFormRecord" inverseName="definition" inverseEntity="WFFormRecord"/>
         <relationship name="deployment" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="WFDeployment" inverseName="definitions" inverseEntity="WFDeployment"/>

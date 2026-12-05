@@ -4,7 +4,8 @@
 
 /* start -> hotel (reserve; its compensation event subprocess runs
  * cancelRoom) -> undo (compensation end): an event scope and a
- * subscription's configuration, which version 2 added. */
+ * subscription's configuration, which version 2 added with definitions'
+ * version tags. */
 - (WFProcessDefinition *)eventScopeDefinition
 {
 	NSError *error = nil;
@@ -68,12 +69,18 @@
 	NSString *trip = [self run:[self eventScopeDefinition] engine:second variables:nil];
 	[self complete:@"reserve" of:trip engine:second variables:nil];
 	XCTAssertEqualObjects([self active:trip engine:second], @[ @"cancelRoom" ]);
+	WFDefinitionBuilder *tagged = [WFDefinitionBuilder process:@"tagged"];
+	[tagged setProcessVersionTag:@"1.0"];
+	[[[tagged addStart:@"start"] addEnd:@"end"] connect:@"start" to:@"end"];
+	[self deploy:[tagged build:&error] engine:second];
 	[second close];
 
 	XCTAssertTrue([self opensWithoutMigrationStoreAtURL:url], @"it is the current version's now");
 	WFProcessEngine *third = [self durableEngineAtURL:url handler:nil];
 	XCTAssertTrue([third openWithError:&error], @"%@", error);
 	XCTAssertEqualObjects([self active:trip engine:third], @[ @"cancelRoom" ], @"the event scope was saved");
+	XCTAssertNotNil([third.repositoryService definitionForKey:@"tagged" versionTag:@"1.0" error:&error],
+	                @"the version tag was saved: %@", error);
 	[self complete:@"cancelRoom" of:trip engine:third variables:nil];
 	XCTAssertTrue([self ended:trip engine:third]);
 	[third close];

@@ -780,7 +780,6 @@
 		BB3E30CFFF5F9194CAD32487 /* WDDiagramView.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WDDiagramView.h; sourceTree = "<group>"; };
 		BB442E5B170F8CCB7680C9C5 /* WKDBpmnWriter.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDBpmnWriter.m; sourceTree = "<group>"; };
 		BBB5AB7273C12ED407ADBA3F /* WKDPalette.xib */ = { isa = PBXFileReference; lastKnownFileType = file.xib; path = WKDPalette.xib; sourceTree = "<group>"; };
-		BD2F9C6467A4F4904DC7B34C /* WorkflowKit 3.xcdatamodel */ = { isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "WorkflowKit 3.xcdatamodel"; sourceTree = "<group>"; };
 		BE766A8AB464388ADFA6B8A2 /* WorkflowDesk.png */ = { isa = PBXFileReference; lastKnownFileType = image.png; path = WorkflowDesk.png; sourceTree = "<group>"; };
 		C27CAE65E61048A81C943A74 /* WFHandlers.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFHandlers.m; sourceTree = "<group>"; };
 		C2AA56D8EE2D1F778453D31C /* WKDDmnModel.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WKDDmnModel.h; sourceTree = "<group>"; };
@@ -2757,10 +2756,9 @@
 			isa = XCVersionGroup;
 			children = (
 				0AD997F7862952BEBEAF9623 /* WorkflowKit 2.xcdatamodel */,
-				BD2F9C6467A4F4904DC7B34C /* WorkflowKit 3.xcdatamodel */,
 				0746C845740A71BBC9C7CF8D /* WorkflowKit.xcdatamodel */,
 			);
-			currentVersion = BD2F9C6467A4F4904DC7B34C /* WorkflowKit 3.xcdatamodel */;
+			currentVersion = 0AD997F7862952BEBEAF9623 /* WorkflowKit 2.xcdatamodel */;
 			path = WorkflowKit.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;
