@@ -129,7 +129,7 @@ WFStoreOptions(NSString *storeType, NSDictionary *options)
 /* A store in a file that an older version of the model wrote is migrated
  * before it is opened: its version is found among the .momd's, the mapping
  * from it is inferred (every change between versions is one Core Data
- * infers: see Model/README.md), and the migrated copy replaces the file.
+ * infers), and the migrated copy replaces the file.
  * The coordinator's automatic migration would look for the old version in
  * the main bundle only, and the engine's model is in its own. */
 static BOOL

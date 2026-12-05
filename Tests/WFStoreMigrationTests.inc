@@ -1,7 +1,6 @@
 /* Included into a class of each backend's suite: see WFTestCase.h.
  *
- * A store an older version of the model wrote, opened by this engine:
- * Model/README.md lists the versions. */
+ * A store an older version of the model wrote, opened by this engine. */
 
 /* start -> hotel (reserve; its compensation event subprocess runs
  * cancelRoom) -> undo (compensation end): an event scope and a

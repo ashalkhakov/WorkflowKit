@@ -51,7 +51,7 @@ the release `.github/pins.env` names in CI), Apple's on macOS. Its model
 is `Model/WorkflowKit.xcdatamodeld`, compiled by `momc`; edit it there, never
 build a model in code. It is versioned: once an engine has
 used a version, a change is a new version, and a store an older one wrote
-is migrated as `WFStore` opens it (`Model/README.md`). Its entities' classes are generated from it as the
+is migrated as `WFStore` opens it. Its entities' classes are generated from it as the
 library builds -- by Xcode, and on GNUstep by FreeCoreData's
 `coredata-model.make` (`WorkflowKit_COREDATA_CODEGEN`) -- so use their typed
 properties, not `valueForKey:`. Every entity is Codegen Class Definition but

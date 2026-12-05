@@ -192,7 +192,7 @@ checks every edit.
 | Path | What |
 |---|---|
 | `Headers/` · `Source/` | The engine: services, the BPMN and DMN readers and writers, FEEL, the command context, the store |
-| `Model/` | The store's Core Data model, in versions ([Model/README.md](Model/README.md)) |
+| `Model/` | The store's Core Data model, in versions |
 | `OData/` · `Server/` | The OData API and `wf-serve`, with its example configuration and check |
 | `Tools/` | `wf-build`, and `workflow-deployment.make` for a GNUstep app's processes |
 | `Apps/WorkflowDesk/` | The task list and operations app |
@@ -244,7 +244,7 @@ listed under [Get it](#get-it).
 ## Documentation
 
 - [The BPMN subset](WorkflowKit-BPMN-Subset.md): what the engine loads, runs and refuses
-- [Execution model](docs/execution-model.md) · [Persistence](docs/persistence-design.md) · [Store versions](Model/README.md)
+- [Execution model](docs/execution-model.md) · [Persistence](docs/persistence-design.md)
 - [Processes in an application's life cycle](docs/deployments.md): `wf-build`, shipping and deploying
 - [Example processes](Examples/Processes/README.md) · [WorkflowDesk](Apps/WorkflowDesk/README.md) · [The designer in UDCode](docs/UDCODE.md) · [The designer's parts](Apps/WorkflowDesigner/README.md)
 - [GNUstep patches](https://github.com/ashalkhakov/gnustep-patches)

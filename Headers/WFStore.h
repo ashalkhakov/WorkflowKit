@@ -78,7 +78,7 @@
 + (NSManagedObjectModel *)model;
 
 /* Every version of the model the .momd holds, oldest first, the current
- * one last (Model/README.md). */
+ * one last. */
 + (NSArray<NSManagedObjectModel *> *)modelVersions;
 
 /* A store an older version of the model wrote is migrated as it is
