@@ -354,8 +354,13 @@ WFGone(NSManagedObject *object)
 			}
 		} @catch (NSException *exception) {
 			ok = NO;
-			bodyError = WFCommandError(WFErrorInvalidState,
-				[NSString stringWithFormat:@"%@: %@", [exception name], [exception reason]]);
+			/* A row another command deleted after this one loaded it. */
+			bodyError = [[exception name] isEqualToString:NSObjectInaccessibleException]
+				? [NSError errorWithDomain:WFErrorDomain code:WFErrorConflict userInfo:@{
+					NSLocalizedDescriptionKey:
+						@"another command removed what this one read; nothing was committed" }]
+				: WFCommandError(WFErrorInvalidState,
+					[NSString stringWithFormat:@"%@: %@", [exception name], [exception reason]]);
 		}
 		if (!ok) {
 			[self->_context rollback];
@@ -4137,7 +4142,7 @@ WFJSONValue(id value)
 		if ([incoming count] > 1) {
 			execution.isActive = NO;
 			WFExecutionEntity *level = [self levelOf:execution];
-			level.lockRevision += 1;
+			[self arriveAtJoin:level];
 			[self tryInclusiveJoin:gateway scope:scope level:level];
 		} else {
 			[self depart:gateway scope:scope execution:execution];
@@ -4229,6 +4234,29 @@ WFJSONValue(id value)
 	}
 }
 
+/* A path arrives at a join, which reads the other paths and writes none
+ * of them. Every arrival updates the scope execution, so of two commands
+ * arriving at once the second to commit conflicts instead of each missing
+ * the other -- provided what a command saw of the other paths is no older
+ * than its snapshot of the scope execution. A path this context loaded
+ * earlier in the command keeps the values it had then, so the scope
+ * execution is read first and the other paths again after it. */
+- (void)arriveAtJoin:(WFExecutionEntity *)level
+{
+	level.lockRevision += 1;
+	/* Each path is made a fault again and read at once, with no staleness
+	 * allowed: Core Data otherwise fulfils a fault from a row it cached. */
+	NSTimeInterval staleness = [_context stalenessInterval];
+	[_context setStalenessInterval:0.0];
+	for (WFExecutionEntity *path in [level.children allObjects]) {
+		if (![path isInserted] && ![path isDeleted] && ![path hasChanges]) {
+			[_context refreshObject:path mergeChanges:NO];
+			(void)path.activityId;
+		}
+	}
+	[_context setStalenessInterval:staleness];
+}
+
 - (NSArray<WFExecutionEntity *> *)waitingAt:(WFGateway *)gateway level:(WFExecutionEntity *)level
 {
 	NSMutableArray *waiting = [NSMutableArray array];
@@ -4260,9 +4288,7 @@ WFJSONValue(id value)
 {
 	execution.isActive = NO;
 	WFExecutionEntity *level = [self levelOf:execution];
-	/* Every arrival updates the scope execution, so two commands arriving
-	 * at once conflict instead of each missing the other. */
-	level.lockRevision += 1;
+	[self arriveAtJoin:level];
 	NSArray *waiting = [self waitingAt:gateway level:level];
 	if ([waiting count] < incoming) {
 		return;
@@ -4335,8 +4361,34 @@ WFJSONValue(id value)
 	[self depart:gateway scope:scope execution:path];
 }
 
+/* Does the process join paths at an inclusive gateway anywhere? */
+static BOOL
+WFHasInclusiveJoin(WFProcessDefinition *definition)
+{
+	for (WFFlowNode *node in [definition.nodes allValues]) {
+		if ([node isKindOfClass:[WFGateway class]]
+		    && [(WFGateway *)node kind] == WFGatewayKindInclusive
+		    && [[definition incomingFlowsTo:node.elementId] count] > 1) {
+			return YES;
+		}
+		if ([node isKindOfClass:[WFSubProcess class]]
+		    && WFHasInclusiveJoin([(WFSubProcess *)node innerDefinition])) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
 - (void)retryInclusiveJoinsAt:(WFExecutionEntity *)level
 {
+	/* A path fewer may be what a path waiting at an inclusive join waits
+	 * for, so the paths are read as an arrival reads them, and the scope
+	 * execution updated: a path ending as another arrives conflicts. */
+	WFProcessDefinition *definition = [self definitionForExecution:level];
+	if (definition == nil || !WFHasInclusiveJoin(definition)) {
+		return;
+	}
+	[self arriveAtJoin:level];
 	NSMutableSet *gateways = [NSMutableSet set];
 	for (WFExecutionEntity *path in [self pathsAt:level]) {
 		if (path.isActive || path.activityId == nil) {
