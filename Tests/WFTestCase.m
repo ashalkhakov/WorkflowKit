@@ -65,6 +65,39 @@
 }
 @end
 
+@implementation WFMessageRecorder
+{
+	NSMutableArray *_messages;
+}
+
+- (instancetype)init
+{
+	self = [super init];
+	if (self) {
+		_messages = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (void)processEngine:(WFProcessEngine *)engine
+    processInstanceId:(NSString *)processInstanceId
+      didThrowMessage:(NSString *)messageName
+            variables:(NSDictionary *)variables
+{
+	@synchronized (self) {
+		[_messages addObject:messageName];
+	}
+}
+
+- (NSArray<NSString *> *)messages
+{
+	@synchronized (self) {
+		return [_messages copy];
+	}
+}
+
+@end
+
 @implementation WFCompletingDelegate
 - (instancetype)init
 {

@@ -355,6 +355,7 @@ WFCaughtCode(NSString *code)
 		break;
 	}
 	case WFEventTriggerNone:
+	case WFEventTriggerMultiple:
 		break;
 	}
 	return definition;
@@ -564,7 +565,7 @@ WFCaughtCode(NSString *code)
 	NSString *tag = nil;
 	/* Attributes in the order they are written. */
 	NSMutableArray *attributes = [NSMutableArray array];
-	NSXMLElement *eventDefinition = nil;
+	NSMutableArray<NSXMLElement *> *eventDefinitions = [NSMutableArray array];
 	WFProcessDefinition *scope = nil;
 
 	if ([node isKindOfClass:[WFEvent class]]) {
@@ -587,7 +588,15 @@ WFCaughtCode(NSString *code)
 			}
 			break;
 		}
-		eventDefinition = [self eventDefinitionFor:event context:context];
+		if (event.isParallelMultiple) {
+			[attributes addObject:@[ @"parallelMultiple", @"true" ]];
+		}
+		for (WFEvent *part in event.trigger == WFEventTriggerMultiple ? event.parts : @[ event ]) {
+			NSXMLElement *definition = [self eventDefinitionFor:part context:context];
+			if (definition != nil) {
+				[eventDefinitions addObject:definition];
+			}
+		}
 	} else if ([node isKindOfClass:[WFTask class]]) {
 		WFTask *task = (WFTask *)node;
 		if (task.kind == WFTaskKindUser) {
@@ -783,7 +792,7 @@ WFCaughtCode(NSString *code)
 	if (node.multiInstance != nil) {
 		[element addChild:[self loopFor:node.multiInstance]];
 	}
-	if (eventDefinition != nil) {
+	for (NSXMLElement *eventDefinition in eventDefinitions) {
 		[element addChild:eventDefinition];
 	}
 	[parent addChild:element];
@@ -1785,6 +1794,61 @@ WFIsExpressionText(NSString *text)
 	}
 }
 
++ (NSArray<NSXMLElement *> *)eventDefinitionsOf:(NSXMLElement *)event
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (NSXMLElement *child in [self children:event of:WFBpmnNamespace]) {
+		if ([[child localName] hasSuffix:@"EventDefinition"]) {
+			[found addObject:child];
+		}
+	}
+	return found;
+}
+
+/* A multiple event: each definition is read as an event of its own, a
+ * part, and the parts are combined under the event's id. */
++ (BOOL)readMultiple:(NSXMLElement *)element
+                name:(NSString *)name
+                  id:(NSString *)elementId
+                into:(WFDefinitionBuilder *)builder
+             context:(WFBpmnReadContext *)context
+{
+	BOOL catching = [name isEqualToString:@"intermediateCatchEvent"] || [name isEqualToString:@"boundaryEvent"];
+	BOOL throwing = [name isEqualToString:@"intermediateThrowEvent"] || [name isEqualToString:@"endEvent"];
+	if (!catching && !throwing) {
+		[self fail:context error:WFBpmnError(@"%@: multiple start events are not supported", elementId)];
+		return NO;
+	}
+	NSArray *allowed = catching ? @[ @"messageEventDefinition", @"signalEventDefinition", @"timerEventDefinition" ]
+		: @[ @"messageEventDefinition", @"signalEventDefinition" ];
+	NSArray *definitions = [self eventDefinitionsOf:element];
+	NSMutableArray *partIds = [NSMutableArray array];
+	for (NSUInteger i = 0; i < [definitions count]; i++) {
+		if (![allowed containsObject:[[definitions objectAtIndex:i] localName]]) {
+			[self fail:context error:WFBpmnError(@"%@: a multiple event %@ messages, signals%@, not %@", elementId,
+				catching ? @"catches" : @"throws", catching ? @" and timers" : @"",
+				[[definitions objectAtIndex:i] localName])];
+			return NO;
+		}
+		/* The event with this definition alone. */
+		NSXMLElement *part = [element copy];
+		NSArray *copies = [self eventDefinitionsOf:part];
+		for (NSUInteger j = 0; j < [copies count]; j++) {
+			if (j != i) {
+				[[copies objectAtIndex:j] detach];
+			}
+		}
+		NSString *partId = [NSString stringWithFormat:@"%@#%lu", elementId, (unsigned long)i];
+		if (![self readNode:part name:name id:partId into:builder context:context]) {
+			return NO;
+		}
+		[partIds addObject:partId];
+	}
+	[builder combineEvents:partIds asEvent:elementId
+	              parallel:[[self attr:@"parallelMultiple" of:element] isEqualToString:@"true"]];
+	return YES;
+}
+
 /* The one event definition an event carries: nil for a none event. Sets
  * *unsupported to the name of one the engine does not run. */
 + (NSXMLElement *)eventDefinitionOf:(NSXMLElement *)event
@@ -2131,6 +2195,9 @@ WFIsExpressionText(NSString *text)
 	BOOL isEvent = [name hasSuffix:@"Event"];
 	NSXMLElement *definition = nil;
 	NSString *trigger = nil;
+	if (isEvent && [[self eventDefinitionsOf:element] count] > 1) {
+		return [self readMultiple:element name:name id:elementId into:builder context:context];
+	}
 	if (isEvent) {
 		NSString *unsupported = nil;
 		definition = [self eventDefinitionOf:element unsupported:&unsupported];

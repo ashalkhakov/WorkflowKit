@@ -48,6 +48,8 @@
 @end
 
 @interface WFEvent (WFBuilderAccess)
+- (void)setElementId:(NSString *)elementId;
+- (void)wf_setParts:(NSArray<WFEvent *> *)parts parallel:(BOOL)parallel;
 - (void)setInterrupting:(BOOL)interrupting;
 - (void)setTimer:(WFTimer *)timer;
 - (void)setCodeVariable:(NSString *)name;
@@ -608,6 +610,36 @@
 - (instancetype)addReceiveTask:(NSString *)elementId message:(NSString *)messageName
 {
 	return [self addTask:elementId kind:WFTaskKindReceive actionKey:messageName];
+}
+
+- (instancetype)combineEvents:(NSArray<NSString *> *)partIds
+                      asEvent:(NSString *)elementId
+                     parallel:(BOOL)parallel
+{
+	NSMutableArray *parts = [NSMutableArray array];
+	for (NSString *partId in partIds) {
+		WFFlowNode *part = [self.nodes objectForKey:partId];
+		if ([part isKindOfClass:[WFEvent class]]) {
+			[parts addObject:part];
+			[self.nodes removeObjectForKey:partId];
+		}
+	}
+	WFEvent *first = [parts firstObject];
+	WFEvent *event = [[WFEvent alloc] initWithElementId:elementId
+	                                               name:elementId
+	                                               kind:first.kind
+	                                            trigger:WFEventTriggerMultiple
+	                                        messageName:nil
+	                                              timer:nil
+	                                       attachedToId:first.attachedToId
+	                                           errorRef:nil
+	                                       interrupting:first == nil || first.isInterrupting];
+	for (WFEvent *part in parts) {
+		/* Its subscriptions and jobs are the event's. */
+		[part setElementId:elementId];
+	}
+	[event wf_setParts:parts parallel:parallel];
+	return [self addNode:event];
 }
 
 - (instancetype)setInstantiate:(BOOL)instantiate forElement:(NSString *)elementId
@@ -1525,6 +1557,39 @@
 	return valid;
 }
 
+/* A multiple event: catching, of message, signal and timer parts --
+ * parallel ones on an intermediate catch or an interrupting boundary;
+ * throwing, of message and signal parts. Start events are not. */
+- (BOOL)validateMultiple:(WFEvent *)event error:(NSError **)error
+{
+	BOOL catching = event.kind == WFEventKindIntermediateCatch || event.kind == WFEventKindBoundary;
+	BOOL throwing = event.kind == WFEventKindIntermediateThrow || event.kind == WFEventKindEnd;
+	if (!catching && !throwing) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: multiple start events are not supported", event.elementId]];
+	}
+	if ([event.parts count] < 2) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a multiple event has two event definitions or more", event.elementId]];
+	}
+	if (event.isParallelMultiple && (throwing || (event.kind == WFEventKindBoundary && !event.isInterrupting))) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: parallel multiple is for a catch event or an interrupting boundary event", event.elementId]];
+	}
+	for (WFEvent *part in event.parts) {
+		BOOL allowed = part.trigger == WFEventTriggerMessage || part.trigger == WFEventTriggerSignal
+			|| (catching && part.trigger == WFEventTriggerTimer);
+		if (!allowed || part.kind != event.kind
+		    || (event.kind == WFEventKindBoundary && (![part.attachedToId isEqualToString:event.attachedToId]
+		                                              || part.isInterrupting != event.isInterrupting))) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a multiple event %@ messages, signals%@", event.elementId,
+				catching ? @"catches" : @"throws", catching ? @" and timers" : @""]];
+		}
+	}
+	return YES;
+}
+
 - (BOOL)validateNode:(WFFlowNode *)node linkCatches:(NSDictionary *)linkCatches error:(NSError **)error
 {
 	WFEvent *event = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
@@ -1542,6 +1607,9 @@
 	if (event.trigger == WFEventTriggerConditional && event.condition == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a conditional event needs its condition", node.elementId]];
+	}
+	if (event.trigger == WFEventTriggerMultiple && ![self validateMultiple:event error:error]) {
+		return NO;
 	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node delegate] != nil
 	    && [(WFTask *)node kind] != WFTaskKindService && [(WFTask *)node kind] != WFTaskKindSend

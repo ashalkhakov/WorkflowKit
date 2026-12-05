@@ -648,15 +648,73 @@ WFGone(NSManagedObject *object)
                          on:(WFExecutionEntity *)inner
 {
 	for (WFEvent *boundary in [scope boundaryEventsAttachedTo:node.elementId]) {
-		if (boundary.trigger == WFEventTriggerMessage) {
-			[self subscribe:inner message:boundary.messageName activity:boundary.elementId];
-		} else if (boundary.trigger == WFEventTriggerSignal) {
-			[self subscribe:inner type:WFEventTypeSignal name:boundary.signalName
-			       activity:boundary.elementId];
-		} else if (boundary.trigger == WFEventTriggerTimer) {
-			[self timer:inner event:boundary];
-		} else if (boundary.trigger == WFEventTriggerConditional) {
-			[self waitForCondition:boundary on:inner];
+		[self arm:boundary on:inner];
+	}
+}
+
+/* The event waits on the execution for its message, signal, timer or
+ * condition; a multiple event for each of its parts'. Others wait for
+ * nothing here. */
+- (void)arm:(WFEvent *)event on:(WFExecutionEntity *)execution
+{
+	if (event.trigger == WFEventTriggerMultiple) {
+		for (WFEvent *part in event.parts) {
+			[self arm:part on:execution];
+		}
+	} else if (event.trigger == WFEventTriggerMessage) {
+		[self subscribe:execution message:event.messageName activity:event.elementId];
+	} else if (event.trigger == WFEventTriggerSignal) {
+		[self subscribe:execution type:WFEventTypeSignal name:event.signalName activity:event.elementId];
+	} else if (event.trigger == WFEventTriggerTimer) {
+		[self timer:execution event:event];
+	} else if (event.trigger == WFEventTriggerConditional) {
+		[self waitForCondition:event on:execution];
+	}
+}
+
+/* Whether the event still waits on the execution: a subscription or a
+ * timer of its. */
+- (BOOL)isArmed:(NSString *)activityId on:(WFExecutionEntity *)execution
+{
+	for (WFEventSubscriptionEntity *subscription in execution.eventSubscriptions) {
+		if (![subscription isDeleted] && [subscription.activityId isEqualToString:activityId]) {
+			return YES;
+		}
+	}
+	for (WFJobEntity *job in execution.jobs) {
+		if (![job isDeleted] && [job.jobType isEqualToString:WFJobTypeTimer]
+		    && [job.activityId isEqualToString:activityId]) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
+/* The event stops waiting on the execution. */
+- (void)disarm:(NSString *)activityId on:(WFExecutionEntity *)execution
+{
+	for (WFEventSubscriptionEntity *subscription in [execution.eventSubscriptions allObjects]) {
+		if (![subscription isDeleted] && [subscription.activityId isEqualToString:activityId]) {
+			[self remove:subscription];
+		}
+	}
+	for (WFJobEntity *job in [execution.jobs allObjects]) {
+		if (![job isDeleted] && [job.jobType isEqualToString:WFJobTypeTimer]
+		    && [job.activityId isEqualToString:activityId]) {
+			[self historyJob:job state:WFJobLogStateDeleted];
+			[self remove:job];
+		}
+	}
+}
+
+/* A message or signal throw, or each part of a multiple one. */
+- (void)throwParts:(WFEvent *)event execution:(WFExecutionEntity *)execution
+{
+	for (WFEvent *part in event.trigger == WFEventTriggerMultiple ? event.parts : @[ event ]) {
+		if (part.trigger == WFEventTriggerMessage) {
+			[self throwMessage:part execution:execution];
+		} else if (part.trigger == WFEventTriggerSignal) {
+			[self broadcastSignal:part.signalName variables:nil processInstanceId:nil];
 		}
 	}
 }
@@ -701,11 +759,7 @@ WFGone(NSManagedObject *object)
 			[self jump:event execution:execution];
 			return;
 		}
-		if (event.trigger == WFEventTriggerMessage) {
-			[self throwMessage:event execution:execution];
-		} else if (event.trigger == WFEventTriggerSignal) {
-			[self broadcastSignal:event.signalName variables:nil processInstanceId:nil];
-		}
+		[self throwParts:event execution:execution];
 		[self leave:event execution:execution];
 		return;
 	case WFEventKindEnd:
@@ -737,22 +791,14 @@ WFGone(NSManagedObject *object)
 			}
 			return;
 		}
-		if (event.trigger == WFEventTriggerMessage) {
-			[self throwMessage:event execution:execution];
-		} else if (event.trigger == WFEventTriggerSignal) {
-			[self broadcastSignal:event.signalName variables:nil processInstanceId:nil];
-		}
+		[self throwParts:event execution:execution];
 		[self activityEnded:execution.activityInstanceId canceled:NO];
 		[self endPath:execution];
 		return;
 	case WFEventKindIntermediateCatch:
-		if (event.trigger == WFEventTriggerMessage) {
-			[self subscribe:execution message:event.messageName activity:event.elementId];
-		} else if (event.trigger == WFEventTriggerSignal) {
-			[self subscribe:execution type:WFEventTypeSignal name:event.signalName
-			       activity:event.elementId];
-		} else if (event.trigger == WFEventTriggerTimer) {
-			[self timer:execution event:event];
+		if (event.trigger == WFEventTriggerMessage || event.trigger == WFEventTriggerSignal
+		    || event.trigger == WFEventTriggerTimer || event.trigger == WFEventTriggerMultiple) {
+			[self arm:event on:execution];
 		} else if (event.trigger == WFEventTriggerConditional) {
 			/* Holding already, it does not wait. */
 			if ([self conditionOf:event holdsOn:execution]) {
@@ -1378,6 +1424,15 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 		return;
 	}
 	if (event != nil && event.kind == WFEventKindBoundary) {
+		if (event.isParallelMultiple) {
+			/* Each part once; the event fires with the last. */
+			if (subscription != nil) {
+				[self remove:subscription];
+			}
+			if ([self isArmed:event.elementId on:execution]) {
+				return;
+			}
+		}
 		[self boundary:event firedOn:execution subscription:subscription];
 		return;
 	}
@@ -1414,6 +1469,14 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	} else {
 		if (subscription != nil) {
 			[self remove:subscription];
+		}
+		if (event.trigger == WFEventTriggerMultiple) {
+			if (event.isParallelMultiple && [self isArmed:event.elementId on:execution]) {
+				/* Not every part has fired yet. */
+				return;
+			}
+			/* The first part to fire is the event's; the others stop. */
+			[self disarm:event.elementId on:execution];
 		}
 		if (event == nil) {
 			/* A receive task, which may be a scope of its own. */
@@ -4267,18 +4330,11 @@ WFJSONValue(id value)
 			WFFlowNode *target = [scope nodeWithId:flow.targetId];
 			WFEvent *event = [target isKindOfClass:[WFEvent class]] ? (WFEvent *)target : nil;
 			if (event.kind == WFEventKindIntermediateCatch
-			    && event.trigger == WFEventTriggerMessage) {
-				[self subscribe:execution message:event.messageName activity:event.elementId];
-			} else if (event.kind == WFEventKindIntermediateCatch
-			           && event.trigger == WFEventTriggerTimer) {
-				[self timer:execution event:event];
-			} else if (event.kind == WFEventKindIntermediateCatch
-			           && event.trigger == WFEventTriggerSignal) {
-				[self subscribe:execution type:WFEventTypeSignal name:event.signalName
-				       activity:event.elementId];
-			} else if (event.kind == WFEventKindIntermediateCatch
-			           && event.trigger == WFEventTriggerConditional) {
-				[self waitForCondition:event on:execution];
+			    && (event.trigger == WFEventTriggerMessage || event.trigger == WFEventTriggerTimer
+			        || event.trigger == WFEventTriggerSignal || event.trigger == WFEventTriggerConditional
+			        || (event.trigger == WFEventTriggerMultiple && !event.isParallelMultiple))) {
+				/* A multiple event's first part wins, as any event does. */
+				[self arm:event on:execution];
 			} else if ([self isPlainReceiveTask:target scope:scope]) {
 				[self subscribe:execution message:[(WFTask *)target messageName] activity:target.elementId];
 			} else {

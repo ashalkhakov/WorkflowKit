@@ -221,6 +221,12 @@ typedef NS_ENUM(NSInteger, WFTimerKind) {
 /* A boundary event's cancelActivity, or an event subprocess's start
  * event's isInterrupting. */
 @property (nonatomic, readonly, getter=isInterrupting) BOOL interrupting;
+/* A multiple event's definitions, each an event of one trigger with the
+ * event's id, kind and host; nil for an event of one trigger. */
+@property (nonatomic, readonly, copy) NSArray<WFEvent *> *parts;
+/* parallelMultiple="true": a multiple catch event fires once every part
+ * has. */
+@property (nonatomic, readonly, getter=isParallelMultiple) BOOL parallelMultiple;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                              kind:(WFEventKind)kind

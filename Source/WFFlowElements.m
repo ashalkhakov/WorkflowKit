@@ -297,6 +297,12 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	_messageName = [name copy];
 }
 
+- (void)wf_setParts:(NSArray<WFEvent *> *)parts parallel:(BOOL)parallel
+{
+	_parts = [parts copy];
+	_parallelMultiple = parallel;
+}
+
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                              kind:(WFEventKind)kind

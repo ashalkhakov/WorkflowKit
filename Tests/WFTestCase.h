@@ -32,6 +32,11 @@
 @property (atomic, strong) NSError *failure;
 @end
 
+/* A delegate that records the messages the engine throws, by name. */
+@interface WFMessageRecorder : NSObject <WFProcessEngineDelegate>
+- (NSArray<NSString *> *)messages;
+@end
+
 /* What the delegates and listeners below were called for, in order:
  * "event@activity", with " canceled" when so. */
 @interface WFTestRecorder : NSObject

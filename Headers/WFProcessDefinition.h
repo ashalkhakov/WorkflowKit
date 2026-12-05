@@ -141,6 +141,14 @@
 - (instancetype)addListener:(WFListener *)listener forElement:(NSString *)elementId;
 /* Waits for the message, as a message catch event does. */
 - (instancetype)addReceiveTask:(NSString *)elementId message:(NSString *)messageName;
+/* A multiple event made of events already added, each of one trigger --
+ * message, signal or timer catches of one kind (boundary events on one
+ * host, interrupting alike), or message and signal throws: they become
+ * its parts, under its id, and are no longer nodes of their own. Connect
+ * the multiple event, not its parts. parallel for parallelMultiple. */
+- (instancetype)combineEvents:(NSArray<NSString *> *)partIds
+                      asEvent:(NSString *)elementId
+                     parallel:(BOOL)parallel;
 /* instantiate="true": the receive task is where the process starts. */
 - (instancetype)setInstantiate:(BOOL)instantiate forElement:(NSString *)elementId;
 /* A manual task, or a plain task: the path passes through. */

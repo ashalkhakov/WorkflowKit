@@ -818,6 +818,7 @@ WKDOnEdge(NSRect host, NSPoint point)
 		WKDModel *model = self->_model;
 		WKDNode *node = [model makeNodeOfType:type elementId:elementId in:[model nodeWithId:container.elementId]];
 		node.eventDefinition = eventDefinition;
+		node.eventMarker = eventDefinition;
 		if (host != nil) {
 			[model setHost:[model nodeWithId:host.elementId] ofNode:node];
 		}

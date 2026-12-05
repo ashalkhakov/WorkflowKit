@@ -156,7 +156,7 @@ WDIncidentColor(void)
 
 - (WKDLook *)lookOf:(WKDNode *)shape
 {
-	WKDLook *look = [WKDLook lookOfType:shape.type eventDefinition:shape.eventDefinition];
+	WKDLook *look = [WKDLook lookOfType:shape.type eventDefinition:shape.eventMarker];
 	look.interrupting = shape.interrupting;
 	look.eventSubProcess = shape.eventSubProcess;
 	look.loop = shape.loop;
