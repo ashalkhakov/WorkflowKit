@@ -24,6 +24,10 @@
  * which a call activity's versionTag binding picks it by. nil when not
  * set. */
 @property (nonatomic, readonly, copy) NSString *versionTag;
+/* The data objects and properties of the process, or of the subprocess
+ * whose inside this is: variables of its scope, null as it starts, so
+ * what runs inside sets them there. */
+@property (nonatomic, readonly, copy) NSArray<NSString *> *dataObjects;
 /* Who may start it: camunda:candidateStarterUsers and
  * camunda:candidateStarterGroups (a group, or name:value, a claim: see
  * WFIdentity.h). Anyone, when it names none. */
@@ -290,6 +294,8 @@
 - (instancetype)setHistoryTimeToLive:(NSInteger)days;
 /* camunda:versionTag on the process. */
 - (instancetype)setProcessVersionTag:(NSString *)versionTag;
+/* A data object (or property) of the process or subprocess being built. */
+- (instancetype)addDataObject:(NSString *)name;
 - (instancetype)setCandidateStarterUsers:(NSArray<NSString *> *)users groups:(NSArray<NSString *> *)groups;
 /* Names a node or a sequence flow already added. */
 - (instancetype)setName:(NSString *)name forElement:(NSString *)elementId;

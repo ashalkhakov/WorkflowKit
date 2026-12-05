@@ -77,6 +77,7 @@
 @property (nonatomic, readwrite, strong) NSNumber *defaultTaskPriority;
 @property (nonatomic, readwrite, strong) NSNumber *historyTimeToLive;
 @property (nonatomic, readwrite, copy) NSString *versionTag;
+@property (nonatomic, readwrite, copy) NSArray<NSString *> *dataObjects;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterUsers;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterGroups;
 @property (nonatomic, readwrite, copy) NSArray<WFListener *> *executionListeners;
@@ -153,6 +154,7 @@
 	copy.defaultTaskPriority = self.defaultTaskPriority;
 	copy.historyTimeToLive = self.historyTimeToLive;
 	copy.versionTag = self.versionTag;
+	copy.dataObjects = self.dataObjects;
 	copy.candidateStarterUsers = self.candidateStarterUsers;
 	copy.candidateStarterGroups = self.candidateStarterGroups;
 	copy.executionListeners = self.executionListeners;
@@ -249,6 +251,7 @@
 @property (nonatomic, strong) NSNumber *processTaskPriority;
 @property (nonatomic, strong) NSNumber *processTimeToLive;
 @property (nonatomic, copy) NSString *tagOfProcess;
+@property (nonatomic, strong) NSMutableArray<NSString *> *scopeDataObjects;
 @property (nonatomic, copy) NSArray<NSString *> *starterUsers;
 @property (nonatomic, copy) NSArray<NSString *> *starterGroups;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *processListeners;
@@ -1102,6 +1105,17 @@
 	return self;
 }
 
+- (instancetype)addDataObject:(NSString *)name
+{
+	if (self.scopeDataObjects == nil) {
+		self.scopeDataObjects = [NSMutableArray array];
+	}
+	if (name != nil && ![self.scopeDataObjects containsObject:name]) {
+		[self.scopeDataObjects addObject:name];
+	}
+	return self;
+}
+
 - (instancetype)setProcessVersionTag:(NSString *)versionTag
 {
 	self.tagOfProcess = versionTag;
@@ -1700,6 +1714,7 @@
 	definition.defaultTaskPriority = self.processTaskPriority;
 	definition.historyTimeToLive = self.processTimeToLive;
 	definition.versionTag = self.tagOfProcess;
+	definition.dataObjects = self.scopeDataObjects ?: @[];
 	definition.candidateStarterUsers = self.starterUsers ?: @[];
 	definition.candidateStarterGroups = self.starterGroups ?: @[];
 	definition.executionListeners = self.processListeners ?: @[];

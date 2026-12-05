@@ -249,6 +249,12 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
             context:(WFBpmnWriteContext *)context
               error:(NSError **)error
 {
+	for (NSString *variable in scope.dataObjects) {
+		NSXMLElement *object = WFElement(@"bpmn:dataObject");
+		WFSet(object, @"id", WFXMLId(@"DataObject_", variable));
+		WFSet(object, @"name", variable);
+		[parent addChild:object];
+	}
 	NSArray *nodeIds = [[scope.nodes allKeys] sortedArrayUsingSelector:@selector(compare:)];
 	for (NSString *nodeId in nodeIds) {
 		if (![self appendNode:[scope nodeWithId:nodeId] to:parent context:context error:error]) {
@@ -867,6 +873,13 @@ WFCaughtCode(NSString *code)
 
 #pragma mark - Reader
 
+/* What a data store reference is among the items: not a variable. */
+static NSString * const WFDataStoreItem = @"";
+/* The property bpmn-js gives an activity as the target of a data input
+ * association it draws: it shows the data the activity reads, and copies
+ * nothing. */
+static NSString * const WFPlaceholderProperty = @"__targetRef_placeholder";
+
 /* Children of a process or subprocess that are not flow elements of it. */
 static NSSet *
 WFIgnoredElements(void)
@@ -876,8 +889,8 @@ WFIgnoredElements(void)
 	dispatch_once(&once, ^{
 		names = [NSSet setWithObjects:@"documentation", @"extensionElements",
 			@"laneSet", @"textAnnotation", @"association", @"group",
-			@"dataObject", @"dataObjectReference", @"dataStoreReference",
-			@"property", @"ioSpecification", @"dataInputAssociation",
+			@"dataObjectReference", @"dataStoreReference",
+			@"ioSpecification", @"dataInputAssociation",
 			@"dataOutputAssociation", @"incoming", @"outgoing",
 			/* A subprocess's own loop, read with the subprocess. */
 			@"multiInstanceLoopCharacteristics", @"standardLoopCharacteristics", nil];
@@ -895,6 +908,10 @@ WFIgnoredElements(void)
  * have each id, as an edge names one by its id. */
 @property (nonatomic, strong) NSDictionary<NSString *, NSXMLElement *> *edges;
 @property (nonatomic, strong) NSCountedSet<NSString *> *flowIds;
+/* Every item-aware element by id -- data objects and references to them,
+ * properties, data inputs and outputs -- as the variable it is; a data
+ * store reference as WFDataStoreItem. */
+@property (nonatomic, strong) NSDictionary<NSString *, NSString *> *items;
 @property (nonatomic, copy) NSString *expressionLanguage;
 @property (nonatomic, strong) NSError *error;
 /* Every problem, the first the error, and the elements they are about:
@@ -991,6 +1008,30 @@ WFIgnoredElements(void)
 	}
 }
 
++ (void)collectItems:(NSXMLElement *)element
+                into:(NSMutableDictionary *)items
+          references:(NSMutableDictionary *)references
+{
+	for (NSXMLElement *e in [self children:element of:WFBpmnNamespace]) {
+		NSString *name = [e localName];
+		NSString *itemId = [self attr:@"id" of:e];
+		if (itemId != nil) {
+			if ([name isEqualToString:@"dataObject"] || [name isEqualToString:@"property"]
+			    || [name isEqualToString:@"dataInput"] || [name isEqualToString:@"dataOutput"]) {
+				[items setObject:[self attr:@"name" of:e] ?: itemId forKey:itemId];
+			} else if ([name isEqualToString:@"dataObjectReference"]) {
+				NSString *object = [self attr:@"dataObjectRef" of:e];
+				if (object != nil) {
+					[references setObject:object forKey:itemId];
+				}
+			} else if ([name isEqualToString:@"dataStoreReference"]) {
+				[items setObject:WFDataStoreItem forKey:itemId];
+			}
+		}
+		[self collectItems:e into:items references:references];
+	}
+}
+
 + (NSArray<WFProcessDefinition *> *)definitionsFromData:(NSData *)data
                                                   error:(NSError **)error
 {
@@ -1063,6 +1104,16 @@ WFIgnoredElements(void)
 	context.shapes = shapes;
 	context.edges = edges;
 	context.flowIds = flowIds;
+	NSMutableDictionary *items = [NSMutableDictionary dictionary];
+	NSMutableDictionary *references = [NSMutableDictionary dictionary];
+	[self collectItems:root into:items references:references];
+	for (NSString *referenceId in references) {
+		NSString *variable = [items objectForKey:[references objectForKey:referenceId]];
+		if (variable != nil) {
+			[items setObject:variable forKey:referenceId];
+		}
+	}
+	context.items = items;
 
 	if ([processes count] == 0) {
 		[problems addObject:WFBpmnError(@"no executable process (isExecutable=\"true\")")];
@@ -1169,6 +1220,14 @@ WFIgnoredElements(void)
 			[associations addObject:element];
 			continue;
 		}
+		if ([name isEqualToString:@"dataObject"] || [name isEqualToString:@"property"]) {
+			/* The process's or subprocess's: a variable of its scope. */
+			NSString *variable = [context.items objectForKey:[self attr:@"id" of:element] ?: @""];
+			if (variable != nil && ![variable isEqualToString:WFPlaceholderProperty]) {
+				[builder addDataObject:variable];
+			}
+			continue;
+		}
 		if ([WFIgnoredElements() containsObject:name]) {
 			continue;
 		}
@@ -1209,6 +1268,7 @@ WFIgnoredElements(void)
 			}
 		}
 		[self readJobSettings:element id:elementId into:builder context:context];
+		[self readDataOf:element name:name id:elementId into:builder context:context];
 		NSXMLElement *bounds = [context.shapes objectForKey:elementId];
 		if (bounds != nil) {
 			[builder setBoundsFor:elementId
@@ -1217,6 +1277,131 @@ WFIgnoredElements(void)
 			                width:[[self attr:@"width" of:bounds] doubleValue]
 			               height:[[self attr:@"height" of:bounds] doubleValue]];
 		}
+	}
+}
+
+/* BPMN's data on an activity: its properties are variables of its own,
+ * and its data inputs and outputs, with their associations, are input and
+ * output parameters -- an input association gives its data input the
+ * source's value, an output association sets its target data object to
+ * the data output's. A transformation, or an assignment to the target,
+ * gives the value instead. An association that copies nothing -- to a
+ * __targetRef_placeholder property, or from no source, as bpmn-js draws a
+ * data object read or written -- only shows the data the activity uses. */
++ (void)readDataOf:(NSXMLElement *)element
+              name:(NSString *)name
+                id:(NSString *)elementId
+              into:(WFDefinitionBuilder *)builder
+           context:(WFBpmnReadContext *)context
+{
+	BOOL activity = [@[ @"task", @"userTask", @"serviceTask", @"sendTask", @"receiveTask", @"scriptTask",
+	                    @"businessRuleTask", @"manualTask", @"subProcess", @"transaction", @"callActivity" ]
+		containsObject:name];
+	BOOL scope = [name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"];
+	NSMutableArray *inputs = [NSMutableArray array];
+	NSMutableDictionary *inputValues = [NSMutableDictionary dictionary];
+	NSMutableArray *outputs = [NSMutableArray array];
+	if (activity && !scope) {
+		for (NSXMLElement *property in [self children:element of:WFBpmnNamespace]) {
+			NSString *variable = [[property localName] isEqualToString:@"property"]
+				? [context.items objectForKey:[self attr:@"id" of:property] ?: @""] : nil;
+			if (variable != nil && ![variable isEqualToString:WFPlaceholderProperty]) {
+				[inputs addObject:variable];
+			}
+		}
+	}
+	NSXMLElement *specification = [self child:element named:@"ioSpecification"];
+	for (NSXMLElement *input in [self children:specification of:WFBpmnNamespace]) {
+		if ([[input localName] isEqualToString:@"dataInput"]) {
+			[inputs addObject:[context.items objectForKey:[self attr:@"id" of:input] ?: @""] ?: @""];
+		}
+	}
+	for (NSXMLElement *association in [self children:element of:WFBpmnNamespace]) {
+		BOOL input = [[association localName] isEqualToString:@"dataInputAssociation"];
+		if (!input && ![[association localName] isEqualToString:@"dataOutputAssociation"]) {
+			continue;
+		}
+		NSString *targetId = [self trimmed:[[self child:association named:@"targetRef"] stringValue]];
+		NSString *target = [context.items objectForKey:targetId ?: @""];
+		NSMutableArray *sources = [NSMutableArray array];
+		for (NSXMLElement *ref in [self children:association of:WFBpmnNamespace]) {
+			if ([[ref localName] isEqualToString:@"sourceRef"]) {
+				[sources addObject:[self trimmed:[ref stringValue]]];
+			}
+		}
+		NSXMLElement *transformation = [self child:association named:@"transformation"];
+		NSXMLElement *assignment = [self child:association named:@"assignment"];
+		if ((input && [target isEqualToString:WFPlaceholderProperty])
+		    || ([sources count] == 0 && transformation == nil && assignment == nil)) {
+			continue;
+		}
+		if (!activity) {
+			[self fail:context error:WFBpmnError(@"%@: data associations are read on activities only", elementId)];
+			return;
+		}
+		for (NSString *itemId in [sources arrayByAddingObject:targetId ?: @""]) {
+			NSString *item = [context.items objectForKey:itemId];
+			if (item == nil) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a data association refers to %@, which is not a data object, property, data input or output",
+					elementId, itemId)];
+				return;
+			}
+			if ([item isEqualToString:WFDataStoreItem]) {
+				[self fail:context error:WFBpmnError(@"%@: data stores are not supported", elementId)];
+				return;
+			}
+		}
+		if ([sources count] > 1) {
+			[self fail:context error:WFBpmnError(@"%@: a data association with more than one source is not supported",
+				elementId)];
+			return;
+		}
+		WFFeelExpression *value = nil;
+		if (transformation != nil) {
+			value = [self expressionFrom:[transformation stringValue]
+			                    language:[self attr:@"language" of:transformation]
+			                        what:[NSString stringWithFormat:@"%@: transformation", elementId]
+			                     context:context];
+		} else if (assignment != nil) {
+			NSXMLElement *from = [self child:assignment named:@"from"];
+			NSString *to = [self trimmed:[[self child:assignment named:@"to"] stringValue]];
+			if ([to length] > 0 && ![to isEqualToString:target] && ![to isEqualToString:targetId]) {
+				[self fail:context error:WFBpmnError(
+					@"%@: an assignment sets the whole target; \"%@\" is not %@", elementId, to, target)];
+				return;
+			}
+			value = [self expressionFrom:[from stringValue] language:[self attr:@"language" of:from]
+			                        what:[NSString stringWithFormat:@"%@: assignment", elementId] context:context];
+		} else {
+			NSString *source = [context.items objectForKey:[sources firstObject]];
+			NSError *error = nil;
+			value = [WFFeelExpression expressionWithString:source error:&error];
+			if (value == nil || ![[value expressionString] isEqualToString:source]) {
+				[self fail:context error:WFBpmnError(
+					@"%@: %@ cannot be read as a variable: give it a name of letters, digits and _", elementId, source)];
+				return;
+			}
+		}
+		if (value == nil) {
+			return;
+		}
+		if (input) {
+			[inputValues setObject:value forKey:target];
+			if (![inputs containsObject:target]) {
+				[inputs addObject:target];
+			}
+		} else {
+			[outputs addObject:@[ target, value ]];
+		}
+	}
+	for (NSString *variable in inputs) {
+		if ([variable length] > 0) {
+			[builder addInputParameter:variable expression:[inputValues objectForKey:variable] forElement:elementId];
+		}
+	}
+	for (NSArray *output in outputs) {
+		[builder addOutputParameter:[output objectAtIndex:0] expression:[output objectAtIndex:1] forElement:elementId];
 	}
 }
 

@@ -520,7 +520,7 @@ WFGone(NSManagedObject *object)
 	    || ![self fire:definition.executionListeners event:WFListenerEventStart on:root activity:nil canceled:NO]) {
 		return nil;
 	}
-	[self armEventSubProcessesOf:definition on:root];
+	[self beginScope:definition on:root];
 	[self schedule:^{
 		if (!WFGone(root)) {
 			[self enter:start execution:root];
@@ -612,7 +612,7 @@ WFGone(NSManagedObject *object)
 	}
 	if ([node isKindOfClass:[WFSubProcess class]]) {
 		WFProcessDefinition *innerDefinition = [(WFSubProcess *)node innerDefinition];
-		[self armEventSubProcessesOf:innerDefinition on:inner];
+		[self beginScope:innerDefinition on:inner];
 		WFEvent *start = [innerDefinition startEvent];
 		[self schedule:^{
 			if (!WFGone(inner)) {
@@ -2304,7 +2304,7 @@ static NSString * const WFLoopCounter = @"loopCounter";
 		WFExecutionEntity *inner = [self newChildOf:instance concurrent:NO];
 		instance.isActive = NO;
 		WFProcessDefinition *innerDefinition = [(WFSubProcess *)node innerDefinition];
-		[self armEventSubProcessesOf:innerDefinition on:inner];
+		[self beginScope:innerDefinition on:inner];
 		WFEvent *start = [innerDefinition startEvent];
 		[self schedule:^{
 			if (!WFGone(inner)) {
@@ -2477,9 +2477,21 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	return starts;
 }
 
-/* A scope starts: its event subprocesses' message, signal and conditional
- * starts subscribe, and their timers are set, on the scope execution, for
- * as long as it lasts. Error starts are found when an error is thrown. */
+/* A process or subprocess starts in its scope execution: its data objects
+ * become variables of it, null unless the start gave them, and its event
+ * subprocesses' message, signal and conditional starts subscribe, and their
+ * timers are set, for as long as it lasts. Error starts are found when an
+ * error is thrown. */
+- (void)beginScope:(WFProcessDefinition *)scope on:(WFExecutionEntity *)execution
+{
+	for (NSString *name in scope.dataObjects) {
+		if ([execution localVariableNamed:name] == nil) {
+			[self setLocal:name value:[NSNull null] on:execution];
+		}
+	}
+	[self armEventSubProcessesOf:scope on:execution];
+}
+
 - (void)armEventSubProcessesOf:(WFProcessDefinition *)scope on:(WFExecutionEntity *)execution
 {
 	for (WFSubProcess *handler in [self eventSubProcessesIn:scope]) {
@@ -2886,7 +2898,7 @@ static NSString * const WFLoopCounter = @"loopCounter";
 		return nil;
 	}
 	[self armBoundaryEventsOf:container scope:scope on:inner];
-	[self armEventSubProcessesOf:container.innerDefinition on:inner];
+	[self beginScope:container.innerDefinition on:inner];
 	if (![self fire:container.executionListeners event:WFListenerEventStart on:inner activity:container.elementId
 	      canceled:NO]) {
 		return nil;
