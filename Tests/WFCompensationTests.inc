@@ -186,3 +186,188 @@
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"waitForCompletion"].location != NSNotFound,
 		@"%@", error);
 }
+
+- (id<WFCondition>)feel:(NSString *)text
+{
+	NSError *error = nil;
+	WFFeelExpression *expression = [WFFeelExpression expressionWithString:text error:&error];
+	XCTAssertNotNil(expression, @"%@", error);
+	return expression;
+}
+
+/* start -> hotel (reserve, undone by release; its compensation event
+ * subprocess runs handler) -> undo (compensation end). The subprocess's
+ * local room is "101". */
+- (WFProcessDefinition *)hotel:(WFDefinitionBuilder *)handler loop:(BOOL)loop
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *inner = [WFDefinitionBuilder process:@"hotel"];
+	[inner addStart:@"s"];
+	[self add:@"reserve" undoneBy:@"release" to:inner];
+	[[inner addEnd:@"e"] connect:@"s" to:@"reserve"];
+	[inner connect:@"reserve" to:@"e"];
+	WFProcessDefinition *handlerScope = [handler build:&error];
+	XCTAssertNotNil(handlerScope, @"%@", error);
+	[inner addEventSubProcess:@"undoHotel" name:@"Undo hotel" inner:handlerScope];
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"trip"];
+	[[[b addStart:@"start"] addSubProcess:@"hotel" name:@"Hotel" inner:[inner build:&error]]
+		addCompensationEnd:@"undo" activity:nil];
+	[[b connect:@"start" to:@"hotel"] connect:@"hotel" to:@"undo"];
+	[b addInputParameter:@"room" value:@"101" forElement:@"hotel"];
+	if (loop) {
+		[b setMultiInstanceSequential:NO loopCardinality:@"2" collection:nil elementVariable:nil
+		          completionCondition:nil forElement:@"hotel"];
+	}
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	return definition;
+}
+
+/* compensation start -> checkRoom: room = "101" -> cancelRoom, else wrong. */
+- (WFDefinitionBuilder *)roomHandler
+{
+	WFDefinitionBuilder *handler = [WFDefinitionBuilder process:@"undoHotel"];
+	handler.eventSubProcess = YES;
+	[[handler addCompensationStart:@"cs"] addExclusive:@"checkRoom" defaultFlow:@"toWrong"];
+	[[handler addUserTask:@"cancelRoom" name:@"Cancel room" assignee:@"ann"]
+		addUserTask:@"wrong" name:@"Wrong" assignee:@"ann"];
+	[[handler addEnd:@"ce"] connect:@"cs" to:@"checkRoom"];
+	[handler connect:@"checkRoom" to:@"cancelRoom" flowId:@"toRoom" condition:[self feel:@"room = \"101\""]];
+	[handler connect:@"checkRoom" to:@"wrong" flowId:@"toWrong" condition:nil];
+	[[handler connect:@"cancelRoom" to:@"ce"] connect:@"wrong" to:@"ce"];
+	return handler;
+}
+
+- (void)testACompensationEventSubprocessStandsForItsSubprocess
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self hotel:[self roomHandler] loop:NO] engine:engine variables:nil];
+	[self complete:@"reserve" of:pid engine:engine variables:nil];
+	/* It sees the subprocess's room, which the process does not. */
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"cancelRoom" ]);
+	XCTAssertNil([[engine.runtimeService variablesForProcessInstance:pid error:NULL] objectForKey:@"room"]);
+	XCTAssertNil([self task:@"release" of:pid engine:engine], @"it stands for the handlers inside");
+	[self complete:@"cancelRoom" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+	XCTAssertEqual([[self rows:@"WFExecution" engine:engine] count], (NSUInteger)0, @"no event scope is left");
+}
+
+- (void)testACompensationEventSubprocessCompensatesTheSubprocessInside
+{
+	for (id target in @[ [NSNull null], @"reserve" ]) {
+		WFDefinitionBuilder *handler = [WFDefinitionBuilder process:@"undoHotel"];
+		handler.eventSubProcess = YES;
+		[[[handler addCompensationStart:@"cs"] addCompensationThrow:@"undoInside"
+			activity:target == [NSNull null] ? nil : target] addEnd:@"ce"];
+		[[handler connect:@"cs" to:@"undoInside"] connect:@"undoInside" to:@"ce"];
+		WFProcessEngine *engine = [self engineWithHandler:nil];
+		NSString *pid = [self run:[self hotel:handler loop:NO] engine:engine variables:nil];
+		[self complete:@"reserve" of:pid engine:engine variables:nil];
+		XCTAssertEqualObjects([self active:pid engine:engine], @[ @"release" ], @"%@", target);
+		[self complete:@"release" of:pid engine:engine variables:nil];
+		XCTAssertTrue([self ended:pid engine:engine], @"%@", target);
+	}
+}
+
+- (void)testEachCompletedInstanceRunsTheCompensationEventSubprocess
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self hotel:[self roomHandler] loop:YES] engine:engine variables:nil];
+	[self complete:@"reserve" of:pid engine:engine variables:nil];
+	[self complete:@"reserve" of:pid engine:engine variables:nil];
+	for (int i = 0; i < 2; i++) {
+		XCTAssertEqualObjects([self active:pid engine:engine], @[ @"cancelRoom" ], @"%d", i);
+		[self complete:@"cancelRoom" of:pid engine:engine variables:nil];
+	}
+	XCTAssertTrue([self ended:pid engine:engine]);
+}
+
+/* An error event subprocess undoes what its scope completed. */
+- (void)testAnErrorEventSubprocessCompensatesItsScope
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *handler = [WFDefinitionBuilder process:@"onError"];
+	handler.eventSubProcess = YES;
+	[[[handler addErrorStart:@"es" errorRef:@"FULL"] addCompensationThrow:@"undoAll" activity:nil] addEnd:@"ee"];
+	[[handler connect:@"es" to:@"undoAll"] connect:@"undoAll" to:@"ee"];
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"trip"];
+	[b addStart:@"start"];
+	[self add:@"book" undoneBy:@"cancelBooking" to:b];
+	[[b addErrorEnd:@"full" errorRef:@"FULL"] connect:@"start" to:@"book"];
+	[b connect:@"book" to:@"full"];
+	[b addEventSubProcess:@"onError" name:@"On error" inner:[handler build:&error]];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:definition engine:engine variables:nil];
+	[self complete:@"book" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"cancelBooking" ]);
+	[self complete:@"cancelBooking" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+}
+
+- (NSString *)modelerHotel:(NSString *)extra boundary:(NSString *)boundary interrupting:(NSString *)interrupting
+{
+	return [NSString stringWithFormat:
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">"
+		 @"<bpmn:process id=\"p\" isExecutable=\"true\">"
+		 @"<bpmn:startEvent id=\"s\"/>"
+		 @"<bpmn:subProcess id=\"hotel\">"
+		  @"<bpmn:startEvent id=\"hs\"/>"
+		  @"<bpmn:userTask id=\"reserve\"/>"
+		  @"<bpmn:endEvent id=\"he\"/>"
+		  @"<bpmn:sequenceFlow id=\"h1\" sourceRef=\"hs\" targetRef=\"reserve\"/>"
+		  @"<bpmn:sequenceFlow id=\"h2\" sourceRef=\"reserve\" targetRef=\"he\"/>"
+		  @"<bpmn:subProcess id=\"undoHotel\" triggeredByEvent=\"true\">"
+		   @"<bpmn:startEvent id=\"cs\"%@><bpmn:compensateEventDefinition/></bpmn:startEvent>"
+		   @"<bpmn:userTask id=\"cancelRoom\"/>"
+		   @"<bpmn:endEvent id=\"ce\"/>"
+		   @"<bpmn:sequenceFlow id=\"c1\" sourceRef=\"cs\" targetRef=\"cancelRoom\"/>"
+		   @"<bpmn:sequenceFlow id=\"c2\" sourceRef=\"cancelRoom\" targetRef=\"ce\"/>"
+		  @"</bpmn:subProcess>"
+		  @"%@"
+		 @"</bpmn:subProcess>"
+		 @"%@"
+		 @"<bpmn:endEvent id=\"e\"><bpmn:compensateEventDefinition/></bpmn:endEvent>"
+		 @"<bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"hotel\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"hotel\" targetRef=\"e\"/>"
+		 @"</bpmn:process></bpmn:definitions>", interrupting, extra, boundary];
+}
+
+- (void)testReadsCamundaModelerCompensationEventSubprocesses
+{
+	NSError *error = nil;
+	NSString *xml = [self modelerHotel:@"" boundary:@"" interrupting:@""];
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertNotNil(written, @"%@", error);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@", error);
+	[self assertDefinition:definition matches:again];
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:again engine:engine variables:nil];
+	[self complete:@"reserve" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"cancelRoom" ]);
+
+	NSDictionary *refused = @{
+		@"always interrupts": [self modelerHotel:@"" boundary:@"" interrupting:@" isInterrupting=\"false\""],
+		@"not both": [self modelerHotel:@"" boundary:
+			@"<bpmn:boundaryEvent id=\"undoBoundary\" attachedToRef=\"hotel\"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>"
+			 @"<bpmn:userTask id=\"undoAll\" isForCompensation=\"true\"/>"
+			 @"<bpmn:association id=\"a1\" sourceRef=\"undoBoundary\" targetRef=\"undoAll\"/>" interrupting:@""],
+		@"at most one": [self modelerHotel:
+			@"<bpmn:subProcess id=\"again\" triggeredByEvent=\"true\">"
+			 @"<bpmn:startEvent id=\"cs2\"><bpmn:compensateEventDefinition/></bpmn:startEvent><bpmn:endEvent id=\"ce2\"/>"
+			 @"<bpmn:sequenceFlow id=\"d1\" sourceRef=\"cs2\" targetRef=\"ce2\"/></bpmn:subProcess>"
+			boundary:@"" interrupting:@""],
+		@"only be in a subprocess": [xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"e\">"
+			withString:@"<bpmn:subProcess id=\"top\" triggeredByEvent=\"true\">"
+			 @"<bpmn:startEvent id=\"ts\"><bpmn:compensateEventDefinition/></bpmn:startEvent><bpmn:endEvent id=\"te\"/>"
+			 @"<bpmn:sequenceFlow id=\"t1\" sourceRef=\"ts\" targetRef=\"te\"/></bpmn:subProcess><bpmn:endEvent id=\"e\">"],
+	};
+	for (NSString *reason in refused) {
+		XCTAssertNil([WFBpmnReader definitionFromXMLString:[refused objectForKey:reason] error:&error], @"%@", reason);
+		XCTAssertTrue([[error localizedDescription] rangeOfString:reason].location != NSNotFound, @"%@", error);
+	}
+}

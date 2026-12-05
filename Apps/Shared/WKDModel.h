@@ -39,6 +39,9 @@
 @property (nonatomic, readonly) NSRect labelBounds;
 /* An event's definition's local name, or nil for a none event. */
 @property (nonatomic, readonly, copy) NSString *eventDefinition;
+/* What its circle shows: the definition's local name, or for an event of
+ * several, multipleEventDefinition or parallelMultipleEventDefinition. */
+@property (nonatomic, readonly, copy) NSString *eventMarker;
 @property (nonatomic, readonly) BOOL interrupting;
 @property (nonatomic, readonly) BOOL eventSubProcess;
 /* multiInstanceLoopCharacteristics: parallel or sequential; standard; nil. */

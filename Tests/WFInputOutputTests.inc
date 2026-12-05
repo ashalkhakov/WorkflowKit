@@ -150,3 +150,146 @@
 	XCTAssertNil([WFBpmnReader definitionFromXMLString:script error:&error]);
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"script"].location != NSNotFound, @"%@", error);
 }
+
+/* A process whose subprocess's service task reads and writes BPMN data:
+ * the process's data objects order and note, the subprocess's draft, and
+ * work's data input amount, given order.total, draftIn, given draft, and
+ * data output result, which sets note. extra goes into work. */
+static NSString *
+WFDataDocument(NSString *extra)
+{
+	return [NSString stringWithFormat:
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
+		 @"xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\" id=\"d\">"
+		 @"<bpmn:process id=\"p\" isExecutable=\"true\">"
+		 @"<bpmn:dataObject id=\"DO_order\" name=\"order\"/><bpmn:dataObject id=\"note\"/>"
+		 @"<bpmn:dataObjectReference id=\"R_order\" dataObjectRef=\"DO_order\"/>"
+		 @"<bpmn:dataObjectReference id=\"R_note\" dataObjectRef=\"note\"/>"
+		 @"<bpmn:startEvent id=\"start\"/>"
+		 @"<bpmn:subProcess id=\"sub\"><bpmn:dataObject id=\"DO_draft\" name=\"draft\"/>"
+		 @"<bpmn:dataObjectReference id=\"R_draft\" dataObjectRef=\"DO_draft\"/>"
+		 @"<bpmn:startEvent id=\"s\"/>"
+		 @"<bpmn:serviceTask id=\"work\" camunda:type=\"external\" camunda:topic=\"work\">"
+		 @"<bpmn:ioSpecification><bpmn:dataInput id=\"I_amount\" name=\"amount\"/>"
+		 @"<bpmn:dataInput id=\"draftIn\"/><bpmn:dataOutput id=\"O_result\" name=\"result\"/>"
+		 @"<bpmn:inputSet><bpmn:dataInputRefs>I_amount</bpmn:dataInputRefs></bpmn:inputSet>"
+		 @"<bpmn:outputSet><bpmn:dataOutputRefs>O_result</bpmn:dataOutputRefs></bpmn:outputSet>"
+		 @"</bpmn:ioSpecification>"
+		 @"<bpmn:dataInputAssociation><bpmn:sourceRef>R_order</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>I_amount</bpmn:targetRef>"
+		 @"<bpmn:transformation>order.total</bpmn:transformation></bpmn:dataInputAssociation>"
+		 @"<bpmn:dataInputAssociation><bpmn:sourceRef>R_draft</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>draftIn</bpmn:targetRef></bpmn:dataInputAssociation>"
+		 @"<bpmn:dataOutputAssociation><bpmn:sourceRef>O_result</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>R_note</bpmn:targetRef></bpmn:dataOutputAssociation>"
+		 @"%@</bpmn:serviceTask>"
+		 @"<bpmn:endEvent id=\"e\"/><bpmn:sequenceFlow id=\"g1\" sourceRef=\"s\" targetRef=\"work\"/>"
+		 @"<bpmn:sequenceFlow id=\"g2\" sourceRef=\"work\" targetRef=\"e\"/></bpmn:subProcess>"
+		 @"<bpmn:userTask id=\"after\" camunda:assignee=\"ann\"/><bpmn:endEvent id=\"end\"/>"
+		 @"<bpmn:dataStoreReference id=\"store\"/>"
+		 @"<bpmn:sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"sub\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"sub\" targetRef=\"after\"/>"
+		 @"<bpmn:sequenceFlow id=\"f3\" sourceRef=\"after\" targetRef=\"end\"/>"
+		 @"</bpmn:process></bpmn:definitions>", extra];
+}
+
+/* Data objects are variables of their process or subprocess, null until
+ * set; data associations are the activity's input and output parameters. */
+- (void)testDataObjectsAndDataAssociations
+{
+	NSError *error = nil;
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:WFDataDocument(@"") error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	XCTAssertEqualObjects(definition.dataObjects, (@[ @"order", @"note" ]));
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:definition engine:engine variables:@{ @"order": @{ @"total": @21 } }];
+	NSDictionary *variables = [engine.runtimeService variablesForProcessInstance:pid error:NULL];
+	XCTAssertEqualObjects([variables objectForKey:@"note"], [NSNull null]);
+	XCTAssertEqualObjects([variables objectForKey:@"order"], (@{ @"total": @21 }), @"the start's value stays");
+
+	WFExternalTask *task = [self fetch:@"work" engine:engine];
+	XCTAssertEqualObjects([task.variables objectForKey:@"amount"], @21);
+	XCTAssertEqualObjects([task.variables objectForKey:@"draftIn"], [NSNull null]);
+	XCTAssertEqualObjects([task.variables objectForKey:@"draft"], [NSNull null]);
+	XCTAssertTrue([engine.externalTaskService complete:task.externalTaskId workerId:@"w"
+	                                         variables:@{ @"result": @"done" } error:&error], @"%@", error);
+	variables = [engine.runtimeService variablesForProcessInstance:pid error:NULL];
+	XCTAssertEqualObjects([variables objectForKey:@"note"], @"done");
+	XCTAssertNil([variables objectForKey:@"draft"], @"the subprocess's own");
+	XCTAssertNil([variables objectForKey:@"amount"]);
+}
+
+- (void)testDataObjectsAreWrittenAndReadBack
+{
+	NSError *error = nil;
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:WFDataDocument(
+		@"<bpmn:property id=\"P_attempts\" name=\"attempts\"/>") error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertNotNil(written, @"%@", error);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	for (WFProcessDefinition *each in @[ definition, again ]) {
+		XCTAssertEqualObjects(each.dataObjects, (@[ @"order", @"note" ]), @"%@", written);
+		WFSubProcess *sub = (WFSubProcess *)[each nodeWithId:@"sub"];
+		XCTAssertEqualObjects(sub.innerDefinition.dataObjects, (@[ @"draft" ]), @"%@", written);
+		WFFlowNode *work = [sub.innerDefinition nodeWithId:@"work"];
+		XCTAssertEqualObjects([work.inputParameters valueForKey:@"name"], (@[ @"attempts", @"amount", @"draftIn" ]));
+		XCTAssertEqualObjects([[work.inputParameters objectAtIndex:1] expression].expressionString, @"order.total");
+		XCTAssertEqualObjects([[work.inputParameters objectAtIndex:2] expression].expressionString, @"draft");
+		WFParameter *output = [work.outputParameters lastObject];
+		XCTAssertEqualObjects(output.name, @"note");
+		XCTAssertEqualObjects(output.expression.expressionString, @"result");
+	}
+}
+
+/* What bpmn-js draws for a task that reads and writes a data object --
+ * an input association to a __targetRef_placeholder property, an output
+ * association with no source -- copies nothing. */
+- (void)testDrawnDataAssociationsCopyNothing
+{
+	NSError *error = nil;
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:
+		[[WFDataDocument(@"") stringByReplacingOccurrencesOfString:@"<bpmn:ioSpecification>"
+			withString:@"<bpmn:property id=\"P_1\" name=\"__targetRef_placeholder\"/>"
+			           @"<bpmn:dataInputAssociation><bpmn:sourceRef>R_draft</bpmn:sourceRef>"
+			           @"<bpmn:targetRef>P_1</bpmn:targetRef></bpmn:dataInputAssociation>"
+			           @"<bpmn:dataOutputAssociation><bpmn:targetRef>R_order</bpmn:targetRef>"
+			           @"</bpmn:dataOutputAssociation><bpmn:ioSpecification>"]
+			stringByReplacingOccurrencesOfString:@"<bpmn:startEvent id=\"start\"/>"
+			withString:@"<bpmn:startEvent id=\"start\"><bpmn:dataOutputAssociation>"
+			           @"<bpmn:targetRef>R_order</bpmn:targetRef></bpmn:dataOutputAssociation></bpmn:startEvent>"]
+		error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	WFFlowNode *work = [[(WFSubProcess *)[definition nodeWithId:@"sub"] innerDefinition] nodeWithId:@"work"];
+	XCTAssertEqualObjects([work.inputParameters valueForKey:@"name"], (@[ @"amount", @"draftIn" ]));
+	XCTAssertEqual([work.outputParameters count], (NSUInteger)1);
+}
+
+- (void)testRefusesDataItCannotCopy
+{
+	NSDictionary *cases = @{
+		@"<bpmn:dataInputAssociation><bpmn:sourceRef>store</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>draftIn</bpmn:targetRef></bpmn:dataInputAssociation>": @"data stores",
+		@"<bpmn:dataInputAssociation><bpmn:sourceRef>R_order</bpmn:sourceRef><bpmn:sourceRef>R_note</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>draftIn</bpmn:targetRef></bpmn:dataInputAssociation>": @"more than one source",
+		@"<bpmn:dataInputAssociation><bpmn:sourceRef>R_order</bpmn:sourceRef><bpmn:targetRef>draftIn</bpmn:targetRef>"
+		 @"<bpmn:assignment><bpmn:from>1</bpmn:from><bpmn:to>draftIn.x</bpmn:to></bpmn:assignment>"
+		 @"</bpmn:dataInputAssociation>": @"sets the whole target",
+		@"<bpmn:dataInputAssociation><bpmn:sourceRef>nowhere</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>draftIn</bpmn:targetRef></bpmn:dataInputAssociation>": @"not a data object",
+	};
+	for (NSString *extra in cases) {
+		NSError *error = nil;
+		XCTAssertNil([WFBpmnReader definitionFromXMLString:WFDataDocument(extra) error:&error], @"%@", extra);
+		XCTAssertTrue([[error localizedDescription] rangeOfString:[cases objectForKey:extra]].location != NSNotFound,
+			@"%@: %@", extra, error);
+	}
+	NSError *error = nil;
+	NSString *event = [WFDataDocument(@"") stringByReplacingOccurrencesOfString:@"<bpmn:startEvent id=\"start\"/>"
+		withString:@"<bpmn:startEvent id=\"start\"><bpmn:dataOutput id=\"O_s\"/><bpmn:dataOutputAssociation>"
+		           @"<bpmn:sourceRef>O_s</bpmn:sourceRef><bpmn:targetRef>R_order</bpmn:targetRef>"
+		           @"</bpmn:dataOutputAssociation></bpmn:startEvent>"];
+	XCTAssertNil([WFBpmnReader definitionFromXMLString:event error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"activities only"].location != NSNotFound, @"%@", error);
+}

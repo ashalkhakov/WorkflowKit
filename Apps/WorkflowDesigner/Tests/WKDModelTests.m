@@ -193,6 +193,24 @@ WKDFirstDifference(NSString *a, NSString *b)
 	XCTAssertTrue([model flowWithId:@"f3"].hasCondition);
 }
 
+/* An event of several definitions shows the multiple or the parallel
+ * multiple marker; its definition stays the first. */
+- (void)testMultipleEventsShowTheirMarker
+{
+	WKDModel *model = [WKDModel modelOfDocument:[self parse:WKDModellerFile]];
+	XCTAssertEqualObjects([model nodeWithId:@"late"].eventMarker, @"timerEventDefinition");
+	NSString *opening = @"<bpmn:boundaryEvent id=\"late\" attachedToRef=\"review\" cancelActivity=\"false\">";
+	for (NSString *parallel in @[ @"", @" parallelMultiple=\"true\"" ]) {
+		NSString *text = [WKDModellerFile stringByReplacingOccurrencesOfString:opening withString:
+			[NSString stringWithFormat:@"<bpmn:boundaryEvent id=\"late\" attachedToRef=\"review\" cancelActivity=\"false\"%@>"
+			                           @"<bpmn:signalEventDefinition/>", parallel]];
+		WKDNode *late = [[WKDModel modelOfDocument:[self parse:text]] nodeWithId:@"late"];
+		XCTAssertEqualObjects(late.eventDefinition, @"signalEventDefinition");
+		XCTAssertEqualObjects(late.eventMarker, [parallel length] > 0 ? @"parallelMultipleEventDefinition"
+		                                                               : @"multipleEventDefinition");
+	}
+}
+
 /* A change writes what changed, and only that: read again, the document
  * gives the model as changed. */
 - (void)testAChangeWritesWhatChanged

@@ -25,12 +25,16 @@ WKDReadNodeValues(WKDNode *node)
 		? [WKDChild(element, WKDBpmnNamespace, @"text") stringValue]
 		: WKDAttribute(element, @"name");
 	node.eventDefinition = nil;
+	NSUInteger definitions = 0;
 	for (NSXMLElement *inner in WKDChildren(element, WKDBpmnNamespace, nil)) {
 		if ([[inner localName] hasSuffix:@"EventDefinition"]) {
-			node.eventDefinition = [inner localName];
-			break;
+			node.eventDefinition = node.eventDefinition ?: [inner localName];
+			definitions += 1;
 		}
 	}
+	node.eventMarker = definitions < 2 ? node.eventDefinition
+		: [WKDAttribute(element, @"parallelMultiple") isEqualToString:@"true"] ? @"parallelMultipleEventDefinition"
+		: @"multipleEventDefinition";
 	NSString *interrupting = WKDAttribute(element, @"cancelActivity") ?: WKDAttribute(element, @"isInterrupting");
 	node.interrupting = ![interrupting isEqualToString:@"false"];
 	node.eventSubProcess = [WKDAttribute(element, @"triggeredByEvent") isEqualToString:@"true"];
@@ -360,6 +364,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.hasBounds = node.hasBounds;
 		kept.labelBounds = node.labelBounds;
 		kept.eventDefinition = node.eventDefinition;
+		kept.eventMarker = node.eventMarker;
 		kept.interrupting = node.interrupting;
 		kept.eventSubProcess = node.eventSubProcess;
 		kept.loop = node.loop;

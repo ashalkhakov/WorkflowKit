@@ -171,7 +171,11 @@ WKDRank(NSString *local)
 {
 	NSDictionary *ranks = @{ @"documentation": @0, @"extensionElements": @1, @"incoming": @2, @"outgoing": @3,
 	                         @"laneSet": @4,
-	                         @"standardLoopCharacteristics": @9, @"multiInstanceLoopCharacteristics": @9 };
+	                         @"standardLoopCharacteristics": @9, @"multiInstanceLoopCharacteristics": @9,
+	                         /* The loop characteristics' own children. */
+	                         @"loopCardinality": @10, @"loopDataInputRef": @11, @"loopDataOutputRef": @12,
+	                         @"inputDataItem": @13, @"outputDataItem": @14, @"complexBehaviorDefinition": @15,
+	                         @"completionCondition": @16, @"loopCondition": @10 };
 	NSNumber *rank = [ranks objectForKey:local];
 	return rank != nil ? [rank integerValue] : 5;
 }

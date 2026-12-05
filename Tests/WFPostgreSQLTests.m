@@ -136,6 +136,20 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFTransactionPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFTransactionPostgreSQLTests
+#include "WFTransactionTests.inc"
+@end
+
+@interface WFMigrationPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFMigrationPostgreSQLTests
+#include "WFMigrationTests.inc"
+@end
+
 @interface WFOperationsPostgreSQLTests : WFPostgreSQLTestCase
 @end
 
@@ -192,11 +206,11 @@
 #include "WFModificationTests.inc"
 @end
 
-@interface WFMigrationPostgreSQLTests : WFPostgreSQLTestCase
+@interface WFStoreMigrationPostgreSQLTests : WFPostgreSQLTestCase
 @end
 
-@implementation WFMigrationPostgreSQLTests
-#include "WFMigrationTests.inc"
+@implementation WFStoreMigrationPostgreSQLTests
+#include "WFStoreMigrationTests.inc"
 @end
 
 @interface WFDelegationPostgreSQLTests : WFPostgreSQLTestCase

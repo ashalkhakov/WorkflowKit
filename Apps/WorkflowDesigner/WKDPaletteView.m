@@ -34,6 +34,7 @@ WKDTools(void)
 		@[ @"Manual Task", @"manualTask", @"" ],
 		@[ @"Call Activity", @"callActivity", @"" ],
 		@[ @"Subprocess", @"subProcess", @"" ],
+		@[ @"Transaction", @"transaction", @"" ],
 		@[ @"Exclusive Gateway", @"exclusiveGateway", @"" ],
 		@[ @"Parallel Gateway", @"parallelGateway", @"" ],
 		@[ @"Inclusive Gateway", @"inclusiveGateway", @"" ],

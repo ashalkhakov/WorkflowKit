@@ -20,6 +20,14 @@
 /* camunda:historyTimeToLive, in days: how long history of an ended
  * instance is kept. nil keeps it. */
 @property (nonatomic, readonly, strong) NSNumber *historyTimeToLive;
+/* camunda:versionTag on the process: a release's name for this version,
+ * which a call activity's versionTag binding picks it by. nil when not
+ * set. */
+@property (nonatomic, readonly, copy) NSString *versionTag;
+/* The data objects and properties of the process, or of the subprocess
+ * whose inside this is: variables of its scope, null as it starts, so
+ * what runs inside sets them there. */
+@property (nonatomic, readonly, copy) NSArray<NSString *> *dataObjects;
 /* Who may start it: camunda:candidateStarterUsers and
  * camunda:candidateStarterGroups (a group, or name:value, a claim: see
  * WFIdentity.h). Anyone, when it names none. */
@@ -33,7 +41,12 @@
 @property (nonatomic, readonly, copy) NSArray<NSString *> *flowOrder;
 
 - (instancetype)init NS_UNAVAILABLE;
+/* Where an instance starts: the start event, or nil for a process that
+ * starts at its instantiating receive task. */
 - (WFEvent *)startEvent;
+/* The receive task with instantiate="true" the process starts at; nil
+ * for one with a start event. */
+- (WFTask *)instantiatingTask;
 - (WFFlowNode *)nodeWithId:(NSString *)elementId;
 - (WFSequenceFlow *)flowWithId:(NSString *)flowId;
 - (NSArray<WFSequenceFlow *> *)outgoingFlowsFrom:(NSString *)nodeId;
@@ -51,6 +64,11 @@
 
 + (instancetype)process:(NSString *)processId;
 + (instancetype)process:(NSString *)processId name:(NSString *)name;
+
+/* Building the inside of an event subprocess, whose compensation throws
+ * compensate the scope around it and so may name its activities: they
+ * are checked when the event subprocess is added there. */
+@property (nonatomic) BOOL eventSubProcess;
 
 - (instancetype)addStart:(NSString *)elementId;
 - (instancetype)addMessageStart:(NSString *)elementId message:(NSString *)messageName;
@@ -103,6 +121,15 @@
 - (instancetype)setDecisionBinding:(WFCalledElementBinding)binding
                            version:(NSInteger)version
                         forElement:(NSString *)elementId;
+/* The versionTag binding: the latest version of the decision carrying the
+ * tag. */
+- (instancetype)setDecisionVersionTag:(NSString *)versionTag forElement:(NSString *)elementId;
+/* A business rule task whose decision's key is an expression's value,
+ * evaluated as the task is entered. */
+- (instancetype)addBusinessRuleTask:(NSString *)elementId
+                 decisionExpression:(WFFeelExpression *)decisionRef
+                     resultVariable:(NSString *)resultVariable
+                            mapping:(WFDecisionResultMapping)mapping;
 /* A service task running code the host brings: see WFDelegation.h. */
 - (instancetype)addServiceTask:(NSString *)elementId delegate:(WFDelegateReference *)delegate;
 /* The code a service, send or business rule task runs instead of being an
@@ -114,6 +141,16 @@
 - (instancetype)addListener:(WFListener *)listener forElement:(NSString *)elementId;
 /* Waits for the message, as a message catch event does. */
 - (instancetype)addReceiveTask:(NSString *)elementId message:(NSString *)messageName;
+/* A multiple event made of events already added, each of one trigger --
+ * message, signal or timer catches of one kind (boundary events on one
+ * host, interrupting alike), or message and signal throws: they become
+ * its parts, under its id, and are no longer nodes of their own. Connect
+ * the multiple event, not its parts. parallel for parallelMultiple. */
+- (instancetype)combineEvents:(NSArray<NSString *> *)partIds
+                      asEvent:(NSString *)elementId
+                     parallel:(BOOL)parallel;
+/* instantiate="true": the receive task is where the process starts. */
+- (instancetype)setInstantiate:(BOOL)instantiate forElement:(NSString *)elementId;
 /* A manual task, or a plain task: the path passes through. */
 - (instancetype)addManualTask:(NSString *)elementId;
 - (instancetype)addTask:(NSString *)elementId;
@@ -143,6 +180,16 @@
 - (instancetype)addSubProcess:(NSString *)elementId
                          name:(NSString *)name
                         inner:(WFProcessDefinition *)inner;
+/* A transaction subprocess. A cancel end event inside it (and only there)
+ * cancels it: what runs in it is interrupted, the activities it completed
+ * are compensated, newest first, and the path leaves through its cancel
+ * boundary event, which it must then have. */
+- (instancetype)addTransaction:(NSString *)elementId
+                          name:(NSString *)name
+                         inner:(WFProcessDefinition *)inner;
+- (instancetype)addCancelEnd:(NSString *)elementId;
+/* Always interrupting; at most one on a transaction. */
+- (instancetype)addBoundaryCancel:(NSString *)elementId onTask:(NSString *)transactionId;
 /* Calls the latest version of the process with that key; the binding,
  * inputs and outputs are set afterwards. */
 - (instancetype)addCallActivity:(NSString *)elementId
@@ -151,8 +198,17 @@
 - (instancetype)setBinding:(WFCalledElementBinding)binding
                    version:(NSInteger)version
                 forElement:(NSString *)elementId;
+/* A call activity whose process key is an expression's value, evaluated
+ * as the activity is entered. */
+- (instancetype)addCallActivity:(NSString *)elementId
+        calledElementExpression:(WFFeelExpression *)processKey;
+/* The versionTag binding: the latest version of the called process
+ * carrying the tag. */
+- (instancetype)setVersionTag:(NSString *)versionTag forElement:(NSString *)elementId;
 - (instancetype)addInput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
 - (instancetype)addOutput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
+/* A WFVariableMappingDelegate for the call activity (WFDelegation.h). */
+- (instancetype)setVariableMapping:(WFDelegateReference *)delegate forElement:(NSString *)elementId;
 /* An event subprocess: inner's start event is its trigger. It takes no
  * sequence flows. */
 - (instancetype)addEventSubProcess:(NSString *)elementId
@@ -205,6 +261,13 @@
                                  onTask:(NSString *)taskId
                                 handler:(NSString *)handlerId;
 - (instancetype)addCompensationThrow:(NSString *)elementId activity:(NSString *)activityId;
+/* A compensation event subprocess's start, always interrupting. One in a
+ * subprocess (only there, and not beside a compensation boundary event on
+ * it) is its handler: compensating the completed subprocess runs it, in
+ * place of its activities' handlers, over the subprocess's variables as
+ * they were when it completed. A compensation throw in it compensates
+ * those activities. */
+- (instancetype)addCompensationStart:(NSString *)elementId;
 - (instancetype)addCompensationEnd:(NSString *)elementId activity:(NSString *)activityId;
 /* camunda:errorCodeVariable or escalationCodeVariable on a catch. */
 - (instancetype)setCodeVariable:(NSString *)name forElement:(NSString *)elementId;
@@ -244,6 +307,10 @@
 /* Process-level settings. */
 - (instancetype)setDefaultTaskPriority:(NSInteger)priority;
 - (instancetype)setHistoryTimeToLive:(NSInteger)days;
+/* camunda:versionTag on the process. */
+- (instancetype)setProcessVersionTag:(NSString *)versionTag;
+/* A data object (or property) of the process or subprocess being built. */
+- (instancetype)addDataObject:(NSString *)name;
 - (instancetype)setCandidateStarterUsers:(NSArray<NSString *> *)users groups:(NSArray<NSString *> *)groups;
 /* Names a node or a sequence flow already added. */
 - (instancetype)setName:(NSString *)name forElement:(NSString *)elementId;
@@ -252,6 +319,9 @@
                            y:(double)y
                        width:(double)width
                       height:(double)height;
+/* A flow's edge in the diagram, as NSPoint values. Without them the
+ * writer draws a straight edge between its nodes' centres. */
+- (instancetype)setWaypoints:(NSArray<NSValue *> *)waypoints forFlow:(NSString *)flowId;
 
 - (instancetype)connect:(NSString *)sourceId to:(NSString *)targetId;
 - (instancetype)connect:(NSString *)sourceId

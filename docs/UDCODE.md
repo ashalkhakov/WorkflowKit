@@ -187,12 +187,18 @@ the element is:
 - **Business rule task:** Decision (decision, binding, version, result
   variable, how the result maps).
 - **Script task:** Action (`wf:action`).
+- **Receive task:** Message (the message, and whether it starts the
+  process).
 - **Call activity:** Called Process (process key, binding, version).
 - **Event:** its definition's details: a timer's kind and value; a message
   or signal by name; an error or escalation by its code; a condition. A
-  boundary event can also be made non-interrupting.
-- **Activity:** Multi-instance (parallel or sequential, collection, element
-  variable, cardinality, completion condition).
+  boundary event can also be made non-interrupting. A multiple event shows
+  its marker (a pentagon, or a plus for parallel multiple); the inspector
+  edits its first definition.
+- **Activity:** Loop: multi-instance (parallel or sequential, collection,
+  element variable, cardinality, completion condition, output collection,
+  the body's continuation) or a standard loop (condition, test before,
+  maximum); the section shows the fields of the loop the activity has.
 - **Every node:** Continuation (asynchronous before and after, exclusive,
   and for activities the retry cycle).
 - **Sequence flow:** its condition, and whether it is its source's default.

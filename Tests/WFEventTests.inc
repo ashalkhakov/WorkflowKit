@@ -346,3 +346,194 @@
 	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"after" ]);
 	XCTAssertFalse([self ended:pid engine:engine]);
 }
+
+#pragma mark - Multiple events
+
+/* start -> wait (catch made of parts, combined, parallel or not) -> end.
+ * parts adds the parts, ids wait.1, wait.2, ... */
+- (WFProcessDefinition *)multiple:(void (^)(WFDefinitionBuilder *b))parts
+                            count:(NSUInteger)count
+                         parallel:(BOOL)parallel
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"multiple"];
+	[[b addStart:@"start"] addEnd:@"end"];
+	parts(b);
+	NSMutableArray *ids = [NSMutableArray array];
+	for (NSUInteger i = 1; i <= count; i++) {
+		[ids addObject:[NSString stringWithFormat:@"wait.%lu", (unsigned long)i]];
+	}
+	[b combineEvents:ids asEvent:@"wait" parallel:parallel];
+	[[b connect:@"start" to:@"wait"] connect:@"wait" to:@"end"];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	return definition;
+}
+
+/* Any one part fires a multiple catch event; the others stop waiting. */
+- (void)testAMultipleCatchFiresOnAnyPart
+{
+	NSError *error = nil;
+	WFProcessDefinition *definition = [self multiple:^(WFDefinitionBuilder *b) {
+		[[b addMessageCatch:@"wait.1" message:@"paid"] addTimerCatch:@"wait.2" duration:3600];
+	} count:2 parallel:NO];
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	NSString *byMessage = [self run:definition engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:byMessage engine:engine], @[ @"wait" ]);
+	XCTAssertEqual([[engine.managementService jobsForProcessInstance:byMessage] count], (NSUInteger)1);
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"paid" processInstanceId:byMessage variables:nil
+	                                                error:&error], @"%@", error);
+	XCTAssertTrue([self ended:byMessage engine:engine]);
+	XCTAssertEqual([[engine.managementService jobsForProcessInstance:byMessage] count], (NSUInteger)0,
+		@"the timer stopped");
+
+	NSString *byTimer = [engine.runtimeService startProcessInstanceByKey:@"multiple" variables:nil
+	                                                               error:&error].processInstanceId;
+	NSArray *jobs = [engine.managementService jobsForProcessInstance:byTimer];
+	XCTAssertEqual([jobs count], (NSUInteger)1);
+	XCTAssertTrue([engine.managementService executeJob:[[jobs firstObject] jobId] error:&error], @"%@", error);
+	XCTAssertTrue([self ended:byTimer engine:engine]);
+	XCTAssertEqual([[self rows:@"WFEventSubscription" engine:engine] count], (NSUInteger)0, @"the message stopped");
+}
+
+/* A parallel multiple catch event fires once every part has. */
+- (void)testAParallelMultipleCatchWaitsForEveryPart
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self multiple:^(WFDefinitionBuilder *b) {
+		[[b addMessageCatch:@"wait.1" message:@"paid"] addSignalCatch:@"wait.2" signal:@"shipped"];
+	} count:2 parallel:YES] engine:engine variables:nil];
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"paid" processInstanceId:pid variables:@{ @"a": @1 }
+	                                                error:&error], @"%@", error);
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"wait" ], @"still waiting for the signal");
+	XCTAssertFalse([engine.runtimeService correlateMessage:@"paid" processInstanceId:pid variables:nil
+	                                                 error:&error], @"each part once");
+	XCTAssertTrue([engine.runtimeService signal:@"shipped" variables:nil error:&error], @"%@", error);
+	XCTAssertTrue([self ended:pid engine:engine]);
+}
+
+/* A multiple boundary event: any part interrupts; with parallelMultiple,
+ * the last. */
+- (void)testMultipleBoundaryEvents
+{
+	for (NSNumber *parallel in @[ @NO, @YES ]) {
+		NSError *error = nil;
+		WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"recallable"];
+		[[[[b addStart:@"start"] addUserTask:@"work" name:@"Work" assignee:@"ann"] addEnd:@"end"] addEnd:@"stopped"];
+		[b addBoundaryMessage:@"stop.1" onTask:@"work" message:@"cancel" interrupting:YES];
+		[b addBoundarySignal:@"stop.2" onTask:@"work" signal:@"recall" interrupting:YES];
+		[b combineEvents:@[ @"stop.1", @"stop.2" ] asEvent:@"stop" parallel:[parallel boolValue]];
+		[[[b connect:@"start" to:@"work"] connect:@"work" to:@"end"] connect:@"stop" to:@"stopped"];
+		WFProcessEngine *engine = [self engineWithHandler:nil];
+		NSString *pid = [self run:[b build:&error] engine:engine variables:nil];
+		XCTAssertTrue([engine.runtimeService signal:@"recall" variables:nil error:&error], @"%@", error);
+		if ([parallel boolValue]) {
+			XCTAssertEqualObjects([self active:pid engine:engine], @[ @"work" ]);
+			XCTAssertTrue([engine.runtimeService correlateMessage:@"cancel" processInstanceId:pid variables:nil
+			                                                error:&error], @"%@", error);
+		}
+		XCTAssertTrue([self ended:pid engine:engine], @"parallel %@", parallel);
+		XCTAssertEqual([[engine.taskService tasksForProcessInstance:pid] count], (NSUInteger)0);
+		NSArray *ended = [[engine.historyService historicActivityInstancesForProcessInstance:pid]
+			valueForKey:@"activityId"];
+		XCTAssertTrue([ended containsObject:@"stopped"]);
+	}
+}
+
+/* A multiple throw throws every part: here the message goes to the
+ * engine's delegate, and the signal to the instance waiting for it. */
+- (void)testAMultipleThrowThrowsEveryPart
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	WFMessageRecorder *recorder = [[WFMessageRecorder alloc] init];
+	engine.delegate = recorder;
+	[self deploy:[self waitForSignal:@"listener" signal:@"shipped"] engine:engine];
+	NSString *waiting = [engine.runtimeService startProcessInstanceByKey:@"listener" variables:nil
+	                                                               error:&error].processInstanceId;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"announce"];
+	[[[b addStart:@"start"] addMessageEnd:@"done.1" message:@"paid"] addSignalEnd:@"done.2" signal:@"shipped"];
+	[b combineEvents:@[ @"done.1", @"done.2" ] asEvent:@"done" parallel:NO];
+	[b connect:@"start" to:@"done"];
+	NSString *thrower = [self run:[b build:&error] engine:engine variables:nil];
+	XCTAssertTrue([self ended:thrower engine:engine]);
+	XCTAssertTrue([self ended:waiting engine:engine], @"the signal was broadcast");
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
+	while ([deadline timeIntervalSinceNow] > 0 && [[recorder messages] count] == 0) {
+		[NSThread sleepForTimeInterval:0.02];
+	}
+	XCTAssertEqualObjects([recorder messages], @[ @"paid" ]);
+}
+
+/* Behind an event-based gateway, a multiple event's first part wins the
+ * race as any event would. */
+- (void)testAMultipleEventBehindAnEventBasedGateway
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"race"];
+	[[[[b addStart:@"start"] addEventBased:@"choice"] addMessageCatch:@"either.1" message:@"a"]
+		addSignalCatch:@"either.2" signal:@"b"];
+	[b combineEvents:@[ @"either.1", @"either.2" ] asEvent:@"either" parallel:NO];
+	[[[b addTimerCatch:@"late" duration:3600] addEnd:@"won"] addEnd:@"lost"];
+	[[[b connect:@"start" to:@"choice"] connect:@"choice" to:@"either"] connect:@"choice" to:@"late"];
+	[[b connect:@"either" to:@"won"] connect:@"late" to:@"lost"];
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	NSString *pid = [self run:[b build:&error] engine:engine variables:nil];
+	XCTAssertTrue([engine.runtimeService signal:@"b" variables:nil error:&error], @"%@", error);
+	XCTAssertTrue([self ended:pid engine:engine]);
+	XCTAssertEqual([[self rows:@"WFEventSubscription" engine:engine] count], (NSUInteger)0);
+	XCTAssertEqual([[self rows:@"WFJob" engine:engine] count], (NSUInteger)0);
+}
+
+- (void)testReadsAndWritesMultipleEvents
+{
+	NSError *error = nil;
+	NSString *xml =
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">"
+		 @"<bpmn:message id=\"M\" name=\"paid\"/><bpmn:signal id=\"S\" name=\"shipped\"/>"
+		 @"<bpmn:process id=\"p\" isExecutable=\"true\"><bpmn:startEvent id=\"s\"/>"
+		 @"<bpmn:intermediateCatchEvent id=\"wait\" parallelMultiple=\"true\">"
+		 @"<bpmn:messageEventDefinition messageRef=\"M\"/><bpmn:signalEventDefinition signalRef=\"S\"/>"
+		 @"<bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition>"
+		 @"</bpmn:intermediateCatchEvent>"
+		 @"<bpmn:endEvent id=\"e\"><bpmn:messageEventDefinition messageRef=\"M\"/>"
+		 @"<bpmn:signalEventDefinition signalRef=\"S\"/></bpmn:endEvent>"
+		 @"<bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"wait\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"wait\" targetRef=\"e\"/></bpmn:process></bpmn:definitions>";
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	for (WFProcessDefinition *each in @[ definition, again ]) {
+		WFEvent *wait = (WFEvent *)[each nodeWithId:@"wait"];
+		XCTAssertEqual(wait.trigger, WFEventTriggerMultiple, @"%@", written);
+		XCTAssertTrue(wait.isParallelMultiple);
+		XCTAssertEqualObjects([wait.parts valueForKey:@"elementId"], (@[ @"wait", @"wait", @"wait" ]));
+		XCTAssertEqualObjects([[wait.parts objectAtIndex:0] messageName], @"paid");
+		XCTAssertEqualObjects([[wait.parts objectAtIndex:1] signalName], @"shipped");
+		XCTAssertEqual([[wait.parts objectAtIndex:2] trigger], WFEventTriggerTimer);
+		WFEvent *end = (WFEvent *)[each nodeWithId:@"e"];
+		XCTAssertEqual(end.trigger, WFEventTriggerMultiple);
+		XCTAssertFalse(end.isParallelMultiple);
+		XCTAssertNil([each nodeWithId:@"wait#0"], @"the parts are not nodes");
+	}
+
+	NSDictionary *refused = @{
+		[xml stringByReplacingOccurrencesOfString:@"<bpmn:startEvent id=\"s\"/>"
+			withString:@"<bpmn:startEvent id=\"s\"><bpmn:messageEventDefinition messageRef=\"M\"/>"
+			           @"<bpmn:signalEventDefinition signalRef=\"S\"/></bpmn:startEvent>"]: @"multiple start events",
+		[xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"e\">"
+			withString:@"<bpmn:endEvent id=\"e\" parallelMultiple=\"true\">"]: @"parallel multiple is for a catch",
+		[xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"e\"><bpmn:messageEventDefinition messageRef=\"M\"/>"
+			withString:@"<bpmn:endEvent id=\"e\"><bpmn:terminateEventDefinition/>"]: @"throws messages, signals",
+	};
+	for (NSString *document in refused) {
+		XCTAssertNil([WFBpmnReader definitionFromXMLString:document error:&error], @"%@", document);
+		XCTAssertTrue([[error localizedDescription] rangeOfString:[refused objectForKey:document]].location != NSNotFound,
+			@"%@", error);
+	}
+}

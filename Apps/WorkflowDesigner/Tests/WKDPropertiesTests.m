@@ -59,7 +59,7 @@
 	NSArray *(^titles)(NSString *) = ^NSArray *(NSString *elementId) {
 		return [WKDSectionsFor(editor, elementId) valueForKey:@"title"];
 	};
-	XCTAssertEqualObjects(titles(@"review"), (@[ @"General", @"Assignment", @"Form", @"Input/Output", @"Multi-instance",
+	XCTAssertEqualObjects(titles(@"review"), (@[ @"General", @"Assignment", @"Form", @"Input/Output", @"Loop",
 	                                             @"Listeners", @"Continuation" ]));
 	XCTAssertEqualObjects(titles(@"f3"), (@[ @"General", @"Flow", @"Listeners" ]));
 	XCTAssertEqualObjects(titles(@"late"), (@[ @"General", @"Event", @"Listeners", @"Continuation" ]));
@@ -133,7 +133,7 @@
 	XCTAssertEqual(assignee.place, WFExpressionPlaceAttribute);
 	XCTAssertFalse([self property:@"Name" of:@"review" in:editor].holdsExpression);
 	XCTAssertTrue([self property:@"When" of:@"late" in:editor].holdsExpression);
-	[self set:@"Instances" of:@"review" to:@"parallel" in:editor];
+	[self set:@"Loop" of:@"review" to:@"parallel" in:editor];
 	for (NSString *label in @[ @"Collection", @"Cardinality", @"Completion" ]) {
 		WKDProperty *property = [self property:label of:@"review" in:editor];
 		XCTAssertTrue(property.holdsExpression, @"%@", label);
@@ -206,7 +206,7 @@
 - (void)testMultiInstanceAndContinuations
 {
 	WKDEditor *editor = [self editorOf:WKDModellerFile];
-	[self set:@"Instances" of:@"review" to:@"sequential" in:editor];
+	[self set:@"Loop" of:@"review" to:@"sequential" in:editor];
 	[self set:@"Collection" of:@"review" to:@"${clerks}" in:editor];
 	[self set:@"Element variable" of:@"review" to:@"clerk" in:editor];
 	[self set:@"Asynchronous before" of:@"review" to:@"true" in:editor];
@@ -225,8 +225,83 @@
 	XCTAssertFalse(node.exclusive);
 	XCTAssertEqualObjects(node.retryTimeCycle, @"R5/PT1M");
 	XCTAssertNotNil(node.multiInstance);
-	[self set:@"Instances" of:@"review" to:@"" in:editor];
+
+	/* Set in another order than BPMN's schema has them, and written in
+	 * its order. */
+	[self set:@"Collection" of:@"review" to:@"" in:editor];
+	[self set:@"Element variable" of:@"review" to:@"" in:editor];
+	[self set:@"Completion" of:@"review" to:@"nrOfCompletedInstances >= 2" in:editor];
+	[self set:@"Output element" of:@"review" to:@"verdict" in:editor];
+	[self set:@"Output collection" of:@"review" to:@"verdicts" in:editor];
+	[self set:@"Cardinality" of:@"review" to:@"3" in:editor];
+	[self set:@"Body asynchronous before" of:@"review" to:@"true" in:editor];
+	[self set:@"Body asynchronous after" of:@"review" to:@"true" in:editor];
+	[self set:@"Body exclusive" of:@"review" to:@"false" in:editor];
+	NSXMLElement *characteristics = WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace,
+	                                         @"multiInstanceLoopCharacteristics");
+	XCTAssertEqualObjects([[characteristics children] valueForKey:@"localName"],
+	                      (@[ @"loopCardinality", @"loopDataOutputRef", @"outputDataItem", @"completionCondition" ]));
+	XCTAssertEqualObjects([self get:@"Output collection" of:@"review" in:editor], @"verdicts");
+	XCTAssertEqualObjects([self get:@"Output element" of:@"review" in:editor], @"verdict");
+	WFMultiInstance *loop = [[[self engineRead:editor] nodeWithId:@"review"] multiInstance];
+	XCTAssertEqualObjects(loop.outputCollection, @"verdicts");
+	XCTAssertEqualObjects(loop.outputElement, @"verdict");
+	XCTAssertTrue(loop.isAsyncBefore);
+	XCTAssertTrue(loop.isAsyncAfter);
+	XCTAssertFalse(loop.isExclusive);
+	[self set:@"Output element" of:@"review" to:@"" in:editor];
+	XCTAssertNil(WKDChild(characteristics, WKDBpmnNamespace, @"outputDataItem"));
+	[self set:@"Loop" of:@"review" to:@"" in:editor];
 	XCTAssertNil(WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
+}
+
+/* A standard loop replaces a multi-instance one, and shows its own fields. */
+- (void)testStandardLoops
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	NSArray *(^labels)(void) = ^NSArray *(void) {
+		for (WKDSection *section in WKDSectionsFor(editor, @"review")) {
+			if ([section.title isEqualToString:@"Loop"]) {
+				return [section.properties valueForKey:@"label"];
+			}
+		}
+		return nil;
+	};
+	XCTAssertEqualObjects(labels(), @[ @"Loop" ]);
+	[self set:@"Loop" of:@"review" to:@"parallel" in:editor];
+	[self set:@"Cardinality" of:@"review" to:@"3" in:editor];
+	[self set:@"Loop" of:@"review" to:@"standard" in:editor];
+	XCTAssertEqualObjects(labels(), (@[ @"Loop", @"Loop condition", @"Test before", @"Loop maximum" ]));
+	NSXMLElement *review = [editor elementWithId:@"review"];
+	XCTAssertNil(WKDChild(review, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
+	[self set:@"Loop maximum" of:@"review" to:@"5" in:editor];
+	[self set:@"Test before" of:@"review" to:@"true" in:editor];
+	[self set:@"Loop condition" of:@"review" to:@"not(approved)" in:editor];
+	XCTAssertEqualObjects([self get:@"Loop" of:@"review" in:editor], @"standard");
+	XCTAssertEqualObjects([self get:@"Loop maximum" of:@"review" in:editor], @"5");
+	XCTAssertEqualObjects([[[review children] lastObject] localName], @"standardLoopCharacteristics");
+	XCTAssertEqualObjects([editor.model nodeWithId:@"review"].loop, @"standard");
+	WFStandardLoop *loop = (WFStandardLoop *)[[[self engineRead:editor] nodeWithId:@"review"] multiInstance];
+	XCTAssertTrue([loop isKindOfClass:[WFStandardLoop class]]);
+	XCTAssertTrue(loop.isTestBefore);
+	XCTAssertEqualObjects(loop.loopMaximum, @5);
+	XCTAssertEqualObjects([loop.loopCondition expressionString], @"not(approved)");
+	[self set:@"Loop" of:@"review" to:@"sequential" in:editor];
+	XCTAssertNil(WKDChild(review, WKDBpmnNamespace, @"standardLoopCharacteristics"));
+	XCTAssertNotNil(WKDChild(review, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
+}
+
+- (void)testAReceiveTaskThatStartsTheProcess
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	NSString *receive = [editor insertNodeOfType:@"receiveTask" eventDefinition:nil at:NSMakePoint(1000, 300)
+	                                       error:NULL];
+	XCTAssertNotNil(receive);
+	XCTAssertEqualObjects([self get:@"Starts the process" of:receive in:editor], @"false");
+	[self set:@"Starts the process" of:receive to:@"true" in:editor];
+	XCTAssertEqualObjects(WKDAttribute([editor elementWithId:receive], @"instantiate"), @"true");
+	[self set:@"Starts the process" of:receive to:@"false" in:editor];
+	XCTAssertNil(WKDAttribute([editor elementWithId:receive], @"instantiate"));
 }
 
 - (void)testTheProcessItself

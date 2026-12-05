@@ -274,8 +274,30 @@ WKDEventMarker(id<DKSurface> surface, NSString *definition, NSRect circle, BOOL 
 		WKDPolygon(surface, @[ WKDP(cx - r * 0.45, cy - r * 0.15), WKDP(cx + r * 0.05, cy - r * 0.15), WKDP(cx + r * 0.05, cy - r * 0.4),
 		                       WKDP(cx + r * 0.5, cy), WKDP(cx + r * 0.05, cy + r * 0.4), WKDP(cx + r * 0.05, cy + r * 0.15),
 		                       WKDP(cx - r * 0.45, cy + r * 0.15) ], throwing);
+	} else if ([definition isEqualToString:@"multipleEventDefinition"]) {
+		/* A pentagon, point up. */
+		NSMutableArray *corners = [NSMutableArray array];
+		for (int i = 0; i < 5; i++) {
+			double angle = -M_PI / 2 + i * 2 * M_PI / 5;
+			[corners addObject:WKDP(cx + r * 0.5 * cos(angle), cy + r * 0.5 * sin(angle))];
+		}
+		WKDPolygon(surface, corners, throwing);
+	} else if ([definition isEqualToString:@"parallelMultipleEventDefinition"]) {
+		/* A plus, outlined. */
+		double a = r * 0.5, w = r * 0.15;
+		WKDPolygon(surface, @[ WKDP(cx - w, cy - a), WKDP(cx + w, cy - a), WKDP(cx + w, cy - w), WKDP(cx + a, cy - w),
+		                       WKDP(cx + a, cy + w), WKDP(cx + w, cy + w), WKDP(cx + w, cy + a), WKDP(cx - w, cy + a),
+		                       WKDP(cx - w, cy + w), WKDP(cx - a, cy + w), WKDP(cx - a, cy - w), WKDP(cx - w, cy - w) ],
+		           NO);
 	} else if ([definition isEqualToString:@"terminateEventDefinition"]) {
 		[surface fillPath:[DKPath pathWithOvalInRect:NSInsetRect(circle, r * 0.4, r * 0.4)] color:WKDInk()];
+	} else if ([definition isEqualToString:@"cancelEventDefinition"]) {
+		/* An X. */
+		double a = r * 0.45, w = r * 0.13;
+		WKDPolygon(surface, @[ WKDP(cx - a, cy - a + w), WKDP(cx - a + w, cy - a), WKDP(cx, cy - w), WKDP(cx + a - w, cy - a),
+		                       WKDP(cx + a, cy - a + w), WKDP(cx + w, cy), WKDP(cx + a, cy + a - w), WKDP(cx + a - w, cy + a),
+		                       WKDP(cx, cy + w), WKDP(cx - a + w, cy + a), WKDP(cx - a, cy + a - w), WKDP(cx - w, cy) ],
+		           throwing);
 	}
 }
 

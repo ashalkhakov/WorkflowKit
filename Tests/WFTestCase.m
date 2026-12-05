@@ -65,6 +65,39 @@
 }
 @end
 
+@implementation WFMessageRecorder
+{
+	NSMutableArray *_messages;
+}
+
+- (instancetype)init
+{
+	self = [super init];
+	if (self) {
+		_messages = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (void)processEngine:(WFProcessEngine *)engine
+    processInstanceId:(NSString *)processInstanceId
+      didThrowMessage:(NSString *)messageName
+            variables:(NSDictionary *)variables
+{
+	@synchronized (self) {
+		[_messages addObject:messageName];
+	}
+}
+
+- (NSArray<NSString *> *)messages
+{
+	@synchronized (self) {
+		return [_messages copy];
+	}
+}
+
+@end
+
 @implementation WFCompletingDelegate
 - (instancetype)init
 {
@@ -74,10 +107,22 @@
 	}
 	return self;
 }
-/* Completes every task from inside the callback. */
+/* Completes every task from inside the callback, again after a conflict
+ * -- a command of the engine's own may have touched the instance -- as any
+ * caller of the engine's services must. */
 - (void)processEngine:(WFProcessEngine *)engine taskCreated:(WFWorkItem *)task
 {
-	[engine.taskService completeTask:task.taskId variables:@{ @"byDelegate": @YES } error:NULL];
+	NSError *error = nil;
+	for (int attempt = 0; attempt < 5; attempt++) {
+		error = nil;
+		if ([engine.taskService completeTask:task.taskId variables:@{ @"byDelegate": @YES } error:&error]) {
+			break;
+		}
+		if (!([[error domain] isEqualToString:WFErrorDomain] && [error code] == WFErrorConflict)) {
+			break;
+		}
+	}
+	self.failure = error;
 }
 - (void)processEngine:(WFProcessEngine *)engine processInstanceEnded:(WFProcessInstance *)instance
 {
@@ -127,6 +172,43 @@ static NSMutableArray *WFTestEntries;
 	NSNumber *limit = self.limit ?: [execution.fields objectForKey:@"limit"] ?: @100;
 	return [execution setVariable:@"approved"
 	                        value:[NSNumber numberWithBool:[amount doubleValue] < [limit doubleValue]]
+	                        error:error];
+}
+
+@end
+
+@implementation WFRecordingVariableMapping
+
+static BOOL
+WFRefuses(WFDelegateExecution *execution, NSError **error)
+{
+	if ([execution variableNamed:@"refuse"] == nil) {
+		return NO;
+	}
+	if (error != NULL) {
+		*error = [NSError errorWithDomain:@"test" code:1 userInfo:@{ NSLocalizedDescriptionKey: @"refused" }];
+	}
+	return YES;
+}
+
+- (NSDictionary *)inputVariables:(NSDictionary *)inputs
+                     fromCalling:(WFDelegateExecution *)execution
+                           error:(NSError **)error
+{
+	if (WFRefuses(execution, error)) {
+		return nil;
+	}
+	NSMutableDictionary *variables = [inputs mutableCopy];
+	[variables setObject:[NSNumber numberWithUnsignedInteger:[inputs count]] forKey:@"mappedIn"];
+	[variables setObject:execution.activityId forKey:@"caller"];
+	return variables;
+}
+
+- (BOOL)outputVariables:(NSDictionary *)calledVariables
+              toCalling:(WFDelegateExecution *)execution
+                  error:(NSError **)error
+{
+	return [execution setVariable:@"mappedOut" value:[calledVariables objectForKey:@"verdict"] ?: [NSNull null]
 	                        error:error];
 }
 
@@ -390,6 +472,48 @@ static NSMutableArray *WFTestEntries;
 - (WFProcessEngine *)durableEngineAtURL:(NSURL *)url handler:(WFMapHandler *)handler
 {
 	return [self engineOnStoreAtURL:url handler:handler];
+}
+
+/* A store at a URL is a SQLite file, in memory's suite as in SQLite's. */
+- (void)downgradeStoreAtURL:(NSURL *)url toModel:(NSManagedObjectModel *)model
+{
+	NSError *error = nil;
+	NSManagedObjectModel *current = [WFStore model];
+	NSMappingModel *mapping = [NSMappingModel inferredMappingModelForSourceModel:current
+	                                                            destinationModel:model
+	                                                                       error:&error];
+	XCTAssertNotNil(mapping, @"%@", error);
+	NSURL *older = [NSURL fileURLWithPath:[[url path] stringByAppendingString:@"~older"]];
+	@autoreleasepool {
+		NSMigrationManager *manager = [[NSMigrationManager alloc] initWithSourceModel:current
+		                                                             destinationModel:model];
+		XCTAssertTrue([manager migrateStoreFromURL:url type:NSSQLiteStoreType options:nil
+		                          withMappingModel:mapping toDestinationURL:older
+		                           destinationType:NSSQLiteStoreType destinationOptions:nil
+		                                     error:&error], @"%@", error);
+	}
+#ifdef __APPLE__
+	NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+		initWithManagedObjectModel:model];
+	XCTAssertTrue([coordinator replacePersistentStoreAtURL:url destinationOptions:nil
+	                            withPersistentStoreFromURL:older sourceOptions:nil
+	                                             storeType:NSSQLiteStoreType error:&error], @"%@", error);
+	XCTAssertTrue([coordinator destroyPersistentStoreAtURL:older withType:NSSQLiteStoreType
+	                                               options:nil error:&error], @"%@", error);
+#else
+	XCTAssertTrue([[NSFileManager defaultManager] removeItemAtURL:url error:&error], @"%@", error);
+	XCTAssertTrue([[NSFileManager defaultManager] moveItemAtURL:older toURL:url error:&error], @"%@", error);
+#endif
+}
+
+- (BOOL)opensWithoutMigrationStoreAtURL:(NSURL *)url
+{
+	@autoreleasepool {
+		NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+			initWithManagedObjectModel:[WFStore model]];
+		return [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil
+		                                           URL:url options:nil error:NULL] != nil;
+	}
 }
 
 - (void)deploy:(WFProcessDefinition *)definition engine:(WFProcessEngine *)engine
@@ -737,8 +861,8 @@ WFMappingStrings(NSArray<WFVariableMapping *> *mappings)
 }
 
 /* Named after the URL, so that a second engine at the same URL finds the
- * same schema. */
-- (WFStore *)storeAtURL:(NSURL *)url
+ * same schema; dropped after the test. */
+- (NSDictionary *)optionsForURL:(NSURL *)url
 {
 	NSString *schema = [[[[(url ?: [self temporaryStoreURL]) lastPathComponent]
 		stringByDeletingPathExtension]
@@ -750,13 +874,46 @@ WFMappingStrings(NSArray<WFVariableMapping *> *mappings)
 	if (![_schemas containsObject:options]) {
 		[_schemas addObject:options];
 	}
+	return options;
+}
+
+- (WFStore *)storeAtURL:(NSURL *)url
+{
 	NSError *error = nil;
 	WFStore *store = [[WFStore alloc] initWithStoreType:[self storeType]
 	                                               URL:[self serverURL]
-	                                           options:options
+	                                           options:[self optionsForURL:url]
 	                                             error:&error];
 	XCTAssertNotNil(store, @"%@", error);
 	return store;
+}
+
+/* The schema is altered in place, as the store migrates it up. */
+- (void)downgradeStoreAtURL:(NSURL *)url toModel:(NSManagedObjectModel *)model
+{
+	NSMutableDictionary *options = [[self optionsForURL:url] mutableCopy];
+	[options setObject:@YES forKey:@"CDSQLStoreMigrateSchema"];
+	[options setObject:@YES forKey:NSIgnorePersistentStoreVersioningOption];
+	NSError *error = nil;
+	@autoreleasepool {
+		NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+			initWithManagedObjectModel:model];
+		XCTAssertNotNil([coordinator addPersistentStoreWithType:[self storeType] configuration:nil
+		                                                    URL:[self serverURL] options:options
+		                                                  error:&error], @"%@", error);
+	}
+}
+
+- (BOOL)opensWithoutMigrationStoreAtURL:(NSURL *)url
+{
+	@autoreleasepool {
+		NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc]
+			initWithManagedObjectModel:[WFStore model]];
+		return [coordinator addPersistentStoreWithType:[self storeType] configuration:nil
+		                                           URL:[self serverURL]
+		                                       options:[self optionsForURL:url]
+		                                         error:NULL] != nil;
+	}
 }
 
 @end

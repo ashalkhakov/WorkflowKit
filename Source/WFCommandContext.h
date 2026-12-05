@@ -53,6 +53,11 @@
 - (WFProcessDefinition *)definitionForExecution:(WFExecutionEntity *)execution;
 
 /* The runtime operations commands are made of. */
+/* An instance a message starts: at its message start event, or with its
+ * instantiating receive task done. */
+- (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
+                                businessKey:(NSString *)businessKey
+                         onMessageVariables:(NSDictionary *)variables;
 - (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
                                 businessKey:(NSString *)businessKey
                                   variables:(NSDictionary *)variables

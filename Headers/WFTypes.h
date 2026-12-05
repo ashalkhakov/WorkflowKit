@@ -48,7 +48,14 @@ typedef NS_ENUM(NSInteger, WFEventTrigger) {
 	 * same name in its scope. */
 	WFEventTriggerLink,
 	/* Fires when a condition over the variables holds. */
-	WFEventTriggerConditional
+	WFEventTriggerConditional,
+	/* A cancel end event cancels the transaction it is in; the cancel
+	 * boundary event on the transaction catches it. */
+	WFEventTriggerCancel,
+	/* Several definitions, each a part of the event (WFEvent.parts):
+	 * catching, any one of them fires it -- with parallelMultiple, all of
+	 * them; throwing, it throws every one. */
+	WFEventTriggerMultiple
 };
 
 typedef NS_ENUM(NSInteger, WFTaskKind) {

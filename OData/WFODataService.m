@@ -201,13 +201,17 @@ WFODataIsNil(NSString *key, BOOL isNil)
 	 * variables are the root's own, not a scope's inside it. */
 	WFODataFilteredHandler *instances =
 		[[WFODataFilteredHandler alloc] initWithEntity:[entities objectForKey:@"WFExecution"]];
-	instances.visible = WFODataIsNil(@"parent", YES);
+	/* Roots: not the event scopes completed subprocesses leave, which have
+	 * no parent either. */
+	instances.visible = [NSCompoundPredicate andPredicateWithSubpredicates:@[
+		WFODataIsNil(@"parent", YES), WFODataIsNil(@"eventScopeParent", YES) ]];
 	instances.readScopes = operating;
 	[service setHandler:instances forEntitySet:@"ProcessInstances"];
 	WFODataFilteredHandler *variables =
 		[[WFODataFilteredHandler alloc] initWithEntity:[entities objectForKey:@"WFVariable"]];
 	variables.visible = [NSCompoundPredicate andPredicateWithSubpredicates:@[
-		WFODataIsNil(@"execution", NO), WFODataIsNil(@"execution.parent", YES) ]];
+		WFODataIsNil(@"execution", NO), WFODataIsNil(@"execution.parent", YES),
+		WFODataIsNil(@"execution.eventScopeParent", YES) ]];
 	variables.readScopes = operating;
 	[service setHandler:variables forEntitySet:@"Variables"];
 	return service;

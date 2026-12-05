@@ -138,6 +138,20 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFTransactionInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFTransactionInMemoryTests
+#include "WFTransactionTests.inc"
+@end
+
+@interface WFMigrationInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFMigrationInMemoryTests
+#include "WFMigrationTests.inc"
+@end
+
 @interface WFOperationsInMemoryTests : WFInMemoryTestCase
 @end
 
@@ -194,11 +208,11 @@
 #include "WFModificationTests.inc"
 @end
 
-@interface WFMigrationInMemoryTests : WFInMemoryTestCase
+@interface WFStoreMigrationInMemoryTests : WFInMemoryTestCase
 @end
 
-@implementation WFMigrationInMemoryTests
-#include "WFMigrationTests.inc"
+@implementation WFStoreMigrationInMemoryTests
+#include "WFStoreMigrationTests.inc"
 @end
 
 @interface WFDelegationInMemoryTests : WFInMemoryTestCase

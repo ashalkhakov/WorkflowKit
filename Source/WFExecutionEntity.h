@@ -9,7 +9,12 @@
  * superExecution, the execution at the call activity, whose
  * subProcessInstance it is. A multi-instance body's activity is the
  * multi-instance activity, its children the instances; a compensation
- * execution runs one handler for the throw its parent waits at.
+ * execution runs one handler for the throw its parent waits at. An event
+ * scope is a completed subprocess's scope execution kept, out of the tree,
+ * for its compensation event subprocess: no parent, its variables as the
+ * subprocess left them, the compensations waiting in it; it hangs off the
+ * scope execution where the subprocess's compensation waits
+ * (eventScopeParent), and goes with it.
  * lockRevision is bumped to make concurrent commands on a scope conflict.
  */
 @interface WFExecutionEntity : NSManagedObject

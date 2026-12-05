@@ -28,6 +28,13 @@
  * instances that end. */
 @interface WFCompletingDelegate : NSObject <WFProcessEngineDelegate>
 @property (nonatomic, strong) NSMutableArray *ended;
+/* Why the last task it completed was not completed, if it was not. */
+@property (atomic, strong) NSError *failure;
+@end
+
+/* A delegate that records the messages the engine throws, by name. */
+@interface WFMessageRecorder : NSObject <WFProcessEngineDelegate>
+- (NSArray<NSString *> *)messages;
 @end
 
 /* What the delegates and listeners below were called for, in order:
@@ -47,6 +54,13 @@
 /* Fails as its field "mode" says: "bpmn" with a BPMN error REJECTED,
  * anything else with a plain error. */
 @interface WFFailingDelegate : NSObject <WFActivityDelegate>
+@end
+
+/* Passes in what the inputs mapped, with "mappedIn" (how many there were)
+ * and the calling activity's id as "caller"; brings back the called
+ * instance's "verdict" as "mappedOut". Refuses to map in when the calling
+ * path has "refuse". */
+@interface WFRecordingVariableMapping : NSObject <WFVariableMappingDelegate>
 @end
 
 /* Records each call; a task listener with a field "assignee" assigns the
@@ -115,6 +129,15 @@
 - (NSURL *)temporaryStoreURL;
 
 - (WFProcessEngine *)durableEngineAtURL:(NSURL *)url handler:(WFMapHandler *)handler;
+
+/* Turns the store at url, which the current model wrote, into one the
+ * older version model wrote, as an engine of that version would have
+ * left it: what model lacks is gone. For the migration tests. */
+- (void)downgradeStoreAtURL:(NSURL *)url toModel:(NSManagedObjectModel *)model;
+
+/* Whether the store at url opens with the current model when nothing
+ * migrates it: NO for a store an older version wrote. */
+- (BOOL)opensWithoutMigrationStoreAtURL:(NSURL *)url;
 
 - (void)deploy:(WFProcessDefinition *)definition engine:(WFProcessEngine *)engine;
 

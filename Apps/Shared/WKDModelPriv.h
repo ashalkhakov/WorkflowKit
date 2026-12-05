@@ -38,6 +38,7 @@
 @property (nonatomic, readwrite) BOOL hasBounds;
 @property (nonatomic, readwrite) NSRect labelBounds;
 @property (nonatomic, readwrite, copy) NSString *eventDefinition;
+@property (nonatomic, readwrite, copy) NSString *eventMarker;
 @property (nonatomic, readwrite) BOOL interrupting;
 @property (nonatomic, readwrite) BOOL eventSubProcess;
 @property (nonatomic, readwrite, copy) NSString *loop;

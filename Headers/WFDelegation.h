@@ -108,6 +108,26 @@ typedef NS_ENUM(NSInteger, WFListenerEvent) {
 @end
 
 /*
+ * A call activity's camunda:variableMappingClass or
+ * camunda:variableMappingDelegateExpression, resolved as a delegate is.
+ * Its camunda:in and camunda:out are applied first; the delegate then
+ * adds to them. Called in the command, on the calling path: NO, with an
+ * error, fails the command.
+ */
+@protocol WFVariableMappingDelegate <NSObject>
+/* The variables the called instance starts with: inputs, what its
+ * camunda:in mapped, with what the delegate adds or changes. */
+- (NSDictionary *)inputVariables:(NSDictionary *)inputs
+                     fromCalling:(WFDelegateExecution *)execution
+                           error:(NSError **)error;
+/* The called instance has ended with these variables: what the delegate
+ * brings back, it sets on the calling path, after its camunda:out. */
+- (BOOL)outputVariables:(NSDictionary *)calledVariables
+              toCalling:(WFDelegateExecution *)execution
+                  error:(NSError **)error;
+@end
+
+/*
  * Code that brings delegates and listeners to an engine: compiled into the
  * host and added with -[WFProcessEngine addPlugin:], or a loadable bundle
  * whose principal class conforms, loaded with

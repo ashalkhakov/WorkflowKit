@@ -178,6 +178,7 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 	WFSet(process, @"isExecutable", @"true");
 	WFSet(process, @"camunda:taskPriority", [definition.defaultTaskPriority stringValue]);
 	WFSet(process, @"camunda:historyTimeToLive", [definition.historyTimeToLive stringValue]);
+	WFSet(process, @"camunda:versionTag", definition.versionTag);
 	WFSet(process, @"camunda:candidateStarterUsers", [definition.candidateStarterUsers componentsJoinedByString:@","]);
 	WFSet(process, @"camunda:candidateStarterGroups", [definition.candidateStarterGroups componentsJoinedByString:@","]);
 	if ([definition.executionListeners count] > 0) {
@@ -248,6 +249,12 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
             context:(WFBpmnWriteContext *)context
               error:(NSError **)error
 {
+	for (NSString *variable in scope.dataObjects) {
+		NSXMLElement *object = WFElement(@"bpmn:dataObject");
+		WFSet(object, @"id", WFXMLId(@"DataObject_", variable));
+		WFSet(object, @"name", variable);
+		[parent addChild:object];
+	}
 	NSArray *nodeIds = [[scope.nodes allKeys] sortedArrayUsingSelector:@selector(compare:)];
 	for (NSString *nodeId in nodeIds) {
 		if (![self appendNode:[scope nodeWithId:nodeId] to:parent context:context error:error]) {
@@ -321,6 +328,9 @@ WFCaughtCode(NSString *code)
 	case WFEventTriggerTerminate:
 		definition = WFElement(@"bpmn:terminateEventDefinition");
 		break;
+	case WFEventTriggerCancel:
+		definition = WFElement(@"bpmn:cancelEventDefinition");
+		break;
 	case WFEventTriggerTimer: {
 		/* A literal as ISO-8601 text, which any modeler reads; a computed
 		 * timer as its FEEL. */
@@ -345,6 +355,7 @@ WFCaughtCode(NSString *code)
 		break;
 	}
 	case WFEventTriggerNone:
+	case WFEventTriggerMultiple:
 		break;
 	}
 	return definition;
@@ -352,14 +363,44 @@ WFCaughtCode(NSString *code)
 
 + (NSXMLElement *)loopFor:(WFMultiInstance *)loop
 {
+	if ([loop isKindOfClass:[WFStandardLoop class]]) {
+		WFStandardLoop *standard = (WFStandardLoop *)loop;
+		NSXMLElement *element = WFElement(@"bpmn:standardLoopCharacteristics");
+		if (standard.isTestBefore) {
+			WFSet(element, @"testBefore", @"true");
+		}
+		WFSet(element, @"loopMaximum", [standard.loopMaximum stringValue]);
+		if (standard.loopCondition != nil) {
+			[element addChild:WFFormalExpression(@"bpmn:loopCondition", [standard.loopCondition expressionString])];
+		}
+		return element;
+	}
 	NSXMLElement *element = WFElement(@"bpmn:multiInstanceLoopCharacteristics");
 	if (loop.isSequential) {
 		WFSet(element, @"isSequential", @"true");
 	}
 	WFSet(element, @"camunda:collection", [loop.collection expressionString]);
 	WFSet(element, @"camunda:elementVariable", loop.elementVariable);
+	if (loop.isAsyncBefore) {
+		WFSet(element, @"camunda:asyncBefore", @"true");
+	}
+	if (loop.isAsyncAfter) {
+		WFSet(element, @"camunda:asyncAfter", @"true");
+	}
+	if (!loop.isExclusive) {
+		WFSet(element, @"camunda:exclusive", @"false");
+	}
 	if (loop.loopCardinality != nil) {
 		[element addChild:WFFormalExpression(@"bpmn:loopCardinality", [loop.loopCardinality expressionString])];
+	}
+	/* In the schema's order: loopDataOutputRef, then outputDataItem. */
+	if (loop.outputCollection != nil) {
+		NSXMLElement *ref = WFElement(@"bpmn:loopDataOutputRef");
+		[ref setStringValue:loop.outputCollection];
+		[element addChild:ref];
+		NSXMLElement *item = WFElement(@"bpmn:outputDataItem");
+		WFSet(item, @"name", loop.outputElement);
+		[element addChild:item];
 	}
 	if (loop.completionCondition != nil) {
 		[element addChild:WFFormalExpression(@"bpmn:completionCondition",
@@ -418,9 +459,15 @@ WFCaughtCode(NSString *code)
 		WFSet(element, @"variables", @"all");
 	} else if (mapping.isBusinessKey) {
 		WFSet(element, @"businessKey", WFBusinessKeyExpression);
+	} else if (mapping.sourceExpression != nil) {
+		WFSet(element, @"sourceExpression", [@"=" stringByAppendingString:[mapping.sourceExpression expressionString]]);
+		WFSet(element, @"target", mapping.target);
 	} else {
 		WFSet(element, @"source", mapping.source);
 		WFSet(element, @"target", mapping.target);
+	}
+	if (mapping.isLocal) {
+		WFSet(element, @"local", @"true");
 	}
 	return element;
 }
@@ -518,7 +565,7 @@ WFCaughtCode(NSString *code)
 	NSString *tag = nil;
 	/* Attributes in the order they are written. */
 	NSMutableArray *attributes = [NSMutableArray array];
-	NSXMLElement *eventDefinition = nil;
+	NSMutableArray<NSXMLElement *> *eventDefinitions = [NSMutableArray array];
 	WFProcessDefinition *scope = nil;
 
 	if ([node isKindOfClass:[WFEvent class]]) {
@@ -541,7 +588,15 @@ WFCaughtCode(NSString *code)
 			}
 			break;
 		}
-		eventDefinition = [self eventDefinitionFor:event context:context];
+		if (event.isParallelMultiple) {
+			[attributes addObject:@[ @"parallelMultiple", @"true" ]];
+		}
+		for (WFEvent *part in event.trigger == WFEventTriggerMultiple ? event.parts : @[ event ]) {
+			NSXMLElement *definition = [self eventDefinitionFor:part context:context];
+			if (definition != nil) {
+				[eventDefinitions addObject:definition];
+			}
+		}
 	} else if ([node isKindOfClass:[WFTask class]]) {
 		WFTask *task = (WFTask *)node;
 		if (task.kind == WFTaskKindUser) {
@@ -561,15 +616,20 @@ WFCaughtCode(NSString *code)
 						WFAttributeText(expression, (WFAttributeKind)[[attribute objectAtIndex:2] integerValue]) ]];
 				}
 			}
-		} else if (task.kind == WFTaskKindBusinessRule && task.decisionRef != nil) {
+		} else if (task.kind == WFTaskKindBusinessRule
+		           && (task.decisionRef != nil || task.decisionRefExpression != nil)) {
 			tag = @"bpmn:businessRuleTask";
-			[attributes addObject:@[ @"camunda:decisionRef", task.decisionRef ]];
+			[attributes addObject:@[ @"camunda:decisionRef", task.decisionRefExpression != nil
+				? [@"=" stringByAppendingString:[task.decisionRefExpression expressionString]] : task.decisionRef ]];
 			if (task.decisionBinding == WFCalledElementBindingDeployment) {
 				[attributes addObject:@[ @"camunda:decisionRefBinding", @"deployment" ]];
 			} else if (task.decisionBinding == WFCalledElementBindingVersion) {
 				[attributes addObject:@[ @"camunda:decisionRefBinding", @"version" ]];
 				[attributes addObject:@[ @"camunda:decisionRefVersion",
 					[NSString stringWithFormat:@"%ld", (long)task.decisionVersion] ]];
+			} else if (task.decisionBinding == WFCalledElementBindingVersionTag) {
+				[attributes addObject:@[ @"camunda:decisionRefBinding", @"versionTag" ]];
+				[attributes addObject:@[ @"camunda:decisionRefVersionTag", task.decisionVersionTag ?: @"" ]];
 			}
 			if (task.resultVariable != nil) {
 				[attributes addObject:@[ @"camunda:resultVariable", task.resultVariable ]];
@@ -593,6 +653,9 @@ WFCaughtCode(NSString *code)
 			tag = @"bpmn:receiveTask";
 			[attributes addObject:@[ @"messageRef",
 				[self idFor:task.messageName prefix:@"Message_" in:context.messages] ]];
+			if (task.isInstantiate) {
+				[attributes addObject:@[ @"instantiate", @"true" ]];
+			}
 		} else if (task.kind == WFTaskKindManual) {
 			tag = @"bpmn:manualTask";
 		} else if (task.kind == WFTaskKindNone) {
@@ -615,16 +678,27 @@ WFCaughtCode(NSString *code)
 	} else if ([node isKindOfClass:[WFCallActivity class]]) {
 		WFCallActivity *call = (WFCallActivity *)node;
 		tag = @"bpmn:callActivity";
-		[attributes addObject:@[ @"calledElement", call.calledElement ?: @"" ]];
+		[attributes addObject:@[ @"calledElement", call.calledElementExpression != nil
+			? [@"=" stringByAppendingString:[call.calledElementExpression expressionString]]
+			: call.calledElement ?: @"" ]];
 		if (call.binding == WFCalledElementBindingDeployment) {
 			[attributes addObject:@[ @"camunda:calledElementBinding", @"deployment" ]];
 		} else if (call.binding == WFCalledElementBindingVersion) {
 			[attributes addObject:@[ @"camunda:calledElementBinding", @"version" ]];
 			[attributes addObject:@[ @"camunda:calledElementVersion",
 				[NSString stringWithFormat:@"%ld", (long)call.calledElementVersion] ]];
+		} else if (call.binding == WFCalledElementBindingVersionTag) {
+			[attributes addObject:@[ @"camunda:calledElementBinding", @"versionTag" ]];
+			[attributes addObject:@[ @"camunda:calledElementVersionTag", call.calledElementVersionTag ?: @"" ]];
+		}
+		if (call.variableMapping.className != nil) {
+			[attributes addObject:@[ @"camunda:variableMappingClass", call.variableMapping.className ]];
+		} else if (call.variableMapping != nil) {
+			[attributes addObject:@[ @"camunda:variableMappingDelegateExpression",
+				[NSString stringWithFormat:@"${%@}", call.variableMapping.delegateName] ]];
 		}
 	} else if ([node isKindOfClass:[WFSubProcess class]]) {
-		tag = @"bpmn:subProcess";
+		tag = [(WFSubProcess *)node isTransaction] ? @"bpmn:transaction" : @"bpmn:subProcess";
 		if ([(WFSubProcess *)node isTriggeredByEvent]) {
 			[attributes addObject:@[ @"triggeredByEvent", @"true" ]];
 		}
@@ -718,7 +792,7 @@ WFCaughtCode(NSString *code)
 	if (node.multiInstance != nil) {
 		[element addChild:[self loopFor:node.multiInstance]];
 	}
-	if (eventDefinition != nil) {
+	for (NSXMLElement *eventDefinition in eventDefinitions) {
 		[element addChild:eventDefinition];
 	}
 	[parent addChild:element];
@@ -776,18 +850,29 @@ WFCaughtCode(NSString *code)
 	}
 	[parent addChild:element];
 
-	/* A straight edge between the shapes' centres: the diagram needs an
-	 * edge to show the flow at all, and we keep no waypoints. */
-	WFFlowNode *source = [scope nodeWithId:flow.sourceId];
-	WFFlowNode *target = [scope nodeWithId:flow.targetId];
-	if (source.boundsWidth > 0 && target.boundsWidth > 0) {
+	/* The flow's own route, or else a straight edge between the shapes'
+	 * centres: the diagram needs an edge to show the flow at all. */
+	NSArray<NSValue *> *points = flow.waypoints;
+	if ([points count] < 2) {
+		WFFlowNode *source = [scope nodeWithId:flow.sourceId];
+		WFFlowNode *target = [scope nodeWithId:flow.targetId];
+		points = nil;
+		if (source.boundsWidth > 0 && target.boundsWidth > 0) {
+			points = @[
+				[NSValue valueWithPoint:NSMakePoint(source.boundsX + source.boundsWidth / 2,
+					source.boundsY + source.boundsHeight / 2)],
+				[NSValue valueWithPoint:NSMakePoint(target.boundsX + target.boundsWidth / 2,
+					target.boundsY + target.boundsHeight / 2)] ];
+		}
+	}
+	if (points != nil) {
 		NSXMLElement *edge = WFElement(@"bpmndi:BPMNEdge");
 		WFSet(edge, @"id", WFXMLId(@"Edge_", flow.elementId));
 		WFSet(edge, @"bpmnElement", flow.elementId);
-		for (WFFlowNode *end in @[ source, target ]) {
+		for (NSValue *point in points) {
 			NSXMLElement *waypoint = WFElement(@"di:waypoint");
-			WFSet(waypoint, @"x", WFNumber(end.boundsX + end.boundsWidth / 2));
-			WFSet(waypoint, @"y", WFNumber(end.boundsY + end.boundsHeight / 2));
+			WFSet(waypoint, @"x", WFNumber([point pointValue].x));
+			WFSet(waypoint, @"y", WFNumber([point pointValue].y));
 			[edge addChild:waypoint];
 		}
 		[context.plane addChild:edge];
@@ -812,6 +897,13 @@ WFCaughtCode(NSString *code)
 
 #pragma mark - Reader
 
+/* What a data store reference is among the items: not a variable. */
+static NSString * const WFDataStoreItem = @"";
+/* The property bpmn-js gives an activity as the target of a data input
+ * association it draws: it shows the data the activity reads, and copies
+ * nothing. */
+static NSString * const WFPlaceholderProperty = @"__targetRef_placeholder";
+
 /* Children of a process or subprocess that are not flow elements of it. */
 static NSSet *
 WFIgnoredElements(void)
@@ -821,8 +913,8 @@ WFIgnoredElements(void)
 	dispatch_once(&once, ^{
 		names = [NSSet setWithObjects:@"documentation", @"extensionElements",
 			@"laneSet", @"textAnnotation", @"association", @"group",
-			@"dataObject", @"dataObjectReference", @"dataStoreReference",
-			@"property", @"ioSpecification", @"dataInputAssociation",
+			@"dataObjectReference", @"dataStoreReference",
+			@"ioSpecification", @"dataInputAssociation",
 			@"dataOutputAssociation", @"incoming", @"outgoing",
 			/* A subprocess's own loop, read with the subprocess. */
 			@"multiInstanceLoopCharacteristics", @"standardLoopCharacteristics", nil];
@@ -836,6 +928,14 @@ WFIgnoredElements(void)
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *signals;
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *escalations;
 @property (nonatomic, strong) NSDictionary<NSString *, NSXMLElement *> *shapes;
+/* Each flow's BPMNEdge, by the flow's id; and how many sequence flows
+ * have each id, as an edge names one by its id. */
+@property (nonatomic, strong) NSDictionary<NSString *, NSXMLElement *> *edges;
+@property (nonatomic, strong) NSCountedSet<NSString *> *flowIds;
+/* Every item-aware element by id -- data objects and references to them,
+ * properties, data inputs and outputs -- as the variable it is; a data
+ * store reference as WFDataStoreItem. */
+@property (nonatomic, strong) NSDictionary<NSString *, NSString *> *items;
 @property (nonatomic, copy) NSString *expressionLanguage;
 @property (nonatomic, strong) NSError *error;
 /* Every problem, the first the error, and the elements they are about:
@@ -845,6 +945,11 @@ WFIgnoredElements(void)
 /* Reading an event subprocess's own elements, whose start event may be an
  * error start. */
 @property (nonatomic) BOOL inEventSubProcess;
+/* Reading a transaction's own elements, where a cancel end event may be. */
+@property (nonatomic) BOOL inTransaction;
+/* Reading an embedded subprocess's own elements (a transaction's too),
+ * where a compensation event subprocess may be. */
+@property (nonatomic) BOOL inEmbeddedSubProcess;
 @end
 
 @implementation WFBpmnReadContext
@@ -892,6 +997,8 @@ WFIgnoredElements(void)
 }
 
 + (void)collectShapes:(NSXMLElement *)element into:(NSMutableDictionary *)shapes
+                edges:(NSMutableDictionary *)edges
+              flowIds:(NSCountedSet *)flowIds
 {
 	for (NSXMLNode *child in [element children]) {
 		if ([child kind] != NSXMLElementKind) {
@@ -907,7 +1014,45 @@ WFIgnoredElements(void)
 				}
 			}
 		}
-		[self collectShapes:e into:shapes];
+		if ([[e URI] isEqualToString:WFBpmnDINamespace]
+		    && [[e localName] isEqualToString:@"BPMNEdge"]) {
+			NSString *ref = [self attr:@"bpmnElement" of:e];
+			if (ref != nil) {
+				[edges setObject:e forKey:ref];
+			}
+		}
+		if ([[e URI] isEqualToString:WFBpmnNamespace]
+		    && [[e localName] isEqualToString:@"sequenceFlow"]) {
+			NSString *flowId = [self attr:@"id" of:e];
+			if (flowId != nil) {
+				[flowIds addObject:flowId];
+			}
+		}
+		[self collectShapes:e into:shapes edges:edges flowIds:flowIds];
+	}
+}
+
++ (void)collectItems:(NSXMLElement *)element
+                into:(NSMutableDictionary *)items
+          references:(NSMutableDictionary *)references
+{
+	for (NSXMLElement *e in [self children:element of:WFBpmnNamespace]) {
+		NSString *name = [e localName];
+		NSString *itemId = [self attr:@"id" of:e];
+		if (itemId != nil) {
+			if ([name isEqualToString:@"dataObject"] || [name isEqualToString:@"property"]
+			    || [name isEqualToString:@"dataInput"] || [name isEqualToString:@"dataOutput"]) {
+				[items setObject:[self attr:@"name" of:e] ?: itemId forKey:itemId];
+			} else if ([name isEqualToString:@"dataObjectReference"]) {
+				NSString *object = [self attr:@"dataObjectRef" of:e];
+				if (object != nil) {
+					[references setObject:object forKey:itemId];
+				}
+			} else if ([name isEqualToString:@"dataStoreReference"]) {
+				[items setObject:WFDataStoreItem forKey:itemId];
+			}
+		}
+		[self collectItems:e into:items references:references];
 	}
 }
 
@@ -977,8 +1122,22 @@ WFIgnoredElements(void)
 	context.signals = signals;
 	context.escalations = escalations;
 	NSMutableDictionary *shapes = [NSMutableDictionary dictionary];
-	[self collectShapes:root into:shapes];
+	NSMutableDictionary *edges = [NSMutableDictionary dictionary];
+	NSCountedSet *flowIds = [NSCountedSet set];
+	[self collectShapes:root into:shapes edges:edges flowIds:flowIds];
 	context.shapes = shapes;
+	context.edges = edges;
+	context.flowIds = flowIds;
+	NSMutableDictionary *items = [NSMutableDictionary dictionary];
+	NSMutableDictionary *references = [NSMutableDictionary dictionary];
+	[self collectItems:root into:items references:references];
+	for (NSString *referenceId in references) {
+		NSString *variable = [items objectForKey:[references objectForKey:referenceId]];
+		if (variable != nil) {
+			[items setObject:variable forKey:referenceId];
+		}
+	}
+	context.items = items;
 
 	if ([processes count] == 0) {
 		[problems addObject:WFBpmnError(@"no executable process (isExecutable=\"true\")")];
@@ -1030,6 +1189,7 @@ WFIgnoredElements(void)
 			return names;
 		};
 		[builder setCandidateStarterUsers:list(@"candidateStarterUsers") groups:list(@"candidateStarterGroups")];
+		[builder setProcessVersionTag:[self attr:@"versionTag" namespace:WFCamundaNamespace of:process]];
 		[self readScope:process into:builder context:context];
 		[self readListenersOf:process id:processId into:builder context:context];
 		WFProcessDefinition *definition = [builder buildCollecting:problems unread:context.unread];
@@ -1084,6 +1244,14 @@ WFIgnoredElements(void)
 			[associations addObject:element];
 			continue;
 		}
+		if ([name isEqualToString:@"dataObject"] || [name isEqualToString:@"property"]) {
+			/* The process's or subprocess's: a variable of its scope. */
+			NSString *variable = [context.items objectForKey:[self attr:@"id" of:element] ?: @""];
+			if (variable != nil && ![variable isEqualToString:WFPlaceholderProperty]) {
+				[builder addDataObject:variable];
+			}
+			continue;
+		}
 		if ([WFIgnoredElements() containsObject:name]) {
 			continue;
 		}
@@ -1096,16 +1264,19 @@ WFIgnoredElements(void)
 			[self readFlow:element id:elementId into:builder context:context];
 			continue;
 		}
-		if ([self child:element named:@"standardLoopCharacteristics"] != nil) {
-			[self fail:context error:WFBpmnError(
-				@"%@: standard loops are not supported; model the loop with a gateway", elementId)];
+		NSXMLElement *standardLoop = [self child:element named:@"standardLoopCharacteristics"];
+		NSXMLElement *loop = [self child:element named:@"multiInstanceLoopCharacteristics"];
+		if (standardLoop != nil && loop != nil) {
+			[self fail:context error:WFBpmnError(@"%@: an activity has one loop, standard or multi-instance", elementId)];
 			continue;
 		}
 		if (![self readNode:element name:name id:elementId into:builder context:context]) {
 			continue;
 		}
-		NSXMLElement *loop = [self child:element named:@"multiInstanceLoopCharacteristics"];
 		if (loop != nil && ![self readLoop:loop id:elementId into:builder context:context]) {
+			continue;
+		}
+		if (standardLoop != nil && ![self readStandardLoop:standardLoop id:elementId into:builder context:context]) {
 			continue;
 		}
 		NSString *label = [self attr:@"name" of:element];
@@ -1124,6 +1295,7 @@ WFIgnoredElements(void)
 			}
 		}
 		[self readJobSettings:element id:elementId into:builder context:context];
+		[self readDataOf:element name:name id:elementId into:builder context:context];
 		NSXMLElement *bounds = [context.shapes objectForKey:elementId];
 		if (bounds != nil) {
 			[builder setBoundsFor:elementId
@@ -1132,6 +1304,131 @@ WFIgnoredElements(void)
 			                width:[[self attr:@"width" of:bounds] doubleValue]
 			               height:[[self attr:@"height" of:bounds] doubleValue]];
 		}
+	}
+}
+
+/* BPMN's data on an activity: its properties are variables of its own,
+ * and its data inputs and outputs, with their associations, are input and
+ * output parameters -- an input association gives its data input the
+ * source's value, an output association sets its target data object to
+ * the data output's. A transformation, or an assignment to the target,
+ * gives the value instead. An association that copies nothing -- to a
+ * __targetRef_placeholder property, or from no source, as bpmn-js draws a
+ * data object read or written -- only shows the data the activity uses. */
++ (void)readDataOf:(NSXMLElement *)element
+              name:(NSString *)name
+                id:(NSString *)elementId
+              into:(WFDefinitionBuilder *)builder
+           context:(WFBpmnReadContext *)context
+{
+	BOOL activity = [@[ @"task", @"userTask", @"serviceTask", @"sendTask", @"receiveTask", @"scriptTask",
+	                    @"businessRuleTask", @"manualTask", @"subProcess", @"transaction", @"callActivity" ]
+		containsObject:name];
+	BOOL scope = [name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"];
+	NSMutableArray *inputs = [NSMutableArray array];
+	NSMutableDictionary *inputValues = [NSMutableDictionary dictionary];
+	NSMutableArray *outputs = [NSMutableArray array];
+	if (activity && !scope) {
+		for (NSXMLElement *property in [self children:element of:WFBpmnNamespace]) {
+			NSString *variable = [[property localName] isEqualToString:@"property"]
+				? [context.items objectForKey:[self attr:@"id" of:property] ?: @""] : nil;
+			if (variable != nil && ![variable isEqualToString:WFPlaceholderProperty]) {
+				[inputs addObject:variable];
+			}
+		}
+	}
+	NSXMLElement *specification = [self child:element named:@"ioSpecification"];
+	for (NSXMLElement *input in [self children:specification of:WFBpmnNamespace]) {
+		if ([[input localName] isEqualToString:@"dataInput"]) {
+			[inputs addObject:[context.items objectForKey:[self attr:@"id" of:input] ?: @""] ?: @""];
+		}
+	}
+	for (NSXMLElement *association in [self children:element of:WFBpmnNamespace]) {
+		BOOL input = [[association localName] isEqualToString:@"dataInputAssociation"];
+		if (!input && ![[association localName] isEqualToString:@"dataOutputAssociation"]) {
+			continue;
+		}
+		NSString *targetId = [self trimmed:[[self child:association named:@"targetRef"] stringValue]];
+		NSString *target = [context.items objectForKey:targetId ?: @""];
+		NSMutableArray *sources = [NSMutableArray array];
+		for (NSXMLElement *ref in [self children:association of:WFBpmnNamespace]) {
+			if ([[ref localName] isEqualToString:@"sourceRef"]) {
+				[sources addObject:[self trimmed:[ref stringValue]]];
+			}
+		}
+		NSXMLElement *transformation = [self child:association named:@"transformation"];
+		NSXMLElement *assignment = [self child:association named:@"assignment"];
+		if ((input && [target isEqualToString:WFPlaceholderProperty])
+		    || ([sources count] == 0 && transformation == nil && assignment == nil)) {
+			continue;
+		}
+		if (!activity) {
+			[self fail:context error:WFBpmnError(@"%@: data associations are read on activities only", elementId)];
+			return;
+		}
+		for (NSString *itemId in [sources arrayByAddingObject:targetId ?: @""]) {
+			NSString *item = [context.items objectForKey:itemId];
+			if (item == nil) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a data association refers to %@, which is not a data object, property, data input or output",
+					elementId, itemId)];
+				return;
+			}
+			if ([item isEqualToString:WFDataStoreItem]) {
+				[self fail:context error:WFBpmnError(@"%@: data stores are not supported", elementId)];
+				return;
+			}
+		}
+		if ([sources count] > 1) {
+			[self fail:context error:WFBpmnError(@"%@: a data association with more than one source is not supported",
+				elementId)];
+			return;
+		}
+		WFFeelExpression *value = nil;
+		if (transformation != nil) {
+			value = [self expressionFrom:[transformation stringValue]
+			                    language:[self attr:@"language" of:transformation]
+			                        what:[NSString stringWithFormat:@"%@: transformation", elementId]
+			                     context:context];
+		} else if (assignment != nil) {
+			NSXMLElement *from = [self child:assignment named:@"from"];
+			NSString *to = [self trimmed:[[self child:assignment named:@"to"] stringValue]];
+			if ([to length] > 0 && ![to isEqualToString:target] && ![to isEqualToString:targetId]) {
+				[self fail:context error:WFBpmnError(
+					@"%@: an assignment sets the whole target; \"%@\" is not %@", elementId, to, target)];
+				return;
+			}
+			value = [self expressionFrom:[from stringValue] language:[self attr:@"language" of:from]
+			                        what:[NSString stringWithFormat:@"%@: assignment", elementId] context:context];
+		} else {
+			NSString *source = [context.items objectForKey:[sources firstObject]];
+			NSError *error = nil;
+			value = [WFFeelExpression expressionWithString:source error:&error];
+			if (value == nil || ![[value expressionString] isEqualToString:source]) {
+				[self fail:context error:WFBpmnError(
+					@"%@: %@ cannot be read as a variable: give it a name of letters, digits and _", elementId, source)];
+				return;
+			}
+		}
+		if (value == nil) {
+			return;
+		}
+		if (input) {
+			[inputValues setObject:value forKey:target];
+			if (![inputs containsObject:target]) {
+				[inputs addObject:target];
+			}
+		} else {
+			[outputs addObject:@[ target, value ]];
+		}
+	}
+	for (NSString *variable in inputs) {
+		if ([variable length] > 0) {
+			[builder addInputParameter:variable expression:[inputValues objectForKey:variable] forElement:elementId];
+		}
+	}
+	for (NSArray *output in outputs) {
+		[builder addOutputParameter:[output objectAtIndex:0] expression:[output objectAtIndex:1] forElement:elementId];
 	}
 }
 
@@ -1310,6 +1607,35 @@ WFIgnoredElements(void)
 /* camunda:class or camunda:delegateExpression="${name}" on the element,
  * with the camunda:field elements in container; nil when it has neither,
  * and nil with the read failed for what the engine does not take. */
+/* The name a delegate expression, ${name}, looks a delegate up by. */
++ (NSString *)delegateNameIn:(NSString *)expression
+                   attribute:(NSString *)attribute
+                          id:(NSString *)elementId
+                     context:(WFBpmnReadContext *)context
+{
+	NSString *text = [self trimmed:expression];
+	if (([text hasPrefix:@"${"] || [text hasPrefix:@"#{"]) && [text hasSuffix:@"}"]) {
+		text = [self trimmed:[text substringWithRange:NSMakeRange(2, [text length] - 3)]];
+	}
+	NSCharacterSet *name = [NSCharacterSet characterSetWithCharactersInString:
+		@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."];
+	if ([text length] == 0 || [[text stringByTrimmingCharactersInSet:name] length] > 0) {
+		[self fail:context error:WFBpmnError(
+			@"%@: %@ \"%@\" is not a name; register the delegate under a name",
+			elementId, attribute, expression)];
+		return nil;
+	}
+	return text;
+}
+
+/* Whether an attribute's text is an expression: ${...}, #{...} or =FEEL. */
+static BOOL
+WFIsExpressionText(NSString *text)
+{
+	return [text rangeOfString:@"${"].location != NSNotFound || [text rangeOfString:@"#{"].location != NSNotFound
+		|| [text hasPrefix:@"="];
+}
+
 + (WFDelegateReference *)delegateOf:(NSXMLElement *)element
                            fieldsIn:(NSXMLElement *)container
                                  id:(NSString *)elementId
@@ -1339,19 +1665,11 @@ WFIgnoredElements(void)
 	}
 	NSString *delegateName = nil;
 	if (expression != nil) {
-		NSString *text = [self trimmed:expression];
-		if (([text hasPrefix:@"${"] || [text hasPrefix:@"#{"]) && [text hasSuffix:@"}"]) {
-			text = [self trimmed:[text substringWithRange:NSMakeRange(2, [text length] - 3)]];
-		}
-		NSCharacterSet *name = [NSCharacterSet characterSetWithCharactersInString:
-			@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."];
-		if ([text length] == 0 || [[text stringByTrimmingCharactersInSet:name] length] > 0) {
-			[self fail:context error:WFBpmnError(
-				@"%@: camunda:delegateExpression \"%@\" is not a name; register the delegate under a name",
-				elementId, expression)];
+		delegateName = [self delegateNameIn:expression attribute:@"camunda:delegateExpression"
+		                                 id:elementId context:context];
+		if (delegateName == nil) {
 			return nil;
 		}
-		delegateName = text;
 	}
 	NSMutableArray *fields = [NSMutableArray array];
 	for (NSXMLElement *field in [self children:container of:WFCamundaNamespace]) {
@@ -1476,6 +1794,61 @@ WFIgnoredElements(void)
 	}
 }
 
++ (NSArray<NSXMLElement *> *)eventDefinitionsOf:(NSXMLElement *)event
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (NSXMLElement *child in [self children:event of:WFBpmnNamespace]) {
+		if ([[child localName] hasSuffix:@"EventDefinition"]) {
+			[found addObject:child];
+		}
+	}
+	return found;
+}
+
+/* A multiple event: each definition is read as an event of its own, a
+ * part, and the parts are combined under the event's id. */
++ (BOOL)readMultiple:(NSXMLElement *)element
+                name:(NSString *)name
+                  id:(NSString *)elementId
+                into:(WFDefinitionBuilder *)builder
+             context:(WFBpmnReadContext *)context
+{
+	BOOL catching = [name isEqualToString:@"intermediateCatchEvent"] || [name isEqualToString:@"boundaryEvent"];
+	BOOL throwing = [name isEqualToString:@"intermediateThrowEvent"] || [name isEqualToString:@"endEvent"];
+	if (!catching && !throwing) {
+		[self fail:context error:WFBpmnError(@"%@: multiple start events are not supported", elementId)];
+		return NO;
+	}
+	NSArray *allowed = catching ? @[ @"messageEventDefinition", @"signalEventDefinition", @"timerEventDefinition" ]
+		: @[ @"messageEventDefinition", @"signalEventDefinition" ];
+	NSArray *definitions = [self eventDefinitionsOf:element];
+	NSMutableArray *partIds = [NSMutableArray array];
+	for (NSUInteger i = 0; i < [definitions count]; i++) {
+		if (![allowed containsObject:[[definitions objectAtIndex:i] localName]]) {
+			[self fail:context error:WFBpmnError(@"%@: a multiple event %@ messages, signals%@, not %@", elementId,
+				catching ? @"catches" : @"throws", catching ? @" and timers" : @"",
+				[[definitions objectAtIndex:i] localName])];
+			return NO;
+		}
+		/* The event with this definition alone. */
+		NSXMLElement *part = [element copy];
+		NSArray *copies = [self eventDefinitionsOf:part];
+		for (NSUInteger j = 0; j < [copies count]; j++) {
+			if (j != i) {
+				[[copies objectAtIndex:j] detach];
+			}
+		}
+		NSString *partId = [NSString stringWithFormat:@"%@#%lu", elementId, (unsigned long)i];
+		if (![self readNode:part name:name id:partId into:builder context:context]) {
+			return NO;
+		}
+		[partIds addObject:partId];
+	}
+	[builder combineEvents:partIds asEvent:elementId
+	              parallel:[[self attr:@"parallelMultiple" of:element] isEqualToString:@"true"]];
+	return YES;
+}
+
 /* The one event definition an event carries: nil for a none event. Sets
  * *unsupported to the name of one the engine does not run. */
 + (NSXMLElement *)eventDefinitionOf:(NSXMLElement *)event
@@ -1499,7 +1872,8 @@ WFIgnoredElements(void)
 		    && ![name isEqualToString:@"escalationEventDefinition"]
 		    && ![name isEqualToString:@"compensateEventDefinition"]
 		    && ![name isEqualToString:@"linkEventDefinition"]
-		    && ![name isEqualToString:@"conditionalEventDefinition"]) {
+		    && ![name isEqualToString:@"conditionalEventDefinition"]
+		    && ![name isEqualToString:@"cancelEventDefinition"]) {
 			*unsupported = name;
 			return nil;
 		}
@@ -1615,9 +1989,14 @@ WFIgnoredElements(void)
                  context:(WFBpmnReadContext *)context
 {
 	NSString *decisionRef = [self attr:@"decisionRef" namespace:WFCamundaNamespace of:element];
-	if ([decisionRef hasPrefix:@"${"] || [decisionRef hasPrefix:@"#{"]) {
-		[self fail:context error:WFBpmnError(@"%@: expressions in camunda:decisionRef are not supported", elementId)];
-		return NO;
+	WFFeelExpression *decisionExpression = nil;
+	if (WFIsExpressionText(decisionRef)) {
+		decisionExpression = [self expressionFrom:decisionRef language:nil
+		                                     what:[NSString stringWithFormat:@"%@: camunda:decisionRef", elementId]
+		                                  context:context];
+		if (decisionExpression == nil) {
+			return NO;
+		}
 	}
 	if ([self attr:@"decisionRefTenantId" namespace:WFCamundaNamespace of:element] != nil) {
 		[self fail:context error:WFBpmnError(@"%@: camunda:decisionRefTenantId is not supported", elementId)];
@@ -1633,10 +2012,15 @@ WFIgnoredElements(void)
 			elementId, mapping)];
 		return NO;
 	}
-	[builder addBusinessRuleTask:elementId
-	                    decision:decisionRef
-	              resultVariable:[self attr:@"resultVariable" namespace:WFCamundaNamespace of:element]
-	                     mapping:(WFDecisionResultMapping)[[mappings objectForKey:mapping] integerValue]];
+	NSString *resultVariable = [self attr:@"resultVariable" namespace:WFCamundaNamespace of:element];
+	WFDecisionResultMapping resultMapping = (WFDecisionResultMapping)[[mappings objectForKey:mapping] integerValue];
+	if (decisionExpression != nil) {
+		[builder addBusinessRuleTask:elementId decisionExpression:decisionExpression
+		              resultVariable:resultVariable mapping:resultMapping];
+	} else {
+		[builder addBusinessRuleTask:elementId decision:decisionRef
+		              resultVariable:resultVariable mapping:resultMapping];
+	}
 	NSString *binding = [self attr:@"decisionRefBinding" namespace:WFCamundaNamespace of:element] ?: @"latest";
 	NSString *version = [self attr:@"decisionRefVersion" namespace:WFCamundaNamespace of:element];
 	long long number = 0;
@@ -1644,9 +2028,13 @@ WFIgnoredElements(void)
 		[builder setDecisionBinding:WFCalledElementBindingDeployment version:0 forElement:elementId];
 	} else if ([binding isEqualToString:@"version"] && WFParseWhole(version, &number) && number > 0) {
 		[builder setDecisionBinding:WFCalledElementBindingVersion version:(NSInteger)number forElement:elementId];
+	} else if ([binding isEqualToString:@"versionTag"]
+	           && [[self attr:@"decisionRefVersionTag" namespace:WFCamundaNamespace of:element] length] > 0) {
+		[builder setDecisionVersionTag:[self attr:@"decisionRefVersionTag" namespace:WFCamundaNamespace of:element]
+		                    forElement:elementId];
 	} else if (![binding isEqualToString:@"latest"]) {
 		[self fail:context error:WFBpmnError(
-			@"%@: camunda:decisionRefBinding \"%@\" is not supported; use latest, deployment, or version with a whole camunda:decisionRefVersion",
+			@"%@: camunda:decisionRefBinding \"%@\" is not supported; use latest, deployment, version with a whole camunda:decisionRefVersion, or versionTag with camunda:decisionRefVersionTag",
 			elementId, binding)];
 		return NO;
 	}
@@ -1659,8 +2047,7 @@ WFIgnoredElements(void)
          context:(WFBpmnReadContext *)context
 {
 	NSUInteger reported = [context.problems count];
-	for (NSString *unsupported in @[ @"calledElementTenantId", @"variableMappingClass",
-	                                 @"variableMappingDelegateExpression", @"caseRef" ]) {
+	for (NSString *unsupported in @[ @"calledElementTenantId", @"caseRef" ]) {
 		if ([self attr:unsupported namespace:WFCamundaNamespace of:element] != nil) {
 			[self fail:context error:WFBpmnError(@"%@: camunda:%@ is not supported",
 				elementId, unsupported)];
@@ -1673,13 +2060,31 @@ WFIgnoredElements(void)
 			@"%@: a call activity needs calledElement, the key of a process", elementId)];
 		return NO;
 	}
-	if ([called rangeOfString:@"{"].location != NSNotFound) {
-		[self fail:context error:WFBpmnError(
-			@"%@: calledElement \"%@\" is an expression; only process keys are supported",
-			elementId, called)];
-		return NO;
+	if (WFIsExpressionText(called)) {
+		WFFeelExpression *expression = [self expressionFrom:called language:nil
+		                                               what:[NSString stringWithFormat:@"%@: calledElement", elementId]
+		                                            context:context];
+		if (expression == nil) {
+			return NO;
+		}
+		[builder addCallActivity:elementId calledElementExpression:expression];
+	} else {
+		[builder addCallActivity:elementId calledElement:called];
 	}
-	[builder addCallActivity:elementId calledElement:called];
+	NSString *mappingClass = [self attr:@"variableMappingClass" namespace:WFCamundaNamespace of:element];
+	NSString *mappingExpression = [self attr:@"variableMappingDelegateExpression" namespace:WFCamundaNamespace
+	                                      of:element];
+	if (mappingClass != nil) {
+		[builder setVariableMapping:[WFDelegateReference referenceToClass:mappingClass fields:@[]]
+		                 forElement:elementId];
+	} else if (mappingExpression != nil) {
+		NSString *name = [self delegateNameIn:mappingExpression attribute:@"camunda:variableMappingDelegateExpression"
+		                                   id:elementId context:context];
+		if (name == nil) {
+			return NO;
+		}
+		[builder setVariableMapping:[WFDelegateReference referenceToDelegate:name fields:@[]] forElement:elementId];
+	}
 
 	NSString *binding = [self attr:@"calledElementBinding" namespace:WFCamundaNamespace of:element];
 	if ([binding isEqualToString:@"deployment"]) {
@@ -1695,6 +2100,14 @@ WFIgnoredElements(void)
 		}
 		[builder setBinding:WFCalledElementBindingVersion version:(NSInteger)version
 		         forElement:elementId];
+	} else if ([binding isEqualToString:@"versionTag"]) {
+		NSString *tag = [self attr:@"calledElementVersionTag" namespace:WFCamundaNamespace of:element];
+		if ([tag length] == 0) {
+			[self fail:context error:WFBpmnError(
+				@"%@: the versionTag binding needs camunda:calledElementVersionTag", elementId)];
+			return NO;
+		}
+		[builder setVersionTag:tag forElement:elementId];
 	} else if (binding != nil && ![binding isEqualToString:@"latest"]) {
 		[self fail:context error:WFBpmnError(
 			@"%@: camunda:calledElementBinding \"%@\" is not supported", elementId, binding)];
@@ -1727,17 +2140,16 @@ WFIgnoredElements(void)
                                 id:(NSString *)elementId
                            context:(WFBpmnReadContext *)context
 {
+	WFVariableMapping *mapping = [self plainMappingFrom:extension input:input id:elementId context:context];
+	return [[self attr:@"local" of:extension] isEqualToString:@"true"] ? [mapping localMapping] : mapping;
+}
+
++ (WFVariableMapping *)plainMappingFrom:(NSXMLElement *)extension
+                                  input:(BOOL)input
+                                     id:(NSString *)elementId
+                                context:(WFBpmnReadContext *)context
+{
 	NSString *kind = input ? @"camunda:in" : @"camunda:out";
-	if ([self attr:@"sourceExpression" of:extension] != nil) {
-		[self fail:context error:WFBpmnError(
-			@"%@: %@ sourceExpression is not supported; map variables by name", elementId, kind)];
-		return nil;
-	}
-	if ([[self attr:@"local" of:extension] isEqualToString:@"true"]) {
-		[self fail:context error:WFBpmnError(
-			@"%@: %@ local=\"true\" is not supported", elementId, kind)];
-		return nil;
-	}
 	NSString *businessKey = [self attr:@"businessKey" of:extension];
 	if (businessKey != nil) {
 		NSString *compact = [[businessKey componentsSeparatedByCharactersInSet:
@@ -1755,12 +2167,20 @@ WFIgnoredElements(void)
 		return [WFVariableMapping allVariables];
 	}
 	NSString *source = [self attr:@"source" of:extension];
+	NSString *sourceExpression = [self attr:@"sourceExpression" of:extension];
 	NSString *target = [self attr:@"target" of:extension];
-	if ([source length] == 0 || [target length] == 0) {
+	if (([source length] == 0 && [sourceExpression length] == 0) || [target length] == 0) {
 		[self fail:context error:WFBpmnError(
-			@"%@: %@ needs source and target, variables=\"all\" or businessKey",
+			@"%@: %@ needs source or sourceExpression and target, variables=\"all\" or businessKey",
 			elementId, kind)];
 		return nil;
+	}
+	if ([source length] == 0) {
+		WFFeelExpression *expression = [self expressionFrom:sourceExpression language:nil
+		                                               what:[NSString stringWithFormat:@"%@: %@ sourceExpression",
+		                                                     elementId, kind]
+		                                            context:context];
+		return expression != nil ? [WFVariableMapping mappingFromExpression:expression to:target] : nil;
 	}
 	return [WFVariableMapping mappingFrom:source to:target];
 }
@@ -1775,6 +2195,9 @@ WFIgnoredElements(void)
 	BOOL isEvent = [name hasSuffix:@"Event"];
 	NSXMLElement *definition = nil;
 	NSString *trigger = nil;
+	if (isEvent && [[self eventDefinitionsOf:element] count] > 1) {
+		return [self readMultiple:element name:name id:elementId into:builder context:context];
+	}
 	if (isEvent) {
 		NSString *unsupported = nil;
 		definition = [self eventDefinitionOf:element unsupported:&unsupported];
@@ -1793,6 +2216,7 @@ WFIgnoredElements(void)
 	BOOL escalation = [trigger isEqualToString:@"escalationEventDefinition"];
 	BOOL compensate = [trigger isEqualToString:@"compensateEventDefinition"];
 	BOOL link = [trigger isEqualToString:@"linkEventDefinition"];
+	BOOL cancel = [trigger isEqualToString:@"cancelEventDefinition"];
 	NSString *linkName = link ? [self attr:@"name" of:definition] : nil;
 	if (link && [linkName length] == 0) {
 		[self fail:context error:WFBpmnError(@"%@: link event without a name", elementId)];
@@ -1854,9 +2278,12 @@ WFIgnoredElements(void)
 			}
 			[builder addEscalationStart:elementId code:escalationCode];
 		} else if (compensate) {
-			[self fail:context error:WFBpmnError(
-				@"%@: compensation event subprocesses are not supported yet", elementId)];
-			return NO;
+			if (!context.inEventSubProcess) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a compensation start event can only start an event subprocess", elementId)];
+				return NO;
+			}
+			[builder addCompensationStart:elementId];
 		} else if (condition != nil) {
 			[[builder addConditionalStart:elementId condition:@"true"]
 				setCondition:condition forElement:elementId];
@@ -1880,6 +2307,13 @@ WFIgnoredElements(void)
 			[builder addEscalationEnd:elementId code:escalationCode];
 		} else if (compensate) {
 			[builder addCompensationEnd:elementId activity:[self attr:@"activityRef" of:definition]];
+		} else if (cancel) {
+			if (!context.inTransaction) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a cancel end event can only be in a transaction", elementId)];
+				return NO;
+			}
+			[builder addCancelEnd:elementId];
 		} else if (definition != nil) {
 			[self fail:context error:WFBpmnError(
 				@"%@: %@ end events are not supported yet", elementId, trigger)];
@@ -1946,13 +2380,18 @@ WFIgnoredElements(void)
 		} else if (compensate) {
 			/* Its handler comes from the association, read with the scope. */
 			[builder addBoundaryCompensation:elementId onTask:host handler:nil];
+		} else if (cancel) {
+			[builder addBoundaryCancel:elementId onTask:host];
+			if (!interrupting) {
+				[builder setInterrupting:NO forElement:elementId];
+			}
 		} else if (condition != nil) {
 			[[builder addBoundaryConditional:elementId onTask:host condition:@"true"
 			                    interrupting:interrupting]
 				setCondition:condition forElement:elementId];
 		} else {
 			[self fail:context error:WFBpmnError(
-				@"%@: a boundary event needs a message, timer, signal, error, escalation, compensation or condition",
+				@"%@: a boundary event needs a message, timer, signal, error, escalation, compensation, cancel or condition",
 				elementId)];
 		}
 	} else if ([name isEqualToString:@"userTask"]) {
@@ -2019,16 +2458,19 @@ WFIgnoredElements(void)
 			[builder addBusinessRuleTask:elementId action:topic];
 		}
 	} else if ([name isEqualToString:@"receiveTask"]) {
-		if ([[self attr:@"instantiate" of:element] isEqualToString:@"true"]) {
-			[self fail:context error:WFBpmnError(
-				@"%@: a receive task cannot start a process; use a message start event", elementId)];
-			return NO;
-		}
 		NSString *messageName = [self messageNameOf:element id:elementId context:context];
 		if (messageName == nil) {
 			return NO;
 		}
 		[builder addReceiveTask:elementId message:messageName];
+		if ([[self attr:@"instantiate" of:element] isEqualToString:@"true"]) {
+			if (context.inEmbeddedSubProcess || context.inEventSubProcess) {
+				[self fail:context error:WFBpmnError(
+					@"%@: only a process's own receive task can instantiate it", elementId)];
+				return NO;
+			}
+			[builder setInstantiate:YES forElement:elementId];
+		}
 	} else if ([name isEqualToString:@"manualTask"]) {
 		[builder addManualTask:elementId];
 	} else if ([name isEqualToString:@"task"]) {
@@ -2052,16 +2494,26 @@ WFIgnoredElements(void)
 		[builder addEventBased:elementId];
 	} else if ([name isEqualToString:@"callActivity"]) {
 		return [self readCall:element id:elementId into:builder context:context];
-	} else if ([name isEqualToString:@"subProcess"]) {
-		BOOL triggered = [[self attr:@"triggeredByEvent" of:element] isEqualToString:@"true"];
+	} else if ([name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"]) {
+		/* A transaction's method (#Compensate, #Store, #Image) is not read:
+		 * it is always compensated. */
+		BOOL transaction = [name isEqualToString:@"transaction"];
+		BOOL triggered = !transaction && [[self attr:@"triggeredByEvent" of:element] isEqualToString:@"true"];
 		WFDefinitionBuilder *inner =
 			[WFDefinitionBuilder process:elementId
 			                        name:[self attr:@"name" of:element] ?: elementId];
+		inner.eventSubProcess = triggered;
 		BOOL outer = context.inEventSubProcess;
+		BOOL outerTransaction = context.inTransaction;
+		BOOL outerEmbedded = context.inEmbeddedSubProcess;
 		context.inEventSubProcess = triggered;
+		context.inTransaction = transaction;
+		context.inEmbeddedSubProcess = !triggered;
 		NSUInteger before = [context.problems count];
 		[self readScope:element into:inner context:context];
 		context.inEventSubProcess = outer;
+		context.inTransaction = outerTransaction;
+		context.inEmbeddedSubProcess = outerEmbedded;
 		/* What is wrong inside it is said of what it is about. */
 		WFProcessDefinition *scope = [context.problems count] == before
 			? [inner buildCollecting:context.problems unread:context.unread] : nil;
@@ -2070,7 +2522,16 @@ WFIgnoredElements(void)
 			[context.unread addObject:elementId];
 			return NO;
 		}
-		if (triggered) {
+		if (triggered && [scope startEvent].trigger == WFEventTriggerCompensation && !outerEmbedded) {
+			[self fail:context error:WFBpmnError(
+				@"%@: a compensation event subprocess can only be in a subprocess", elementId)];
+			return NO;
+		}
+		if (transaction) {
+			[builder addTransaction:elementId
+			                   name:[self attr:@"name" of:element] ?: elementId
+			                  inner:scope];
+		} else if (triggered) {
 			[builder addEventSubProcess:elementId
 			                       name:[self attr:@"name" of:element] ?: elementId
 			                      inner:scope];
@@ -2138,23 +2599,29 @@ WFIgnoredElements(void)
          context:(WFBpmnReadContext *)context
 {
 	NSUInteger reported = [context.problems count];
-	for (NSString *unsupported in @[ @"asyncBefore", @"asyncAfter", @"exclusive" ]) {
-		if ([self attr:unsupported namespace:WFCamundaNamespace of:loop] != nil) {
-			[self fail:context error:WFBpmnError(
-				@"%@: camunda:%@ on the multi-instance body is not supported yet; set it on the activity",
-				elementId, unsupported)];
-			return NO;
-		}
+	if ([self child:loop named:@"complexBehaviorDefinition"] != nil) {
+		[self fail:context error:WFBpmnError(@"%@: complexBehaviorDefinition is not supported", elementId)];
+		return NO;
 	}
-	for (NSString *unsupported in @[ @"loopDataInputRef", @"inputDataItem", @"loopDataOutputRef",
-	                                 @"outputDataItem", @"complexBehaviorDefinition" ]) {
-		if ([self child:loop named:unsupported] != nil) {
-			[self fail:context error:WFBpmnError(
-				@"%@: %@ is not supported; use camunda:collection and camunda:elementVariable",
-				elementId, unsupported)];
-			return NO;
-		}
+	/* BPMN's own form of the collection and the element variable, and the
+	 * only form of the output: loopDataInputRef names the collection, and
+	 * the data items name what an instance sees and gives. */
+	NSString *inputRef = [self trimmed:[[self child:loop named:@"loopDataInputRef"] stringValue]];
+	NSString *inputItem = [self dataItemName:[self child:loop named:@"inputDataItem"]];
+	NSString *outputRef = [self trimmed:[[self child:loop named:@"loopDataOutputRef"] stringValue]];
+	NSString *outputItem = [self dataItemName:[self child:loop named:@"outputDataItem"]];
+	NSString *collectionText = [self attr:@"collection" namespace:WFCamundaNamespace of:loop];
+	NSString *elementVariable = [self attr:@"elementVariable" namespace:WFCamundaNamespace of:loop];
+	if (([inputRef length] > 0 && collectionText != nil) || (inputItem != nil && elementVariable != nil)) {
+		[self fail:context error:WFBpmnError(
+			@"%@: give the collection and the element variable as camunda:collection and camunda:elementVariable or as loopDataInputRef and inputDataItem, not both",
+			elementId)];
+		return NO;
 	}
+	if ([inputRef length] > 0) {
+		collectionText = inputRef;
+	}
+	elementVariable = elementVariable ?: inputItem;
 	WFFeelExpression *cardinality = nil;
 	WFFeelExpression *collection = nil;
 	WFFeelExpression *completion = nil;
@@ -2165,7 +2632,6 @@ WFIgnoredElements(void)
 		                              what:[NSString stringWithFormat:@"%@: loop cardinality", elementId]
 		                           context:context];
 	}
-	NSString *collectionText = [self attr:@"collection" namespace:WFCamundaNamespace of:loop];
 	if (collectionText != nil) {
 		collection = [self expressionFrom:collectionText
 		                         language:nil
@@ -2183,13 +2649,61 @@ WFIgnoredElements(void)
 		return NO;
 	}
 	BOOL sequential = [[self attr:@"isSequential" of:loop] isEqualToString:@"true"];
+	NSString *exclusive = [self attr:@"exclusive" namespace:WFCamundaNamespace of:loop];
 	[builder setMultiInstance:[[WFMultiInstance alloc] initSequential:sequential
 		loopCardinality:cardinality
 		     collection:collection
-		elementVariable:[self attr:@"elementVariable" namespace:WFCamundaNamespace of:loop]
-		completionCondition:completion]
+		elementVariable:elementVariable
+		completionCondition:completion
+		outputCollection:[outputRef length] > 0 ? outputRef : nil
+		   outputElement:outputItem
+		     asyncBefore:[[self attr:@"asyncBefore" namespace:WFCamundaNamespace of:loop] isEqualToString:@"true"]
+		      asyncAfter:[[self attr:@"asyncAfter" namespace:WFCamundaNamespace of:loop] isEqualToString:@"true"]
+		       exclusive:exclusive == nil || [exclusive isEqualToString:@"true"]]
 	               forElement:elementId];
 	return YES;
+}
+
+/* standardLoopCharacteristics: testBefore, loopMaximum and the
+ * loopCondition. */
++ (BOOL)readStandardLoop:(NSXMLElement *)loop
+                      id:(NSString *)elementId
+                    into:(WFDefinitionBuilder *)builder
+                 context:(WFBpmnReadContext *)context
+{
+	NSString *maximumText = [self attr:@"loopMaximum" of:loop];
+	NSNumber *maximum = nil;
+	if (maximumText != nil) {
+		NSScanner *scanner = [NSScanner scannerWithString:maximumText];
+		NSInteger value = 0;
+		if (![scanner scanInteger:&value] || ![scanner isAtEnd] || value < 0) {
+			[self fail:context error:WFBpmnError(@"%@: the loop maximum %@ is not a whole number of zero or more",
+				elementId, maximumText)];
+			return NO;
+		}
+		maximum = [NSNumber numberWithInteger:value];
+	}
+	WFFeelExpression *condition = nil;
+	NSXMLElement *conditionElement = [self child:loop named:@"loopCondition"];
+	if (conditionElement != nil && [[self trimmed:[conditionElement stringValue]] length] > 0) {
+		condition = [self expressionFrom:[conditionElement stringValue]
+		                        language:[self attr:@"language" of:conditionElement]
+		                            what:[NSString stringWithFormat:@"%@: loop condition", elementId]
+		                         context:context];
+		if (condition == nil) {
+			return NO;
+		}
+	}
+	[builder setMultiInstance:[[WFStandardLoop alloc] initWithCondition:condition
+		testBefore:[[self attr:@"testBefore" of:loop] isEqualToString:@"true"] maximum:maximum]
+	               forElement:elementId];
+	return YES;
+}
+
+/* A data input or output's name, or else its id. */
++ (NSString *)dataItemName:(NSXMLElement *)item
+{
+	return [self attr:@"name" of:item] ?: [self attr:@"id" of:item];
 }
 
 + (void)readFlow:(NSXMLElement *)element
@@ -2217,6 +2731,19 @@ WFIgnoredElements(void)
 	NSString *label = [self attr:@"name" of:element];
 	if (label != nil) {
 		[builder setName:label forElement:flowId];
+	}
+	/* An edge names its flow by id: when flows in different scopes share
+	 * one, which edge is whose cannot be told. */
+	NSXMLElement *edge = [context.flowIds countForObject:flowId] == 1 ? [context.edges objectForKey:flowId] : nil;
+	NSMutableArray *waypoints = [NSMutableArray array];
+	for (NSXMLElement *waypoint in [self children:edge of:WFBpmnDINodesNamespace]) {
+		if ([[waypoint localName] isEqualToString:@"waypoint"]) {
+			[waypoints addObject:[NSValue valueWithPoint:NSMakePoint(
+				[[self attr:@"x" of:waypoint] doubleValue], [[self attr:@"y" of:waypoint] doubleValue])]];
+		}
+	}
+	if ([waypoints count] >= 2) {
+		[builder setWaypoints:waypoints forFlow:flowId];
 	}
 }
 

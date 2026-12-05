@@ -24,14 +24,19 @@
 
 @interface WFSequenceFlow (WFBuilderAccess)
 - (void)addListener:(WFListener *)listener;
+- (void)setName:(NSString *)name;
+- (void)setWaypoints:(NSArray<NSValue *> *)waypoints;
 @end
 
 @interface WFTask (WFBuilderAccess)
+- (void)setInstantiate:(BOOL)instantiate;
 - (void)setDelegate:(WFDelegateReference *)delegate;
 - (void)addTaskListener:(WFListener *)listener;
 - (void)setDecisionRef:(NSString *)decisionRef;
 - (void)setDecisionBinding:(WFCalledElementBinding)binding;
 - (void)setDecisionVersion:(NSInteger)version;
+- (void)setDecisionRefExpression:(WFFeelExpression *)expression;
+- (void)setDecisionVersionTag:(NSString *)versionTag;
 - (void)setResultVariable:(NSString *)resultVariable;
 - (void)setMapDecisionResult:(WFDecisionResultMapping)mapping;
 - (void)setAssigneeExpression:(WFFeelExpression *)expression;
@@ -43,6 +48,8 @@
 @end
 
 @interface WFEvent (WFBuilderAccess)
+- (void)setElementId:(NSString *)elementId;
+- (void)wf_setParts:(NSArray<WFEvent *> *)parts parallel:(BOOL)parallel;
 - (void)setInterrupting:(BOOL)interrupting;
 - (void)setTimer:(WFTimer *)timer;
 - (void)setCodeVariable:(NSString *)name;
@@ -52,11 +59,15 @@
 
 @interface WFSubProcess (WFBuilderAccess)
 - (void)setTriggeredByEvent:(BOOL)triggeredByEvent;
+- (void)setTransaction:(BOOL)transaction;
 @end
 
 @interface WFCallActivity (WFBuilderAccess)
 - (void)setBinding:(WFCalledElementBinding)binding;
 - (void)setCalledElementVersion:(NSInteger)version;
+- (void)setCalledElementVersionTag:(NSString *)versionTag;
+- (void)setCalledElementExpression:(WFFeelExpression *)expression;
+- (void)setVariableMapping:(WFDelegateReference *)delegate;
 - (void)addInput:(WFVariableMapping *)mapping;
 - (void)addOutput:(WFVariableMapping *)mapping;
 @end
@@ -68,6 +79,8 @@
 @property (nonatomic, readwrite, copy) NSString *resourceName;
 @property (nonatomic, readwrite, strong) NSNumber *defaultTaskPriority;
 @property (nonatomic, readwrite, strong) NSNumber *historyTimeToLive;
+@property (nonatomic, readwrite, copy) NSString *versionTag;
+@property (nonatomic, readwrite, copy) NSArray<NSString *> *dataObjects;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterUsers;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterGroups;
 @property (nonatomic, readwrite, copy) NSArray<WFListener *> *executionListeners;
@@ -143,6 +156,8 @@
 	copy.resourceName = resourceName;
 	copy.defaultTaskPriority = self.defaultTaskPriority;
 	copy.historyTimeToLive = self.historyTimeToLive;
+	copy.versionTag = self.versionTag;
+	copy.dataObjects = self.dataObjects;
 	copy.candidateStarterUsers = self.candidateStarterUsers;
 	copy.candidateStarterGroups = self.candidateStarterGroups;
 	copy.executionListeners = self.executionListeners;
@@ -174,6 +189,16 @@
 		if ([node isKindOfClass:[WFEvent class]]
 		    && [(WFEvent *)node kind] == WFEventKindStart) {
 			return (WFEvent *)node;
+		}
+	}
+	return nil;
+}
+
+- (WFTask *)instantiatingTask
+{
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node isInstantiate]) {
+			return (WFTask *)node;
 		}
 	}
 	return nil;
@@ -238,6 +263,8 @@
 @property (nonatomic, copy) NSString *processName;
 @property (nonatomic, strong) NSNumber *processTaskPriority;
 @property (nonatomic, strong) NSNumber *processTimeToLive;
+@property (nonatomic, copy) NSString *tagOfProcess;
+@property (nonatomic, strong) NSMutableArray<NSString *> *scopeDataObjects;
 @property (nonatomic, copy) NSArray<NSString *> *starterUsers;
 @property (nonatomic, copy) NSArray<NSString *> *starterGroups;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *processListeners;
@@ -554,13 +581,74 @@
 	if ([task isKindOfClass:[WFTask class]]) {
 		[task setDecisionBinding:binding];
 		[task setDecisionVersion:binding == WFCalledElementBindingVersion ? version : 0];
+		[task setDecisionVersionTag:nil];
 	}
+	return self;
+}
+
+- (instancetype)setDecisionVersionTag:(NSString *)versionTag forElement:(NSString *)elementId
+{
+	WFTask *task = (WFTask *)[self.nodes objectForKey:elementId];
+	if ([task isKindOfClass:[WFTask class]]) {
+		[task setDecisionBinding:WFCalledElementBindingVersionTag];
+		[task setDecisionVersion:0];
+		[task setDecisionVersionTag:versionTag];
+	}
+	return self;
+}
+
+- (instancetype)addBusinessRuleTask:(NSString *)elementId
+                 decisionExpression:(WFFeelExpression *)decisionRef
+                     resultVariable:(NSString *)resultVariable
+                            mapping:(WFDecisionResultMapping)mapping
+{
+	[self addBusinessRuleTask:elementId decision:nil resultVariable:resultVariable mapping:mapping];
+	[(WFTask *)[self.nodes objectForKey:elementId] setDecisionRefExpression:decisionRef];
 	return self;
 }
 
 - (instancetype)addReceiveTask:(NSString *)elementId message:(NSString *)messageName
 {
 	return [self addTask:elementId kind:WFTaskKindReceive actionKey:messageName];
+}
+
+- (instancetype)combineEvents:(NSArray<NSString *> *)partIds
+                      asEvent:(NSString *)elementId
+                     parallel:(BOOL)parallel
+{
+	NSMutableArray *parts = [NSMutableArray array];
+	for (NSString *partId in partIds) {
+		WFFlowNode *part = [self.nodes objectForKey:partId];
+		if ([part isKindOfClass:[WFEvent class]]) {
+			[parts addObject:part];
+			[self.nodes removeObjectForKey:partId];
+		}
+	}
+	WFEvent *first = [parts firstObject];
+	WFEvent *event = [[WFEvent alloc] initWithElementId:elementId
+	                                               name:elementId
+	                                               kind:first.kind
+	                                            trigger:WFEventTriggerMultiple
+	                                        messageName:nil
+	                                              timer:nil
+	                                       attachedToId:first.attachedToId
+	                                           errorRef:nil
+	                                       interrupting:first == nil || first.isInterrupting];
+	for (WFEvent *part in parts) {
+		/* Its subscriptions and jobs are the event's. */
+		[part setElementId:elementId];
+	}
+	[event wf_setParts:parts parallel:parallel];
+	return [self addNode:event];
+}
+
+- (instancetype)setInstantiate:(BOOL)instantiate forElement:(NSString *)elementId
+{
+	WFFlowNode *node = [self.nodes objectForKey:elementId];
+	if ([node isKindOfClass:[WFTask class]]) {
+		[(WFTask *)node setInstantiate:instantiate];
+	}
+	return self;
 }
 
 - (instancetype)addManualTask:(NSString *)elementId
@@ -681,6 +769,29 @@
 	return [self addNode:node];
 }
 
+- (instancetype)addTransaction:(NSString *)elementId
+                          name:(NSString *)name
+                         inner:(WFProcessDefinition *)inner
+{
+	WFSubProcess *node = [[WFSubProcess alloc] initWithElementId:elementId
+	                                                        name:name
+	                                            innerDefinition:inner];
+	[node setTransaction:YES];
+	return [self addNode:node];
+}
+
+- (instancetype)addCancelEnd:(NSString *)elementId
+{
+	return [self addEvent:elementId kind:WFEventKindEnd trigger:WFEventTriggerCancel
+	          messageName:nil timer:nil attachedToId:nil errorRef:nil interrupting:YES];
+}
+
+- (instancetype)addBoundaryCancel:(NSString *)elementId onTask:(NSString *)transactionId
+{
+	return [self addEvent:elementId kind:WFEventKindBoundary trigger:WFEventTriggerCancel
+	          messageName:nil timer:nil attachedToId:transactionId errorRef:nil interrupting:YES];
+}
+
 - (instancetype)addCallActivity:(NSString *)elementId
                   calledElement:(NSString *)processKey
 {
@@ -703,6 +814,30 @@
 	WFCallActivity *node = [self callActivity:elementId];
 	[node setBinding:binding];
 	[node setCalledElementVersion:binding == WFCalledElementBindingVersion ? version : 0];
+	[node setCalledElementVersionTag:nil];
+	return self;
+}
+
+- (instancetype)addCallActivity:(NSString *)elementId
+        calledElementExpression:(WFFeelExpression *)processKey
+{
+	[self addCallActivity:elementId calledElement:nil];
+	[[self callActivity:elementId] setCalledElementExpression:processKey];
+	return self;
+}
+
+- (instancetype)setVersionTag:(NSString *)versionTag forElement:(NSString *)elementId
+{
+	WFCallActivity *node = [self callActivity:elementId];
+	[node setBinding:WFCalledElementBindingVersionTag];
+	[node setCalledElementVersion:0];
+	[node setCalledElementVersionTag:versionTag];
+	return self;
+}
+
+- (instancetype)setVariableMapping:(WFDelegateReference *)delegate forElement:(NSString *)elementId
+{
+	[[self callActivity:elementId] setVariableMapping:delegate];
 	return self;
 }
 
@@ -875,6 +1010,12 @@
 	          messageName:activityId timer:nil attachedToId:nil errorRef:nil interrupting:YES];
 }
 
+- (instancetype)addCompensationStart:(NSString *)elementId
+{
+	return [self addEvent:elementId kind:WFEventKindStart trigger:WFEventTriggerCompensation
+	          messageName:nil timer:nil attachedToId:nil errorRef:nil interrupting:YES];
+}
+
 - (instancetype)addCompensationEnd:(NSString *)elementId activity:(NSString *)activityId
 {
 	return [self addEvent:elementId kind:WFEventKindEnd trigger:WFEventTriggerCompensation
@@ -1016,6 +1157,23 @@
 	return self;
 }
 
+- (instancetype)addDataObject:(NSString *)name
+{
+	if (self.scopeDataObjects == nil) {
+		self.scopeDataObjects = [NSMutableArray array];
+	}
+	if (name != nil && ![self.scopeDataObjects containsObject:name]) {
+		[self.scopeDataObjects addObject:name];
+	}
+	return self;
+}
+
+- (instancetype)setProcessVersionTag:(NSString *)versionTag
+{
+	self.tagOfProcess = versionTag;
+	return self;
+}
+
 - (instancetype)setCandidateStarterUsers:(NSArray<NSString *> *)users groups:(NSArray<NSString *> *)groups
 {
 	self.starterUsers = users;
@@ -1030,17 +1188,8 @@
 		[node setName:name];
 		return self;
 	}
-	WFSequenceFlow *flow = [self.flows objectForKey:elementId];
-	if (flow != nil) {
-		WFSequenceFlow *named =
-			[[WFSequenceFlow alloc] initWithElementId:flow.elementId
-			                                     name:name
-			                                 sourceId:flow.sourceId
-			                                 targetId:flow.targetId
-			                                condition:flow.condition
-			                              defaultFlow:flow.isDefaultFlow];
-		[self.flows setObject:named forKey:elementId];
-	}
+	/* In place: the flow keeps the listeners it was given. */
+	[[self.flows objectForKey:elementId] setName:name];
 	return self;
 }
 
@@ -1055,6 +1204,12 @@
 	node.boundsY = y;
 	node.boundsWidth = width;
 	node.boundsHeight = height;
+	return self;
+}
+
+- (instancetype)setWaypoints:(NSArray<NSValue *> *)waypoints forFlow:(NSString *)flowId
+{
+	[[self.flows objectForKey:flowId] setWaypoints:waypoints];
 	return self;
 }
 
@@ -1154,9 +1309,13 @@
 
 - (BOOL)validateCall:(WFCallActivity *)call error:(NSError **)error
 {
-	if ([call.calledElement length] == 0) {
+	if ([call.calledElement length] == 0 && call.calledElementExpression == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a call activity needs the key of the process it calls", call.elementId]];
+	}
+	if (call.binding == WFCalledElementBindingVersionTag && [call.calledElementVersionTag length] == 0) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: the versionTag binding needs a version tag", call.elementId]];
 	}
 	if (call.binding == WFCalledElementBindingVersion && call.calledElementVersion < 1) {
 		return [self fail:error message:[NSString stringWithFormat:
@@ -1170,7 +1329,8 @@
 					@"%@: the business key can only be passed in", call.elementId]];
 			}
 			if (!mapping.isBusinessKey && !mapping.isAllVariables
-			    && ([mapping.source length] == 0 || [mapping.target length] == 0)) {
+			    && (([mapping.source length] == 0 && mapping.sourceExpression == nil)
+			        || [mapping.target length] == 0)) {
 				return [self fail:error message:[NSString stringWithFormat:
 					@"%@: a variable mapping needs a source and a target", call.elementId]];
 			}
@@ -1185,12 +1345,59 @@
 - (BOOL)validateSubProcess:(WFSubProcess *)node error:(NSError **)error
 {
 	WFEvent *start = [node.innerDefinition startEvent];
+	BOOL cancels = NO;
+	for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
+		if ([inner isKindOfClass:[WFEvent class]] && [(WFEvent *)inner kind] == WFEventKindEnd
+		    && [(WFEvent *)inner trigger] == WFEventTriggerCancel) {
+			cancels = YES;
+		}
+	}
+	if (cancels && !node.isTransaction) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a cancel end event can only be in a transaction", node.elementId]];
+	}
+	if (cancels && [[self cancelBoundariesOn:node.elementId] count] == 0) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a transaction with a cancel end event needs a cancel boundary event", node.elementId]];
+	}
 	if (!node.isTriggeredByEvent) {
-		if (start.trigger != WFEventTriggerNone) {
+		if (start == nil || start.trigger != WFEventTriggerNone) {
 			return [self fail:error message:[NSString stringWithFormat:
 				@"%@: an embedded subprocess starts from a none start event", node.elementId]];
 		}
+		NSUInteger handlers = 0;
+		for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
+			if ([inner isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)inner isTriggeredByEvent]
+			    && [[(WFSubProcess *)inner innerDefinition] startEvent].trigger == WFEventTriggerCompensation) {
+				handlers += 1;
+			}
+		}
+		if (handlers > 1) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a subprocess has at most one compensation event subprocess", node.elementId]];
+		}
+		if (handlers == 1) {
+			for (WFFlowNode *other in [self.nodes allValues]) {
+				WFEvent *event = [other isKindOfClass:[WFEvent class]] ? (WFEvent *)other : nil;
+				if (event.kind == WFEventKindBoundary && event.trigger == WFEventTriggerCompensation
+				    && [event.attachedToId isEqualToString:node.elementId]) {
+					return [self fail:error message:[NSString stringWithFormat:
+						@"%@: a subprocess is compensated by its compensation event subprocess or by a compensation boundary event, not both",
+						node.elementId]];
+				}
+			}
+		}
 		return YES;
+	}
+	/* Its compensation throws compensate this scope's activities, or its
+	 * own. */
+	for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
+		NSString *target = [inner isKindOfClass:[WFEvent class]]
+			&& [(WFEvent *)inner trigger] == WFEventTriggerCompensation ? [(WFEvent *)inner activityRef] : nil;
+		if (target != nil && [node.innerDefinition nodeWithId:target] == nil && [self.nodes objectForKey:target] == nil) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@ compensates %@, which is not in its scope", inner.elementId, target]];
+		}
 	}
 	if ([node.incomingFlowIds count] > 0 || [node.outgoingFlowIds count] > 0) {
 		return [self fail:error message:[NSString stringWithFormat:
@@ -1202,16 +1409,34 @@
 	}
 	if (start.trigger != WFEventTriggerMessage && start.trigger != WFEventTriggerTimer
 	    && start.trigger != WFEventTriggerSignal && start.trigger != WFEventTriggerError
-	    && start.trigger != WFEventTriggerEscalation && start.trigger != WFEventTriggerConditional) {
+	    && start.trigger != WFEventTriggerEscalation && start.trigger != WFEventTriggerConditional
+	    && start.trigger != WFEventTriggerCompensation) {
 		return [self fail:error message:[NSString stringWithFormat:
-			@"%@: an event subprocess starts from a message, timer, signal, error, escalation or conditional start event",
+			@"%@: an event subprocess starts from a message, timer, signal, error, escalation, conditional or compensation start event",
 			node.elementId]];
+	}
+	if (start.trigger == WFEventTriggerCompensation && !start.isInterrupting) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a compensation start event always interrupts", node.elementId]];
 	}
 	if (start.trigger == WFEventTriggerError && !start.isInterrupting) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: an error start event always interrupts", node.elementId]];
 	}
 	return YES;
+}
+
+- (NSArray<WFEvent *> *)cancelBoundariesOn:(NSString *)activityId
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		WFEvent *event = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
+		if (event.kind == WFEventKindBoundary && event.trigger == WFEventTriggerCancel
+		    && [event.attachedToId isEqualToString:activityId]) {
+			[found addObject:event];
+		}
+	}
+	return found;
 }
 
 - (BOOL)validateMultiInstance:(WFFlowNode *)node error:(NSError **)error
@@ -1223,6 +1448,18 @@
 			@"%@: only tasks, subprocesses and call activities can be multi-instance",
 			node.elementId]];
 	}
+	if ([loop isKindOfClass:[WFStandardLoop class]]) {
+		WFStandardLoop *standard = (WFStandardLoop *)loop;
+		if (standard.loopCondition == nil && standard.loopMaximum == nil) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a standard loop needs a loop condition or a loop maximum, or it never ends", node.elementId]];
+		}
+		if (standard.loopMaximum != nil && [standard.loopMaximum integerValue] < 0) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a loop maximum is a whole number of zero or more", node.elementId]];
+		}
+		return YES;
+	}
 	if ((loop.loopCardinality == nil) == (loop.collection == nil)) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a multi-instance activity needs a loop cardinality or a collection, not both",
@@ -1231,6 +1468,10 @@
 	if (loop.elementVariable != nil && loop.collection == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: an element variable needs a collection", node.elementId]];
+	}
+	if ((loop.outputCollection == nil) != (loop.outputElement == nil)) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: an output collection and an output element go together", node.elementId]];
 	}
 	return YES;
 }
@@ -1241,6 +1482,9 @@
 	NSUInteger ends = 0;
 
 	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node isInstantiate]) {
+			starts += 1;
+		}
 		if ([node isKindOfClass:[WFEvent class]]) {
 			WFEvent *event = (WFEvent *)node;
 			if (event.kind == WFEventKindStart) {
@@ -1254,7 +1498,8 @@
 	/* With elements unread, how many starts and ends there are is not known. */
 	if ([self.unread count] == 0) {
 		if (starts != 1) {
-			valid = [self fail:error message:@"definition needs exactly one start event"];
+			valid = [self fail:error message:
+				@"definition needs exactly one start event, or one receive task that instantiates it in its place"];
 		}
 		if (ends < 1) {
 			valid = [self fail:error message:@"definition needs at least one end event"];
@@ -1312,6 +1557,39 @@
 	return valid;
 }
 
+/* A multiple event: catching, of message, signal and timer parts --
+ * parallel ones on an intermediate catch or an interrupting boundary;
+ * throwing, of message and signal parts. Start events are not. */
+- (BOOL)validateMultiple:(WFEvent *)event error:(NSError **)error
+{
+	BOOL catching = event.kind == WFEventKindIntermediateCatch || event.kind == WFEventKindBoundary;
+	BOOL throwing = event.kind == WFEventKindIntermediateThrow || event.kind == WFEventKindEnd;
+	if (!catching && !throwing) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: multiple start events are not supported", event.elementId]];
+	}
+	if ([event.parts count] < 2) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a multiple event has two event definitions or more", event.elementId]];
+	}
+	if (event.isParallelMultiple && (throwing || (event.kind == WFEventKindBoundary && !event.isInterrupting))) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: parallel multiple is for a catch event or an interrupting boundary event", event.elementId]];
+	}
+	for (WFEvent *part in event.parts) {
+		BOOL allowed = part.trigger == WFEventTriggerMessage || part.trigger == WFEventTriggerSignal
+			|| (catching && part.trigger == WFEventTriggerTimer);
+		if (!allowed || part.kind != event.kind
+		    || (event.kind == WFEventKindBoundary && (![part.attachedToId isEqualToString:event.attachedToId]
+		                                              || part.isInterrupting != event.isInterrupting))) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a multiple event %@ messages, signals%@", event.elementId,
+				catching ? @"catches" : @"throws", catching ? @" and timers" : @""]];
+		}
+	}
+	return YES;
+}
+
 - (BOOL)validateNode:(WFFlowNode *)node linkCatches:(NSDictionary *)linkCatches error:(NSError **)error
 {
 	WFEvent *event = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
@@ -1330,6 +1608,9 @@
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a conditional event needs its condition", node.elementId]];
 	}
+	if (event.trigger == WFEventTriggerMultiple && ![self validateMultiple:event error:error]) {
+		return NO;
+	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node delegate] != nil
 	    && [(WFTask *)node kind] != WFTaskKindService && [(WFTask *)node kind] != WFTaskKindSend
 	    && [(WFTask *)node kind] != WFTaskKindBusinessRule) {
@@ -1337,7 +1618,8 @@
 			@"%@: only service, send and business rule tasks run a delegate", node.elementId]];
 	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindBusinessRule
-	    && [[(WFTask *)node decisionRef] length] == 0 && [[(WFTask *)node actionKey] length] == 0
+	    && [[(WFTask *)node decisionRef] length] == 0 && [(WFTask *)node decisionRefExpression] == nil
+	    && [[(WFTask *)node actionKey] length] == 0
 	    && [(WFTask *)node delegate] == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a business rule task needs a decision or an external task's topic", node.elementId]];
@@ -1347,13 +1629,25 @@
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a decision bound by version needs the version", node.elementId]];
 	}
+	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node decisionBinding] == WFCalledElementBindingVersionTag
+	    && [[(WFTask *)node decisionVersionTag] length] == 0) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a decision bound by versionTag needs the version tag", node.elementId]];
+	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindReceive
 	    && [[(WFTask *)node messageName] length] == 0) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a receive task needs its message", node.elementId]];
 	}
-	BOOL isStart = [node isKindOfClass:[WFEvent class]]
-		&& [(WFEvent *)node kind] == WFEventKindStart;
+	BOOL instantiates = [node isKindOfClass:[WFTask class]] && [(WFTask *)node isInstantiate];
+	if (instantiates && ([(WFTask *)node kind] != WFTaskKindReceive || [node.incomingFlowIds count] > 0
+	                     || node.multiInstance != nil || node.isForCompensation || node.isAsyncBefore)) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a receive task that instantiates its process has no incoming flow, loop, asyncBefore or compensation",
+			node.elementId]];
+	}
+	BOOL isStart = ([node isKindOfClass:[WFEvent class]]
+		&& [(WFEvent *)node kind] == WFEventKindStart) || instantiates;
 	BOOL isEnd = [node isKindOfClass:[WFEvent class]]
 		&& [(WFEvent *)node kind] == WFEventKindEnd;
 	BOOL isBoundary = [node isKindOfClass:[WFEvent class]]
@@ -1415,6 +1709,17 @@
 					@"%@: a boundary event needs a task, subprocess or call activity host",
 					node.elementId]];
 		}
+		if (boundary.trigger == WFEventTriggerCancel
+		    && (![host isKindOfClass:[WFSubProcess class]] || ![(WFSubProcess *)host isTransaction])) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"cancel boundary %@ can only be on a transaction", node.elementId]];
+		}
+		if (boundary.trigger == WFEventTriggerCancel
+		    && (!boundary.isInterrupting || [[self cancelBoundariesOn:host.elementId] count] > 1)) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"cancel boundary %@ always interrupts, and is the only one on %@", node.elementId,
+				host.elementId]];
+		}
 		if (boundary.trigger == WFEventTriggerCompensation) {
 			/* Its handler hangs off an association, not a flow. */
 			WFFlowNode *handler = [self.nodes objectForKey:boundary.compensationHandlerId];
@@ -1443,7 +1748,9 @@
 
 	if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node trigger] == WFEventTriggerCompensation) {
 		NSString *target = [(WFEvent *)node activityRef];
-		if (target != nil && [self.nodes objectForKey:target] == nil) {
+		if (target != nil && [self.nodes objectForKey:target] == nil
+		    /* an event subprocess's may name its parent's: validateSubProcess: */
+		    && !self.eventSubProcess) {
 			return [self fail:error message:[NSString stringWithFormat:
 				@"%@: it compensates %@, which is not in its scope", node.elementId, target]];
 		}
@@ -1517,6 +1824,8 @@
 		                                     flowOrder:self.flowOrder];
 	definition.defaultTaskPriority = self.processTaskPriority;
 	definition.historyTimeToLive = self.processTimeToLive;
+	definition.versionTag = self.tagOfProcess;
+	definition.dataObjects = self.scopeDataObjects ?: @[];
 	definition.candidateStarterUsers = self.starterUsers ?: @[];
 	definition.candidateStarterGroups = self.starterGroups ?: @[];
 	definition.executionListeners = self.processListeners ?: @[];
