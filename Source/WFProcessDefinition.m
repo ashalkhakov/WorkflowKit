@@ -1715,8 +1715,21 @@
 	if (([node.inputParameters count] > 0 || [node.outputParameters count] > 0)
 	    && ![node isKindOfClass:[WFTask class]] && ![node isKindOfClass:[WFSubProcess class]]
 	    && ![node isKindOfClass:[WFCallActivity class]]) {
-		return [self fail:error message:[NSString stringWithFormat:
-			@"%@: only tasks, subprocesses and call activities map inputs and outputs", node.elementId]];
+		/* An event's data: a message, signal, timer or conditional catch
+		 * event's outputs, from what fired it; a message or signal throw
+		 * event's inputs, what it carries. */
+		WFEvent *event = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
+		BOOL fired = event.trigger == WFEventTriggerMessage || event.trigger == WFEventTriggerSignal
+			|| event.trigger == WFEventTriggerMultiple;
+		BOOL catching = (event.kind == WFEventKindStart || event.kind == WFEventKindIntermediateCatch
+		                 || event.kind == WFEventKindBoundary)
+			&& (fired || event.trigger == WFEventTriggerTimer || event.trigger == WFEventTriggerConditional);
+		BOOL carrying = (event.kind == WFEventKindIntermediateThrow || event.kind == WFEventKindEnd) && fired;
+		if (!(catching && [node.inputParameters count] == 0) && !(carrying && [node.outputParameters count] == 0)) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: only tasks, subprocesses and call activities map inputs and outputs; of events, a message, signal, timer or conditional catch event its outputs, and a message or signal throw event its inputs",
+				node.elementId]];
+		}
 	}
 	if ([node isKindOfClass:[WFSubProcess class]] && ![self validateSubProcess:(WFSubProcess *)node error:error]) {
 		return NO;

@@ -1436,6 +1436,18 @@ WKDSectionsFor(WKDEditor *editor, NSString *elementId)
 				@[ WKDBusinessKeyField(), WKDFormFields() ]])];
 		}
 	}
+	if (kind == WKDShapeEvent) {
+		/* An event's data: a catch event's outputs, from what fired it;
+		 * a message or signal throw's inputs, what it carries. */
+		NSString *definition = WKDDefinitionOf(element);
+		BOOL fired = [@[ @"messageEventDefinition", @"signalEventDefinition" ] containsObject:definition ?: @""];
+		BOOL catching = [@[ @"startEvent", @"intermediateCatchEvent", @"boundaryEvent" ] containsObject:type]
+			&& (fired || [@[ @"timerEventDefinition", @"conditionalEventDefinition" ] containsObject:definition ?: @""]);
+		BOOL throwing = [@[ @"intermediateThrowEvent", @"endEvent" ] containsObject:type] && fired;
+		if (catching || throwing) {
+			[sections addObject:WKDMakeSection(@"Input/Output", @[ WKDParameters(throwing) ])];
+		}
+	}
 	if (kind == WKDShapeActivity) {
 		[sections addObject:WKDMakeSection(@"Input/Output", @[ WKDParameters(YES), WKDParameters(NO) ])];
 		[sections addObject:WKDMakeSection(@"Loop", WKDLoopProperties(element))];

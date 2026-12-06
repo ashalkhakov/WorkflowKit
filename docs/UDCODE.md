@@ -215,7 +215,9 @@ writes when used. Each write is one change of the text.
 What an element has a list of is a table, a row an entry:
 
 - **Input/Output** (tasks, subprocesses, call activities): input and
-  output parameters, a variable and its value. A value written as a
+  output parameters, a variable and its value; on a message, signal,
+  timer or conditional catch event its outputs, and on a message or
+  signal throw event its inputs. A value written as a
   `camunda:list` or `camunda:map` shows as the FEEL it means, and stays a
   list or map unless it is edited.
 - **Listeners** (every node, flow and the process; task listeners on user

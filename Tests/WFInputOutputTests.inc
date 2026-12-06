@@ -287,9 +287,93 @@ WFDataDocument(NSString *extra)
 	}
 	NSError *error = nil;
 	NSString *event = [WFDataDocument(@"") stringByReplacingOccurrencesOfString:@"<bpmn:startEvent id=\"start\"/>"
-		withString:@"<bpmn:startEvent id=\"start\"><bpmn:dataOutput id=\"O_s\"/><bpmn:dataOutputAssociation>"
-		           @"<bpmn:sourceRef>O_s</bpmn:sourceRef><bpmn:targetRef>R_order</bpmn:targetRef>"
-		           @"</bpmn:dataOutputAssociation></bpmn:startEvent>"];
+		withString:@"<bpmn:startEvent id=\"start\"><bpmn:dataInput id=\"I_s\"/><bpmn:dataInputAssociation>"
+		           @"<bpmn:sourceRef>R_order</bpmn:sourceRef><bpmn:targetRef>I_s</bpmn:targetRef>"
+		           @"</bpmn:dataInputAssociation></bpmn:startEvent>"];
 	XCTAssertNil([WFBpmnReader definitionFromXMLString:event error:&error]);
-	XCTAssertTrue([[error localizedDescription] rangeOfString:@"activities only"].location != NSNotFound, @"%@", error);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"a catch event has data output associations"].location
+		!= NSNotFound, @"%@", error);
+	NSString *none = [WFDataDocument(@"") stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"end\"/>"
+		withString:@"<bpmn:endEvent id=\"end\"><bpmn:dataInput id=\"I_e\"/><bpmn:dataInputAssociation>"
+		           @"<bpmn:sourceRef>R_order</bpmn:sourceRef><bpmn:targetRef>I_e</bpmn:targetRef>"
+		           @"</bpmn:dataInputAssociation></bpmn:endEvent>"];
+	XCTAssertNotEqualObjects(none, WFDataDocument(@""));
+	XCTAssertNil([WFBpmnReader definitionFromXMLString:none error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"a message or signal throw event its inputs"].location
+		!= NSNotFound, @"%@", error);
+}
+
+/* An order process whose events carry data: the message start's data
+ * output amount goes to the data object total; the signal catch's carrier
+ * to shipment; the message throw's data input sum, total + 1, is what its
+ * message carries. What else came is not set. */
+static NSString *
+WFEventDataDocument(void)
+{
+	return
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">"
+		 @"<bpmn:message id=\"M\" name=\"order\"/><bpmn:message id=\"N\" name=\"notify\"/>"
+		 @"<bpmn:signal id=\"S\" name=\"shipped\"/>"
+		 @"<bpmn:process id=\"orderData\" isExecutable=\"true\">"
+		 @"<bpmn:dataObject id=\"DO_total\" name=\"total\"/><bpmn:dataObject id=\"DO_ship\" name=\"shipment\"/>"
+		 @"<bpmn:dataObjectReference id=\"R_total\" dataObjectRef=\"DO_total\"/>"
+		 @"<bpmn:dataObjectReference id=\"R_ship\" dataObjectRef=\"DO_ship\"/>"
+		 @"<bpmn:startEvent id=\"start\"><bpmn:dataOutput id=\"O_amount\" name=\"amount\"/>"
+		 @"<bpmn:dataOutputAssociation><bpmn:sourceRef>O_amount</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>R_total</bpmn:targetRef></bpmn:dataOutputAssociation>"
+		 @"<bpmn:messageEventDefinition messageRef=\"M\"/></bpmn:startEvent>"
+		 @"<bpmn:intermediateCatchEvent id=\"wait\"><bpmn:dataOutput id=\"O_carrier\" name=\"carrier\"/>"
+		 @"<bpmn:dataOutputAssociation><bpmn:sourceRef>O_carrier</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>R_ship</bpmn:targetRef></bpmn:dataOutputAssociation>"
+		 @"<bpmn:signalEventDefinition signalRef=\"S\"/></bpmn:intermediateCatchEvent>"
+		 @"<bpmn:intermediateThrowEvent id=\"tell\"><bpmn:dataInput id=\"I_sum\" name=\"sum\"/>"
+		 @"<bpmn:dataInputAssociation><bpmn:sourceRef>R_total</bpmn:sourceRef><bpmn:targetRef>I_sum</bpmn:targetRef>"
+		 @"<bpmn:transformation>total + 1</bpmn:transformation></bpmn:dataInputAssociation>"
+		 @"<bpmn:messageEventDefinition messageRef=\"N\"/></bpmn:intermediateThrowEvent>"
+		 @"<bpmn:userTask id=\"look\" camunda:assignee=\"ann\" xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\"/>"
+		 @"<bpmn:endEvent id=\"end\"/>"
+		 @"<bpmn:sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"wait\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"wait\" targetRef=\"tell\"/>"
+		 @"<bpmn:sequenceFlow id=\"f3\" sourceRef=\"tell\" targetRef=\"look\"/>"
+		 @"<bpmn:sequenceFlow id=\"f4\" sourceRef=\"look\" targetRef=\"end\"/>"
+		 @"</bpmn:process></bpmn:definitions>";
+}
+
+- (void)testEventsCarryDataByTheirAssociations
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	WFMessageRecorder *recorder = [[WFMessageRecorder alloc] init];
+	engine.delegate = recorder;
+	XCTAssertTrue([engine openWithError:&error], @"%@", error);
+	XCTAssertNotNil([engine.repositoryService
+		deployResources:@{ @"order.bpmn": [WFEventDataDocument() dataUsingEncoding:NSUTF8StringEncoding] }
+		           name:@"order" filterDuplicates:NO error:&error], @"%@", error);
+	NSArray *started = [engine.runtimeService correlateMessageToAll:@"order" businessKey:@"o1" correlationKeys:nil
+	                                                      variables:@{ @"amount": @5, @"junk": @1 } error:&error];
+	XCTAssertEqual([started count], (NSUInteger)1, @"%@", error);
+	NSString *pid = [started firstObject];
+	NSDictionary *variables = [engine.runtimeService variablesForProcessInstance:pid error:&error];
+	XCTAssertEqualObjects(variables, (@{ @"total": @5, @"shipment": [NSNull null] }),
+		@"only what the start's association gave");
+	XCTAssertTrue([engine.runtimeService signal:@"shipped" variables:@{ @"carrier": @"ups" } error:&error], @"%@", error);
+	[engine waitUntilSettled:pid timeout:10.0];
+	variables = [engine.runtimeService variablesForProcessInstance:pid error:&error];
+	XCTAssertEqualObjects([variables objectForKey:@"shipment"], @"ups");
+	XCTAssertNil([variables objectForKey:@"carrier"]);
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
+	while ([deadline timeIntervalSinceNow] > 0 && [[recorder messages] count] == 0) {
+		[NSThread sleepForTimeInterval:0.02];
+	}
+	XCTAssertEqualObjects([recorder messages], @[ @"notify" ]);
+	XCTAssertEqualObjects([[recorder variables] firstObject], (@{ @"sum": @6 }), @"its data input, not every variable");
+
+	/* Written as camunda:inputOutput, and read back the same. */
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:WFEventDataDocument() error:&error];
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	XCTAssertEqualObjects([[[again nodeWithId:@"start"] outputParameters] valueForKey:@"name"], @[ @"total" ]);
+	XCTAssertEqualObjects([[[again nodeWithId:@"wait"] outputParameters] valueForKey:@"name"], @[ @"shipment" ]);
+	XCTAssertEqualObjects([[[again nodeWithId:@"tell"] inputParameters] valueForKey:@"name"], @[ @"sum" ]);
 }

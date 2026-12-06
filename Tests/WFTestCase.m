@@ -68,6 +68,7 @@
 @implementation WFMessageRecorder
 {
 	NSMutableArray *_messages;
+	NSMutableArray *_variables;
 }
 
 - (instancetype)init
@@ -75,6 +76,7 @@
 	self = [super init];
 	if (self) {
 		_messages = [NSMutableArray array];
+		_variables = [NSMutableArray array];
 	}
 	return self;
 }
@@ -86,6 +88,14 @@
 {
 	@synchronized (self) {
 		[_messages addObject:messageName];
+		[_variables addObject:variables ?: @{}];
+	}
+}
+
+- (NSArray<NSDictionary *> *)variables
+{
+	@synchronized (self) {
+		return [_variables copy];
 	}
 }
 

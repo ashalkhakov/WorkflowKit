@@ -486,11 +486,13 @@ WFGone(NSManagedObject *object)
 	                       startEvent:startEvent part:nil superExecution:superExecution];
 }
 
-/* part is the part of a multiple start event that started the instance.
- * Started by one part of a parallel multiple start, the instance waits at
- * the start for the others: BPMN 2.0.2 13.2 has the later triggers go to
- * the instance the first one created. Started any other way -- by the
- * API, or a call activity -- it passes the start, as from any. */
+/* part is what started the instance: its start event, or the part of a
+ * multiple one; nil when the API or a call activity started it. What the
+ * trigger brought, variables, goes through the start's outputs, as a catch
+ * event's does. Started by one part of a parallel multiple start, the
+ * instance waits at the start for the others: BPMN 2.0.2 13.2 has the
+ * later triggers go to the instance the first one created. Started any
+ * other way it passes the start, as from any. */
 - (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
                                 businessKey:(NSString *)businessKey
                                   variables:(NSDictionary *)variables
@@ -536,7 +538,7 @@ WFGone(NSManagedObject *object)
 	history.state = WFHistoricStateActive;
 	history.superProcessInstanceId = root.superProcessInstanceId;
 
-	if (![self setVariables:variables from:root]
+	if (!(part != nil ? [self setPayload:variables of:start on:root] : [self setVariables:variables from:root])
 	    || ![self fire:definition.executionListeners event:WFListenerEventStart on:root activity:nil canceled:NO]) {
 		return nil;
 	}
@@ -569,11 +571,11 @@ WFGone(NSManagedObject *object)
 }
 
 /* The part of a multiple start event with that trigger and name: what
- * started the instance. nil for any other start event. */
+ * started the instance. Any other start event is its own. */
 - (WFEvent *)partOf:(WFEvent *)start trigger:(WFEventTrigger)trigger name:(NSString *)name
 {
 	if (start.trigger != WFEventTriggerMultiple) {
-		return nil;
+		return start;
 	}
 	for (WFEvent *part in start.parts) {
 		if (part.trigger == trigger && (trigger == WFEventTriggerTimer
@@ -779,14 +781,27 @@ WFGone(NSManagedObject *object)
 	}
 }
 
-/* A message or signal throw, or each part of a multiple one. */
+/* A message or signal throw, or each part of a multiple one. What it
+ * carries is its inputs (its data input associations), evaluated where it
+ * is; without any, a message carries the variables there, and a signal
+ * nothing. */
 - (void)throwParts:(WFEvent *)event execution:(WFExecutionEntity *)execution
 {
+	NSDictionary *inputs = nil;
+	if ([event.inputParameters count] > 0) {
+		NSDictionary *variables = [self visibleVariables:execution];
+		NSMutableDictionary *values = [NSMutableDictionary dictionary];
+		for (WFParameter *parameter in event.inputParameters) {
+			[values setObject:parameter.expression != nil ? [parameter.expression valueWithVariables:variables]
+				: [NSNull null] forKey:parameter.name];
+		}
+		inputs = values;
+	}
 	for (WFEvent *part in event.trigger == WFEventTriggerMultiple ? event.parts : @[ event ]) {
 		if (part.trigger == WFEventTriggerMessage) {
-			[self throwMessage:part execution:execution];
+			[self throwMessage:part payload:inputs ?: [self visibleVariables:execution] execution:execution];
 		} else if (part.trigger == WFEventTriggerSignal) {
-			[self broadcastSignal:part.signalName variables:nil processInstanceId:nil];
+			[self broadcastSignal:part.signalName variables:inputs processInstanceId:nil];
 		}
 	}
 }
@@ -878,7 +893,9 @@ WFGone(NSManagedObject *object)
 		} else if (event.trigger == WFEventTriggerConditional) {
 			/* Holding already, it does not wait. */
 			if ([self conditionOf:event holdsOn:execution]) {
-				[self leave:event execution:execution];
+				if ([self setPayload:nil of:event on:execution]) {
+					[self leave:event execution:execution];
+				}
 			} else if (_failure == nil) {
 				[self subscribe:execution type:WFEventTypeConditional name:event.elementId
 				       activity:event.elementId];
@@ -896,10 +913,9 @@ WFGone(NSManagedObject *object)
 	}
 }
 
-- (void)throwMessage:(WFEvent *)event execution:(WFExecutionEntity *)execution
+- (void)throwMessage:(WFEvent *)event payload:(NSDictionary *)variables execution:(WFExecutionEntity *)execution
 {
 	NSString *name = event.messageName;
-	NSDictionary *variables = [self visibleVariables:execution];
 	NSString *processInstanceId = execution.processInstanceId;
 	WFProcessEngine *engine = self.engine;
 	[self afterCommit:^{
@@ -1342,10 +1358,10 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 {
 	WFExecutionEntity *execution = subscription.execution;
 	WFFlowNode *node = [self node:subscription.activityId of:execution];
-	if (node == nil || ![self setVariables:variables from:execution]) {
+	if (node == nil) {
 		return;
 	}
-	[self event:node triggeredOn:execution subscription:subscription];
+	[self event:node triggeredOn:execution subscription:subscription payload:variables];
 }
 
 - (void)runJob:(WFJobEntity *)job
@@ -1509,12 +1525,41 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	}
 }
 
-/* What a path waits for has come: an event, or a receive task's
- * message. */
+/* What came with an event -- a message's or signal's variables -- set
+ * where the execution is; or, for a catch event with outputs (its data
+ * output associations), only what they give, evaluated over it. */
+- (BOOL)setPayload:(NSDictionary *)payload of:(WFFlowNode *)node on:(WFExecutionEntity *)execution
+{
+	if (![node isKindOfClass:[WFEvent class]] || [node.outputParameters count] == 0) {
+		return [payload count] == 0 || [self setVariables:payload from:execution];
+	}
+	NSMutableDictionary *variables = [[self visibleVariables:execution] mutableCopy];
+	[variables addEntriesFromDictionary:payload ?: @{}];
+	NSMutableDictionary *outputs = [NSMutableDictionary dictionary];
+	for (WFParameter *parameter in node.outputParameters) {
+		[outputs setObject:parameter.expression != nil ? [parameter.expression valueWithVariables:variables]
+			: [NSNull null] forKey:parameter.name];
+	}
+	return [self setVariables:outputs from:execution];
+}
+
 - (void)event:(WFFlowNode *)node
   triggeredOn:(WFExecutionEntity *)execution
  subscription:(WFEventSubscriptionEntity *)subscription
 {
+	[self event:node triggeredOn:execution subscription:subscription payload:nil];
+}
+
+/* What a path waits for has come: an event, or a receive task's
+ * message, with what came with it. */
+- (void)event:(WFFlowNode *)node
+  triggeredOn:(WFExecutionEntity *)execution
+ subscription:(WFEventSubscriptionEntity *)subscription
+      payload:(NSDictionary *)payload
+{
+	if (![self setPayload:payload of:node on:execution]) {
+		return;
+	}
 	WFEvent *event = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
 	if (event != nil && event.kind == WFEventKindStart && execution.parent == nil
 	    && [execution.activityId isEqualToString:event.elementId]) {

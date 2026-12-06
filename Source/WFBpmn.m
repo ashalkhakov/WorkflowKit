@@ -1320,7 +1320,10 @@ WFIgnoredElements(void)
  * the data output's. A transformation, or an assignment to the target,
  * gives the value instead. An association that copies nothing -- to a
  * __targetRef_placeholder property, or from no source, as bpmn-js draws a
- * data object read or written -- only shows the data the activity uses. */
+ * data object read or written -- only shows the data the activity uses.
+ * On an event the same: a catch event's data outputs, what fired it, go
+ * out by its output associations; a throw event's data inputs, given by
+ * its input associations, are what it throws. */
 + (void)readDataOf:(NSXMLElement *)element
               name:(NSString *)name
                 id:(NSString *)elementId
@@ -1331,6 +1334,8 @@ WFIgnoredElements(void)
 	                    @"businessRuleTask", @"manualTask", @"subProcess", @"transaction", @"callActivity" ]
 		containsObject:name];
 	BOOL scope = [name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"];
+	BOOL catching = [@[ @"startEvent", @"intermediateCatchEvent", @"boundaryEvent" ] containsObject:name];
+	BOOL throwing = [@[ @"intermediateThrowEvent", @"endEvent" ] containsObject:name];
 	NSMutableArray *inputs = [NSMutableArray array];
 	NSMutableDictionary *inputValues = [NSMutableDictionary dictionary];
 	NSMutableArray *outputs = [NSMutableArray array];
@@ -1343,7 +1348,7 @@ WFIgnoredElements(void)
 			}
 		}
 	}
-	NSXMLElement *specification = [self child:element named:@"ioSpecification"];
+	NSXMLElement *specification = throwing ? element : [self child:element named:@"ioSpecification"];
 	for (NSXMLElement *input in [self children:specification of:WFBpmnNamespace]) {
 		if ([[input localName] isEqualToString:@"dataInput"]) {
 			[inputs addObject:[context.items objectForKey:[self attr:@"id" of:input] ?: @""] ?: @""];
@@ -1368,8 +1373,10 @@ WFIgnoredElements(void)
 		    || ([sources count] == 0 && transformation == nil && assignment == nil)) {
 			continue;
 		}
-		if (!activity) {
-			[self fail:context error:WFBpmnError(@"%@: data associations are read on activities only", elementId)];
+		if (!activity && !(catching && !input) && !(throwing && input)) {
+			[self fail:context error:WFBpmnError(catching || throwing
+				? @"%@: a catch event has data output associations, and a throw event data input ones"
+				: @"%@: data associations are read on activities and events only", elementId)];
 			return;
 		}
 		for (NSString *itemId in [sources arrayByAddingObject:targetId ?: @""]) {

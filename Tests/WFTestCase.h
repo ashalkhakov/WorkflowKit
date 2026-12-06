@@ -35,6 +35,8 @@
 /* A delegate that records the messages the engine throws, by name. */
 @interface WFMessageRecorder : NSObject <WFProcessEngineDelegate>
 - (NSArray<NSString *> *)messages;
+/* What each message carried, in the same order. */
+- (NSArray<NSDictionary *> *)variables;
 @end
 
 /* What the delegates and listeners below were called for, in order:

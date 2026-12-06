@@ -62,10 +62,34 @@
 	XCTAssertEqualObjects(titles(@"review"), (@[ @"General", @"Assignment", @"Form", @"Input/Output", @"Loop",
 	                                             @"Listeners", @"Continuation" ]));
 	XCTAssertEqualObjects(titles(@"f3"), (@[ @"General", @"Flow", @"Listeners" ]));
-	XCTAssertEqualObjects(titles(@"late"), (@[ @"General", @"Event", @"Listeners", @"Continuation" ]));
+	XCTAssertEqualObjects(titles(@"late"), (@[ @"General", @"Event", @"Input/Output", @"Listeners", @"Continuation" ]),
+		@"a timer catch maps its outputs");
 	XCTAssertEqualObjects(titles(@"order"), (@[ @"Process", @"Starting", @"Running", @"Models", @"Listeners" ]));
 	XCTAssertEqualObjects(titles(@"start"), (@[ @"General", @"Form", @"Listeners", @"Continuation" ]));
 	XCTAssertEqualObjects(titles(@"nothing"), @[]);
+}
+
+/* A catch event's outputs, a message or signal throw's inputs: what the
+ * engine reads as their data. */
+- (void)testAnEventsData
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	NSArray *(^labels)(NSString *) = ^NSArray *(NSString *elementId) {
+		NSMutableArray *found = [NSMutableArray array];
+		for (WKDSection *section in WKDSectionsFor(editor, elementId)) {
+			[found addObjectsFromArray:[section.properties valueForKey:@"label"]];
+		}
+		return found;
+	};
+	XCTAssertTrue([labels(@"late") containsObject:@"Outputs"]);
+	XCTAssertFalse([labels(@"late") containsObject:@"Inputs"], @"a catch event has no inputs");
+	XCTAssertFalse([labels(@"refused") containsObject:@"Inputs"], @"a none end event carries nothing");
+	NSString *reason = nil;
+	XCTAssertTrue([editor changeType:@"refused" to:[WKDNodeType type:@"endEvent"
+	                                                eventDefinition:@"messageEventDefinition" title:nil]
+	                           error:&reason], @"%@", reason);
+	XCTAssertTrue([labels(@"refused") containsObject:@"Inputs"]);
+	XCTAssertFalse([labels(@"refused") containsObject:@"Outputs"]);
 }
 
 - (void)testAttributesAreReadAndWritten
