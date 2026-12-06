@@ -284,6 +284,11 @@ WFCommandError(WFErrorCode code, NSString *message)
 
 #pragma mark - Running
 
+- (BOOL)failed
+{
+	return _failure != nil;
+}
+
 - (void)fail:(NSError *)error
 {
 	if (_failure == nil) {
@@ -1100,7 +1105,8 @@ WFGone(NSManagedObject *object)
 - (BOOL)fireTaskListeners:(WFListenerEvent)event task:(WFTaskEntity *)row
 {
 	WFExecutionEntity *execution = row.execution;
-	WFFlowNode *node = [self node:row.taskDefinitionKey of:execution];
+	/* A case's human task has no listeners. */
+	WFFlowNode *node = execution != nil ? [self node:row.taskDefinitionKey of:execution] : nil;
 	if (![node isKindOfClass:[WFTask class]]) {
 		return YES;
 	}
@@ -2424,10 +2430,20 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
                  what:(NSString *)what
             execution:(WFExecutionEntity *)execution
 {
+	return [self keyFrom:literal expression:expression of:activityId what:what
+	           variables:expression != nil ? [self visibleVariables:execution] : nil];
+}
+
+- (NSString *)keyFrom:(NSString *)literal
+           expression:(WFFeelExpression *)expression
+                   of:(NSString *)activityId
+                 what:(NSString *)what
+            variables:(NSDictionary *)variables
+{
 	if (expression == nil) {
 		return literal;
 	}
-	id value = [expression valueWithVariables:[self visibleVariables:execution]];
+	id value = [expression valueWithVariables:variables];
 	if ([value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0) {
 		return value;
 	}
@@ -2447,14 +2463,23 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
                       of:(NSString *)activityId
                execution:(WFExecutionEntity *)execution
 {
+	return [self tenantsFrom:literal expression:expression of:activityId own:execution.tenantId
+	               variables:expression != nil ? [self visibleVariables:execution] : nil];
+}
+
+- (NSArray *)tenantsFrom:(NSString *)literal
+              expression:(WFFeelExpression *)expression
+                      of:(NSString *)activityId
+                     own:(NSString *)own
+               variables:(NSDictionary *)variables
+{
 	if (literal != nil) {
 		return WFTenantSelection(literal);
 	}
 	if (expression == nil) {
-		NSString *own = execution.tenantId;
 		return own != nil ? @[ own, [NSNull null] ] : WFTenantSelection(nil);
 	}
-	id value = [expression valueWithVariables:[self visibleVariables:execution]];
+	id value = [expression valueWithVariables:variables];
 	if (value == nil || value == [NSNull null]) {
 		return WFTenantSelection(nil);
 	}
@@ -2470,32 +2495,37 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 - (WFProcessDefinition *)calledDefinition:(WFCallActivity *)call
                                 execution:(WFExecutionEntity *)execution
 {
+	return [self calledDefinition:call variables:[self visibleVariables:execution] tenant:execution.tenantId
+	                 deploymentId:[[self definitionForExecution:execution] deploymentId]];
+}
+
+/* The same from wherever it is called: the variables there, its tenant,
+ * and the deployment the caller came in. A process for a call activity,
+ * a case for one calling a case. nil, with the command failed, when there
+ * is none. */
+- (id)calledDefinition:(WFCallActivity *)call
+             variables:(NSDictionary *)variables
+                tenant:(NSString *)own
+          deploymentId:(NSString *)deploymentId
+{
 	WFRepositoryService *repository = self.engine.repositoryService;
 	NSString *key = [self keyFrom:call.calledElement expression:call.calledElementExpression
-	                           of:call.elementId what:@"process" execution:execution];
+	                           of:call.elementId what:call.callsCase ? @"case" : @"process" variables:variables];
 	NSArray *tenants = key != nil ? [self tenantsFrom:call.calledElementTenantId
 	                                       expression:call.calledElementTenantIdExpression
-	                                               of:call.elementId execution:execution] : nil;
+	                                               of:call.elementId own:own variables:variables] : nil;
 	if (tenants == nil) {
 		return nil;
 	}
 	NSError *error = nil;
-	WFProcessDefinition *called = nil;
-	switch (call.binding) {
-	case WFCalledElementBindingVersionTag:
-		called = [repository wf_definitionForKey:key version:0 versionTag:call.calledElementVersionTag ?: @""
-		                                 tenants:tenants error:&error];
-		break;
-	case WFCalledElementBindingLatest:
-		called = [repository wf_definitionForKey:key version:0 versionTag:nil tenants:tenants error:&error];
-		break;
-	case WFCalledElementBindingVersion:
-		called = [repository wf_definitionForKey:key version:call.calledElementVersion versionTag:nil
-		                                 tenants:tenants error:&error];
-		break;
-	case WFCalledElementBindingDeployment: {
-		WFProcessDefinition *caller = [self definitionForExecution:execution];
-		WFDeployment *deployment = [repository deploymentWithId:caller.deploymentId error:&error];
+	id called = nil;
+	NSInteger version = call.binding == WFCalledElementBindingVersion ? call.calledElementVersion : 0;
+	if (call.callsCase) {
+		called = call.binding == WFCalledElementBindingDeployment
+			? [repository wf_caseDefinitionForKey:key inDeployment:deploymentId error:&error]
+			: [repository wf_caseDefinitionForKey:key version:version tenants:tenants error:&error];
+	} else if (call.binding == WFCalledElementBindingDeployment) {
+		WFDeployment *deployment = [repository deploymentWithId:deploymentId error:&error];
 		for (WFProcessDefinition *candidate in deployment.definitions) {
 			if ([candidate.processId isEqualToString:key]) {
 				called = candidate;
@@ -2503,16 +2533,18 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 		}
 		if (called == nil && deployment != nil) {
 			error = WFCommandError(WFErrorInvalidDefinition,
-				[NSString stringWithFormat:@"%@ is not in the deployment of %@",
-					key, caller.processId]);
+				[NSString stringWithFormat:@"%@ is not in the deployment of its caller", key]);
 		}
-		break;
-	}
+	} else {
+		called = [repository wf_definitionForKey:key version:version
+		                              versionTag:call.binding == WFCalledElementBindingVersionTag
+		                                  ? (call.calledElementVersionTag ?: @"") : nil
+		                                 tenants:tenants error:&error];
 	}
 	if (called == nil) {
 		[self fail:WFCommandError(WFErrorInvalidDefinition,
 			[NSString stringWithFormat:@"call activity %@: %@", call.elementId,
-				[error localizedDescription] ?: @"no process to call"])];
+				[error localizedDescription] ?: @"nothing to call"])];
 	}
 	return called;
 }
@@ -2537,13 +2569,17 @@ WFApplyMapping(WFVariableMapping *mapping, NSDictionary *variables, NSMutableDic
  * activity's own variables, the others every variable visible there. */
 - (NSDictionary *)inputsOf:(WFCallActivity *)call execution:(WFExecutionEntity *)execution
 {
-	NSDictionary *visible = [self visibleVariables:execution];
 	NSMutableDictionary *local = [NSMutableDictionary dictionary];
 	for (WFVariableEntity *variable in execution.variables) {
 		if (![variable isDeleted]) {
 			[local setObject:[variable wf_value] ?: [NSNull null] forKey:variable.name];
 		}
 	}
+	return [self inputsOf:call visible:[self visibleVariables:execution] local:local];
+}
+
+- (NSDictionary *)inputsOf:(WFCallActivity *)call visible:(NSDictionary *)visible local:(NSDictionary *)local
+{
 	NSMutableDictionary *result = [NSMutableDictionary dictionary];
 	for (WFVariableMapping *mapping in call.inputs) {
 		WFApplyMapping(mapping, mapping.isLocal ? local : visible, result);
@@ -2595,6 +2631,10 @@ WFApplyMapping(WFVariableMapping *mapping, NSDictionary *variables, NSMutableDic
  * and waits for it. */
 - (void)executeCall:(WFCallActivity *)call execution:(WFExecutionEntity *)execution
 {
+	if (call.callsCase) {
+		[self callCase:call execution:execution];
+		return;
+	}
 	WFProcessDefinition *called = [self calledDefinition:call execution:execution];
 	if (called == nil) {
 		return;
@@ -3311,7 +3351,11 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	history.endTime = [NSDate date];
 	history.state = WFHistoricStateExternallyTerminated;
 	history.deleteReason = reason;
+	NSString *caseCaller = root.superCaseExecutionId;
 	[self remove:root];
+	if (caseCaller != nil) {
+		[self calledInstanceOfTerminated:caseCaller];
+	}
 }
 
 #pragma mark - Modification
@@ -4432,7 +4476,8 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
  * the variables visible where it is created. */
 - (BOOL)assign:(WFTask *)task to:(WFTaskEntity *)row
 {
-	NSDictionary *variables = [self visibleVariables:row.execution];
+	NSDictionary *variables = row.execution != nil ? [self visibleVariables:row.execution]
+		: [self caseVariablesOfInstance:row.caseInstanceId];
 	id (^date)(id) = ^id(id value) {
 		if ([value isKindOfClass:[NSDate class]]) {
 			return value;
@@ -4655,11 +4700,22 @@ WFJSONValue(id value)
 /* The version of the task's decision its binding picks. */
 - (WFDecisionDefinition *)decisionOf:(WFTask *)task execution:(WFExecutionEntity *)execution
 {
+	return [self decisionOf:task variables:[self visibleVariables:execution] tenant:execution.tenantId
+	           deploymentId:[[self definitionForExecution:execution] deploymentId]];
+}
+
+/* The same from wherever it is evaluated: the variables there, its tenant
+ * and the deployment it came in. */
+- (WFDecisionDefinition *)decisionOf:(WFTask *)task
+                           variables:(NSDictionary *)variables
+                              tenant:(NSString *)own
+                        deploymentId:(NSString *)deploymentId
+{
 	NSString *key = [self keyFrom:task.decisionRef expression:task.decisionRefExpression
-	                           of:task.elementId what:@"decision" execution:execution];
+	                           of:task.elementId what:@"decision" variables:variables];
 	NSArray *tenants = key != nil ? [self tenantsFrom:task.decisionRefTenantId
 	                                       expression:task.decisionRefTenantIdExpression
-	                                               of:task.elementId execution:execution] : nil;
+	                                               of:task.elementId own:own variables:variables] : nil;
 	if (tenants == nil) {
 		return nil;
 	}
@@ -4671,9 +4727,7 @@ WFJSONValue(id value)
 		decision = [repository wf_decisionForKey:key version:0 versionTag:nil tenants:tenants error:&error];
 		break;
 	case WFCalledElementBindingDeployment:
-		decision = [repository decisionForKey:key
-		                          inDeployment:[[self definitionForExecution:execution] deploymentId]
-		                                 error:&error];
+		decision = [repository decisionForKey:key inDeployment:deploymentId error:&error];
 		break;
 	case WFCalledElementBindingVersion:
 		decision = [repository wf_decisionForKey:key version:task.decisionVersion versionTag:nil tenants:tenants
@@ -4702,42 +4756,51 @@ WFJSONValue(id value)
 		return;
 	}
 	if (task.resultVariable != nil) {
-		NSError *error = nil;
-		id value = nil;
-		switch (task.mapDecisionResult) {
-		case WFDecisionResultMappingResultList:
-			value = result.resultList;
-			break;
-		case WFDecisionResultMappingSingleResult:
-			value = [result singleResult:&error];
-			break;
-		case WFDecisionResultMappingSingleEntry:
-			value = [result singleEntry:&error];
-			break;
-		case WFDecisionResultMappingCollectEntries: {
-			NSMutableSet *names = [NSMutableSet set];
-			for (NSDictionary *each in result.resultList) {
-				[names addObjectsFromArray:[each allKeys]];
-			}
-			if ([names count] > 1) {
-				error = WFCommandError(WFErrorDecision, [NSString stringWithFormat:
-					@"collectEntries needs a single output, and the result has %@",
-					[[[names allObjects] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]]);
-			}
-			value = [result collectEntries:[names anyObject]];
-			break;
-		}
-		}
-		if (error != nil) {
-			[self fail:WFCommandError(WFErrorDecision, [NSString stringWithFormat:@"%@: %@",
-				task.elementId, [error localizedDescription]])];
-			return;
-		}
-		if (![self setVariables:@{ task.resultVariable: value ?: [NSNull null] } from:execution]) {
+		id value = [self valueOf:result mappedBy:task];
+		if (value == nil || ![self setVariables:@{ task.resultVariable: value } from:execution]) {
 			return;
 		}
 	}
 	[self completeActivity:execution];
+}
+
+/* What of the result the task keeps, as its mapDecisionResult says:
+ * NSNull for nothing, nil, with the command failed, for a result the
+ * mapping cannot take. */
+- (id)valueOf:(WFDecisionResult *)result mappedBy:(WFTask *)task
+{
+	NSError *error = nil;
+	id value = nil;
+	switch (task.mapDecisionResult) {
+	case WFDecisionResultMappingResultList:
+		value = result.resultList;
+		break;
+	case WFDecisionResultMappingSingleResult:
+		value = [result singleResult:&error];
+		break;
+	case WFDecisionResultMappingSingleEntry:
+		value = [result singleEntry:&error];
+		break;
+	case WFDecisionResultMappingCollectEntries: {
+		NSMutableSet *names = [NSMutableSet set];
+		for (NSDictionary *each in result.resultList) {
+			[names addObjectsFromArray:[each allKeys]];
+		}
+		if ([names count] > 1) {
+			error = WFCommandError(WFErrorDecision, [NSString stringWithFormat:
+				@"collectEntries needs a single output, and the result has %@",
+				[[[names allObjects] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]]);
+		}
+		value = [result collectEntries:[names anyObject]];
+		break;
+	}
+	}
+	if (error != nil) {
+		[self fail:WFCommandError(WFErrorDecision, [NSString stringWithFormat:@"%@: %@",
+			task.elementId, [error localizedDescription]])];
+		return nil;
+	}
+	return value ?: [NSNull null];
 }
 
 - (void)completeActivity:(WFExecutionEntity *)execution
@@ -5009,12 +5072,16 @@ WFJSONValue(id value)
 		definition:[self definitionForExecution:root]
 		ended:YES];
 	WFExecutionEntity *caller = root.superExecution;
-	NSDictionary *calledVariables = caller != nil ? [self visibleVariables:root] : nil;
+	NSString *caseCaller = root.superCaseExecutionId;
+	NSDictionary *calledVariables = caller != nil || caseCaller != nil ? [self visibleVariables:root] : nil;
 	if (caller == nil || ![self keepCalledInstance:root for:caller]) {
 		[self remove:root];
 	}
 	if (caller != nil) {
 		[self returnFrom:calledVariables to:caller];
+	}
+	if (caseCaller != nil) {
+		[self calledInstanceOf:caseCaller completedWith:calledVariables];
 	}
 	WFProcessEngine *engine = self.engine;
 	[self afterCommit:^{
@@ -5733,6 +5800,7 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 	row.taskDefinitionKey = task.taskDefinitionKey;
 	row.assignee = task.assignee;
 	row.processInstanceId = task.processInstanceId;
+	row.caseInstanceId = task.caseInstanceId;
 	row.tenantId = task.tenantId;
 	row.startTime = task.createdAt;
 }
@@ -5841,6 +5909,11 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 				}
 			}
 		}
+		WFCallActivity *call = execution.activityId != nil
+			? (WFCallActivity *)[[self definitionForExecution:execution] flowNodeWithId:execution.activityId] : nil;
+		if ([call isKindOfClass:[WFCallActivity class]] && call.callsCase) {
+			[self terminateCasesCalledBy:execution];
+		}
 		WFExecutionEntity *calledInstance = execution.subProcessInstance;
 		if (calledInstance != nil && ![calledInstance isDeleted]) {
 			[self processInstanceTerminated:calledInstance];
@@ -5898,7 +5971,9 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 		update.variableId = variable.variableId;
 		update.name = variable.name;
 		update.processInstanceId = variable.processInstanceId;
+		update.caseInstanceId = variable.caseInstanceId;
 		update.tenantId = variable.execution != nil ? variable.execution.tenantId
+			: variable.caseExecution != nil ? variable.caseExecution.tenantId
 			: [self tenantOfInstance:variable.processInstanceId];
 		update.time = [NSDate date];
 		update.sequence = [self.engine wf_nextSequence];
@@ -5920,6 +5995,7 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 		history.variableId = variable.variableId;
 		history.name = variable.name;
 		history.processInstanceId = variable.processInstanceId;
+		history.caseInstanceId = variable.caseInstanceId;
 		history.scopeIsProcessInstance = variable.execution.parent == nil;
 	}
 	[_historicVariables setObject:history forKey:variable.variableId];

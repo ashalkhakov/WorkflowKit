@@ -2,6 +2,7 @@
 #import "WFDeploymentChecker.h"
 #import "WFDeployment+Internal.h"
 #import "WFDecision.h"
+#import "WFCase.h"
 #import "WFFlowElements.h"
 #import "WFTimers.h"
 
@@ -15,6 +16,12 @@ BOOL
 WFIsDmnResource(NSString *name)
 {
 	return [name hasSuffix:@".dmn"] || [name hasSuffix:@".dmn11.xml"];
+}
+
+BOOL
+WFIsCmmnResource(NSString *name)
+{
+	return [name hasSuffix:@".cmmn"] || [name hasSuffix:@".cmmn11.xml"];
 }
 
 NSDictionary<NSString *, WFFormDefinition *> *
@@ -202,6 +209,7 @@ WFByPlace(id a, id b, void *context)
 {
 	NSMutableArray *problems = [NSMutableArray array];
 	NSMutableSet *processKeys = [NSMutableSet set], *decisionKeys = [NSMutableSet set];
+	NSMutableSet *caseKeys = [NSMutableSet set];
 	for (NSString *name in [[resources allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
 		NSData *data = [resources objectForKey:name];
 		if (WFIsBpmnResource(name)) {
@@ -240,6 +248,21 @@ WFByPlace(id a, id b, void *context)
 					 resource:name text:WFTextOf(data) to:problems];
 				}
 				[decisionKeys addObject:decision.key];
+			}
+		} else if (WFIsCmmnResource(name)) {
+			NSError *error = nil;
+			NSArray *cases = [WFCmmnReader casesFromData:data error:&error];
+			if (cases == nil) {
+				[self add:error resource:name text:WFTextOf(data) to:problems];
+				continue;
+			}
+			for (WFCaseDefinition *definition in cases) {
+				if ([caseKeys containsObject:definition.key]) {
+					[self add:WFDeploymentError(definition.key, [NSString stringWithFormat:
+						@"case %@ is defined twice in one deployment", definition.key])
+					 resource:name text:WFTextOf(data) to:problems];
+				}
+				[caseKeys addObject:definition.key];
 			}
 		}
 	}

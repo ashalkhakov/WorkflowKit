@@ -111,7 +111,9 @@ typedef NS_ENUM(NSInteger, WFErrorCode) {
 	WFErrorInvalidQuery,
 	/* Values a form does not take: of another type, missing where
 	 * required, outside its constraints. */
-	WFErrorInvalidFormData
+	WFErrorInvalidFormData,
+	/* A CMMN resource the engine cannot read. */
+	WFErrorInvalidCmmn
 };
 
 WORKFLOWKIT_EXPORT NSString * const WFErrorDomain;

@@ -274,6 +274,46 @@
 	XCTAssertTrue(node.outputs[0].local, @"set on the activity");
 }
 
+/* A call activity calls a case by camunda:caseRef; naming one of a
+ * process and a case forgets the other. */
+- (void)testACallActivityCallsACase
+{
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:[WKDEditor newProcessDocument] undoManager:nil];
+	NSString *call = [editor insertNodeOfType:@"callActivity" eventDefinition:nil at:NSMakePoint(400, 200) error:NULL];
+	NSString *end = [editor insertNodeOfType:@"endEvent" eventDefinition:nil at:NSMakePoint(600, 200) error:NULL];
+	[editor connect:@"StartEvent_1" to:call error:NULL];
+	[editor connect:call to:end error:NULL];
+	NSMutableDictionary *properties = [NSMutableDictionary dictionary];
+	for (WKDSection *section in WKDSectionsFor(editor, call)) {
+		for (WKDProperty *property in section.properties) {
+			if (property.label != nil) {
+				[properties setObject:property forKey:property.label];
+			}
+		}
+	}
+	XCTAssertTrue([properties[@"Called process"] setValue:@"pack" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Called case"] setValue:@"claim" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Case binding"] setValue:@"version" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Case version"] setValue:@"2" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Case tenant"] setValue:@"a" in:editor of:call error:NULL]);
+	XCTAssertEqual([[properties[@"Called process"] valueIn:editor of:call] length], (NSUInteger)0);
+	WFCallActivity *node = (WFCallActivity *)[[self engineRead:editor] flowNodeWithId:call];
+	XCTAssertTrue(node.callsCase);
+	XCTAssertEqualObjects(node.calledElement, @"claim");
+	XCTAssertEqual(node.binding, WFCalledElementBindingVersion);
+	XCTAssertEqual(node.calledElementVersion, (NSInteger)2);
+	XCTAssertEqualObjects(node.calledElementTenantId, @"a");
+
+	XCTAssertTrue([properties[@"Case binding"] setValue:@"" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Case version"] setValue:@"" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Case tenant"] setValue:@"" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Called process"] setValue:@"pack" in:editor of:call error:NULL]);
+	XCTAssertEqual([[properties[@"Called case"] valueIn:editor of:call] length], (NSUInteger)0);
+	node = (WFCallActivity *)[[self engineRead:editor] flowNodeWithId:call];
+	XCTAssertFalse(node.callsCase);
+	XCTAssertEqualObjects(node.calledElement, @"pack");
+}
+
 - (void)testADelegatesFields
 {
 	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:[WKDEditor newProcessDocument] undoManager:nil];

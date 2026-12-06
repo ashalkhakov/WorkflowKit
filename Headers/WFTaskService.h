@@ -8,8 +8,14 @@
 /* The user task's id in the BPMN. */
 @property (nonatomic, readonly, copy) NSString *taskDefinitionKey;
 @property (nonatomic, readonly, copy) NSString *assignee;
+/* Its process instance and definition; nil for a case's task. */
 @property (nonatomic, readonly, copy) NSString *processInstanceId;
 @property (nonatomic, readonly, copy) NSString *definitionId;
+/* A case's human task's case instance, plan item execution (nil when
+ * the task does not block it) and case definition; nil for a process's. */
+@property (nonatomic, readonly, copy) NSString *caseInstanceId;
+@property (nonatomic, readonly, copy) NSString *caseExecutionId;
+@property (nonatomic, readonly, copy) NSString *caseDefinitionId;
 /* The tenant of its definition; nil for none. */
 @property (nonatomic, readonly, copy) NSString *tenantId;
 @property (nonatomic, readonly, copy) NSDate *createdAt;
@@ -30,6 +36,8 @@
 
 - (WFWorkItem *)taskWithId:(NSString *)taskId error:(NSError **)error;
 - (NSArray<WFWorkItem *> *)tasksForProcessInstance:(NSString *)processInstanceId;
+/* A case instance's human tasks' tasks. */
+- (NSArray<WFWorkItem *> *)tasksForCaseInstance:(NSString *)caseInstanceId;
 - (NSArray<WFWorkItem *> *)tasksForAssignee:(NSString *)assignee;
 /* Unclaimed tasks offered to the user, or to one of the groups -- the
  * user's own, which the engine does not know: there is no identity

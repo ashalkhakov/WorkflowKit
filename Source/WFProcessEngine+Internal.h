@@ -73,6 +73,17 @@
 - (instancetype)initWithProcessEngine:(WFProcessEngine *)engine;
 @end
 
+@interface WFCaseService (WFInternal)
+- (instancetype)initWithProcessEngine:(WFProcessEngine *)engine;
+/* Of the latest version among the tenants, as -[WFRepositoryService
+ * wf_definitionForKey:...] looks a key up. */
+- (WFCaseExecution *)wf_createCaseInstanceByKey:(NSString *)key
+                                        tenants:(NSArray *)tenants
+                                    businessKey:(NSString *)businessKey
+                                      variables:(NSDictionary *)variables
+                                          error:(NSError **)error;
+@end
+
 @interface WFRepositoryService (WFInternal)
 /* Called after each stored deployment: a timer start event may have added
  * a job. */
@@ -96,6 +107,14 @@
                                  versionTag:(NSString *)versionTag
                                     tenants:(NSArray *)tenants
                                       error:(NSError **)error;
+- (WFCaseDefinition *)wf_caseDefinitionForKey:(NSString *)key
+                                      version:(NSInteger)version
+                                      tenants:(NSArray *)tenants
+                                        error:(NSError **)error;
+/* The version of the case deployed in that deployment. */
+- (WFCaseDefinition *)wf_caseDefinitionForKey:(NSString *)key
+                                 inDeployment:(NSString *)deploymentId
+                                        error:(NSError **)error;
 @end
 
 /* A tenant id as a selection of tenants: that one, or NSNull for none. */
@@ -143,6 +162,7 @@ NSArray *WFTenantSelection(NSString *tenantId);
 
 @interface WFHistoryService (WFInternal)
 - (instancetype)initWithProcessEngine:(WFProcessEngine *)engine;
+- (WFProcessEngine *)wf_engine;
 @end
 
 @interface WFDecisionService (WFInternal)

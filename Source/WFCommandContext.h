@@ -1,6 +1,7 @@
 #import <CoreData/CoreData.h>
 #import "WFTypes.h"
 #import "WFStore.h"
+#import "WFHistoryService.h"
 
 @class WFProcessEngine;
 @protocol WFSpan;
@@ -22,6 +23,11 @@
 @class WFDecisionDefinition;
 @class WFTaskEntity;
 @class WFDecisionResult;
+@class WFVariableEntity;
+@class WFTask;
+@class WFCallActivity;
+@class WFCaseDefinition;
+@class WFCaseExecutionEntity;
 
 @interface WFCommandContext : NSObject
 
@@ -162,4 +168,77 @@
 /* Removes the execution's own variables of those names; others are left. */
 - (void)removeVariables:(NSArray<NSString *> *)names from:(WFExecutionEntity *)execution;
 
+/* What the case commands share with the process's. */
+- (BOOL)failed;
+- (BOOL)records:(WFHistoryLevel)level;
+- (void)remove:(NSManagedObject *)object;
+- (void)recordHistoryOf:(WFVariableEntity *)variable;
+- (void)taskStarted:(WFTaskEntity *)task;
+- (void)task:(NSString *)taskId endedBecause:(NSString *)reason;
+/* A user task's assignment, over the variables where its row is. */
+- (BOOL)assign:(WFTask *)task to:(WFTaskEntity *)row;
+/* What a call activity calls -- a process, or a case -- and what its
+ * inputs and outputs pass. */
+- (id)calledDefinition:(WFCallActivity *)call
+             variables:(NSDictionary *)variables
+                tenant:(NSString *)own
+          deploymentId:(NSString *)deploymentId;
+- (NSDictionary *)inputsOf:(WFCallActivity *)call visible:(NSDictionary *)visible local:(NSDictionary *)local;
+- (NSDictionary *)inputsOf:(WFCallActivity *)call execution:(WFExecutionEntity *)execution;
+- (NSDictionary *)outputsOf:(WFCallActivity *)call from:(NSDictionary *)calledVariables local:(BOOL)local;
+- (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
+                                businessKey:(NSString *)businessKey
+                                  variables:(NSDictionary *)variables
+                                 startEvent:(WFEvent *)startEvent
+                             superExecution:(WFExecutionEntity *)superExecution;
+/* The called instance has ended: its outputs go to the caller, which
+ * leaves its call activity. */
+- (void)returnFrom:(NSDictionary *)calledVariables to:(WFExecutionEntity *)caller;
+/* A business rule task's decision, and what of its result it keeps. */
+- (WFDecisionDefinition *)decisionOf:(WFTask *)task
+                           variables:(NSDictionary *)variables
+                              tenant:(NSString *)own
+                        deploymentId:(NSString *)deploymentId;
+- (id)valueOf:(WFDecisionResult *)result mappedBy:(WFTask *)task;
+
+@end
+
+/*
+ * The case engine: case instances and their plan items' lifecycles, as
+ * CMMN 1.1's chapter 8 has them (Source/WFCaseCommands.m). A case
+ * execution is a row of its own; the case instance is the one at the
+ * root, the case plan model's, and holds the case's variables. A plan
+ * item's execution goes once it is completed or terminated; the case
+ * instance stays, completed or terminated, until it is closed.
+ */
+@interface WFCommandContext (WFCases)
+- (WFCaseExecutionEntity *)createCaseInstance:(WFCaseDefinition *)definition
+                                  businessKey:(NSString *)businessKey
+                                    variables:(NSDictionary *)variables
+                               superExecution:(WFExecutionEntity *)superExecution
+                           superCaseExecution:(WFCaseExecutionEntity *)superCaseExecution;
+/* The case execution with that id; nil, with the command failed, for
+ * none. */
+- (WFCaseExecutionEntity *)caseExecutionWithId:(NSString *)caseExecutionId;
+- (WFCaseDefinition *)caseDefinitionOf:(WFCaseExecutionEntity *)execution;
+/* The case instance's variables. */
+- (NSDictionary *)caseVariablesOfInstance:(NSString *)caseInstanceId;
+- (BOOL)setCaseVariables:(NSDictionary *)variables on:(WFCaseExecutionEntity *)execution;
+- (void)removeCaseVariables:(NSArray<NSString *> *)names from:(WFCaseExecutionEntity *)execution;
+/* What a case worker does: NO, with the command failed, where the
+ * execution is in no state for it. */
+- (BOOL)manuallyStartCaseExecution:(WFCaseExecutionEntity *)execution;
+- (BOOL)disableCaseExecution:(WFCaseExecutionEntity *)execution;
+- (BOOL)reenableCaseExecution:(WFCaseExecutionEntity *)execution;
+- (BOOL)completeCaseExecution:(WFCaseExecutionEntity *)execution;
+- (BOOL)terminateCaseExecution:(WFCaseExecutionEntity *)execution;
+- (BOOL)closeCaseInstance:(WFCaseExecutionEntity *)caseInstance;
+/* A case's human task done: its variables set on the case instance, and
+ * its plan item completed. */
+- (BOOL)completeCaseTask:(WFTaskEntity *)task variables:(NSDictionary *)variables;
+/* What a process does to the cases it calls and that call it. */
+- (void)callCase:(WFCallActivity *)call execution:(WFExecutionEntity *)execution;
+- (void)calledInstanceOf:(NSString *)caseExecutionId completedWith:(NSDictionary *)variables;
+- (void)calledInstanceOfTerminated:(NSString *)caseExecutionId;
+- (void)terminateCasesCalledBy:(WFExecutionEntity *)execution;
 @end

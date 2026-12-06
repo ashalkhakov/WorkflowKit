@@ -36,6 +36,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSString *definitionKey;
 @property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSString *superProcessInstanceId;
+@property (nonatomic, readwrite, copy) NSString *superCaseInstanceId;
 @property (nonatomic, readwrite, getter=isEnded) BOOL ended;
 @property (nonatomic, readwrite, getter=isSuspended) BOOL suspended;
 @end
@@ -53,6 +54,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	instance.definitionKey = definition.processId;
 	instance.tenantId = root.tenantId;
 	instance.superProcessInstanceId = root.superProcessInstanceId;
+	instance.superCaseInstanceId = root.superCaseInstanceId;
 	instance.suspended = root.suspended;
 	instance.ended = ended;
 	return instance;
@@ -81,6 +83,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	instance.definitionKey = history.definitionKey;
 	instance.tenantId = history.tenantId;
 	instance.superProcessInstanceId = history.superProcessInstanceId;
+	instance.superCaseInstanceId = history.superCaseInstanceId;
 	instance.ended = history.endTime != nil;
 	return instance;
 }
@@ -100,6 +103,9 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSString *assignee;
 @property (nonatomic, readwrite, copy) NSString *processInstanceId;
 @property (nonatomic, readwrite, copy) NSString *definitionId;
+@property (nonatomic, readwrite, copy) NSString *caseInstanceId;
+@property (nonatomic, readwrite, copy) NSString *caseExecutionId;
+@property (nonatomic, readwrite, copy) NSString *caseDefinitionId;
 @property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSDate *createdAt;
 @property (nonatomic, readwrite, copy) NSDate *dueDate;
@@ -121,6 +127,9 @@ WFServiceError(WFErrorCode code, NSString *message)
 	task.assignee = entity.assignee;
 	task.processInstanceId = entity.processInstanceId;
 	task.definitionId = entity.definitionId;
+	task.caseInstanceId = entity.caseInstanceId;
+	task.caseExecutionId = entity.caseExecutionId;
+	task.caseDefinitionId = entity.caseDefinitionId;
 	task.tenantId = entity.tenantId;
 	task.createdAt = entity.createdAt;
 	task.dueDate = entity.dueDate;
@@ -165,6 +174,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSDate *endTime;
 @property (nonatomic, readwrite, copy) NSString *state;
 @property (nonatomic, readwrite, copy) NSString *superProcessInstanceId;
+@property (nonatomic, readwrite, copy) NSString *superCaseInstanceId;
 @property (nonatomic, readwrite, copy) NSString *deleteReason;
 @end
 
@@ -182,6 +192,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	instance.endTime = entity.endTime;
 	instance.state = entity.state;
 	instance.superProcessInstanceId = entity.superProcessInstanceId;
+	instance.superCaseInstanceId = entity.superCaseInstanceId;
 	instance.deleteReason = entity.deleteReason;
 	return instance;
 }
@@ -1115,6 +1126,11 @@ processInstanceId:(NSString *)processInstanceId
 		processInstanceId]];
 }
 
+- (NSArray<WFWorkItem *> *)tasksForCaseInstance:(NSString *)caseInstanceId
+{
+	return [self tasksMatching:[NSPredicate predicateWithFormat:@"caseInstanceId == %@", caseInstanceId ?: @""]];
+}
+
 - (NSArray<WFWorkItem *> *)tasksForAssignee:(NSString *)assignee
 {
 	return [self tasksMatching:[NSPredicate predicateWithFormat:@"assignee == %@", assignee]];
@@ -1232,6 +1248,9 @@ processInstanceId:(NSString *)processInstanceId
 			}
 			return NO;
 		}
+		if (task.execution == nil && task.caseInstanceId != nil) {
+			return [command completeCaseTask:task variables:variables];
+		}
 		WFExecutionEntity *execution = task.execution;
 		if (![command setVariables:variables from:execution] || ![command taskCompleting:task]) {
 			return NO;
@@ -1347,6 +1366,11 @@ processInstanceId:(NSString *)processInstanceId
 		_engine = engine;
 	}
 	return self;
+}
+
+- (WFProcessEngine *)wf_engine
+{
+	return _engine;
 }
 
 /* Rows of an entity for one instance, in order, each made into a value. */

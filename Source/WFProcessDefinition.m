@@ -84,6 +84,7 @@
 - (void)setCalledElementVersion:(NSInteger)version;
 - (void)setCalledElementVersionTag:(NSString *)versionTag;
 - (void)setCalledElementExpression:(WFFeelExpression *)expression;
+- (void)setCallsCase:(BOOL)callsCase;
 - (void)setCalledElementTenantId:(NSString *)tenantId;
 - (void)setCalledElementTenantIdExpression:(WFFeelExpression *)expression;
 - (void)setVariableMapping:(WFDelegateReference *)delegate;
@@ -878,6 +879,12 @@
 	return self;
 }
 
+- (instancetype)setCallsCase:(BOOL)callsCase forElement:(NSString *)elementId
+{
+	[[self callActivity:elementId] setCallsCase:callsCase];
+	return self;
+}
+
 - (instancetype)setVersionTag:(NSString *)versionTag forElement:(NSString *)elementId
 {
 	WFCallActivity *node = [self callActivity:elementId];
@@ -1428,7 +1435,16 @@
 {
 	if ([call.calledElement length] == 0 && call.calledElementExpression == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
-			@"%@: a call activity needs the key of the process it calls", call.elementId]];
+			@"%@: a call activity needs the key of the %@ it calls", call.elementId,
+			call.callsCase ? @"case" : @"process"]];
+	}
+	if (call.callsCase && call.binding == WFCalledElementBindingVersionTag) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a case has no version tag to bind to", call.elementId]];
+	}
+	if (call.callsCase && call.variableMapping != nil) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a call activity calling a case has no variable mapping delegate", call.elementId]];
 	}
 	if (call.binding == WFCalledElementBindingVersionTag && [call.calledElementVersionTag length] == 0) {
 		return [self fail:error message:[NSString stringWithFormat:

@@ -38,6 +38,8 @@ WORKFLOWKIT_EXPORT NSString * const WFProcessInstanceStateExternallyTerminated;
 @property (nonatomic, readonly, copy) NSString *state;
 /* The instance whose call activity started this one; nil otherwise. */
 @property (nonatomic, readonly, copy) NSString *superProcessInstanceId;
+/* The case instance whose process task started this one; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *superCaseInstanceId;
 /* Why it was deleted, for one that was. */
 @property (nonatomic, readonly, copy) NSString *deleteReason;
 @end

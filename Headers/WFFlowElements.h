@@ -486,6 +486,11 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @interface WFCallActivity : WFFlowNode
 /* The called process's key; nil when it is an expression. */
 @property (nonatomic, readonly, copy) NSString *calledElement;
+/* camunda:caseRef: calledElement is the key of a case, of which the
+ * activity creates an instance and waits for it to complete. Its binding
+ * is camunda:caseBinding (no versionTag), its tenant camunda:caseTenantId;
+ * inputs and outputs map the case instance's variables. */
+@property (nonatomic, readonly) BOOL callsCase;
 /* calledElement given as an expression, ${key} or =FEEL: evaluated over
  * the variables as the activity is entered, to the called process's key. */
 @property (nonatomic, readonly, strong) WFFeelExpression *calledElementExpression;

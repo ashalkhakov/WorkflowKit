@@ -1,6 +1,7 @@
 #import "WFRepositoryService.h"
 #import "WFProcessDefinition+Repository.h"
 #import "WFDecision+Repository.h"
+#import "WFCase+Repository.h"
 #import "WFStore.h"
 #import "WFBpmn.h"
 #import "WFFlowElements.h"
@@ -66,6 +67,7 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 @property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSArray<WFProcessDefinition *> *definitions;
 @property (nonatomic, readwrite, copy) NSArray<WFDecisionDefinition *> *decisions;
+@property (nonatomic, readwrite, copy) NSArray<WFCaseDefinition *> *cases;
 @end
 
 @implementation WFDeployment
@@ -77,8 +79,9 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	/* Definition id to its definition. Definitions are immutable, so a
 	 * cached one never goes stale. */
 	NSMutableDictionary<NSString *, WFProcessDefinition *> *_cache;
-	/* The same for decisions. */
+	/* The same for decisions, and cases. */
 	NSMutableDictionary<NSString *, WFDecisionDefinition *> *_decisions;
+	NSMutableDictionary<NSString *, WFCaseDefinition *> *_cases;
 	void (^_didStoreDeployment)(void);
 	__weak WFProcessEngine *_engine;
 }
@@ -141,6 +144,7 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 		_store = store;
 		_cache = [NSMutableDictionary dictionary];
 		_decisions = [NSMutableDictionary dictionary];
+		_cases = [NSMutableDictionary dictionary];
 	}
 	return self;
 }
@@ -217,6 +221,149 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 		}
 	}
 	return parsed;
+}
+
+/* Every case in the deployment's CMMN resources, paired with the
+ * resource it came from. */
+- (NSArray *)parseCases:(NSDictionary<NSString *, NSData *> *)resources error:(NSError **)error
+{
+	NSMutableArray *parsed = [NSMutableArray array];
+	NSMutableSet *keys = [NSMutableSet set];
+	for (NSString *name in [[resources allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		if (!WFIsCmmnResource(name)) {
+			continue;
+		}
+		NSError *parseError = nil;
+		NSArray *cases = [WFCmmnReader casesFromData:[resources objectForKey:name] error:&parseError];
+		if (cases == nil) {
+			if (error != NULL) {
+				*error = WFRepositoryError(WFErrorInvalidCmmn,
+					[NSString stringWithFormat:@"%@: %@", name, [parseError localizedDescription]]);
+			}
+			return nil;
+		}
+		for (WFCaseDefinition *definition in cases) {
+			if ([keys containsObject:definition.key]) {
+				if (error != NULL) {
+					*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+						@"case %@ is defined twice in one deployment", definition.key]);
+				}
+				return nil;
+			}
+			[keys addObject:definition.key];
+			[parsed addObject:@[ definition, name ]];
+		}
+	}
+	return parsed;
+}
+
+- (WFCaseDefinition *)stampCase:(WFCaseDefinition *)parsed with:(WFCaseRecord *)record
+{
+	WFCaseDefinition *definition = [parsed wf_deployedCopyWithVersion:record.version
+	                                                     definitionId:record.definitionId
+	                                                     deploymentId:record.deploymentId
+	                                                     resourceName:record.resourceName
+	                                                         tenantId:record.tenantId];
+	@synchronized (_cases) {
+		[_cases setObject:definition forKey:definition.definitionId];
+	}
+	return definition;
+}
+
+- (WFCaseDefinition *)caseForRecord:(WFCaseRecord *)record error:(NSError **)error
+{
+	@synchronized (_cases) {
+		WFCaseDefinition *cached = [_cases objectForKey:record.definitionId];
+		if (cached != nil) {
+			return cached;
+		}
+	}
+	WFDeploymentRecord *deployment = [_store deploymentWithId:record.deploymentId];
+	NSData *bytes = [deployment.resources objectForKey:record.resourceName];
+	NSArray *parsed = bytes != nil ? [WFCmmnReader casesFromData:bytes error:error] : nil;
+	for (WFCaseDefinition *candidate in parsed) {
+		if ([candidate.key isEqualToString:record.key]) {
+			return [self stampCase:candidate with:record];
+		}
+	}
+	if ((bytes == nil || parsed != nil) && error != NULL) {
+		*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+			@"resource %@ of deployment %@ no longer defines case %@",
+			record.resourceName, record.deploymentId, record.key]);
+	}
+	return nil;
+}
+
+- (WFCaseDefinition *)latestCaseDefinitionForKey:(NSString *)key error:(NSError **)error
+{
+	return [self wf_caseDefinitionForKey:key version:0 tenants:nil error:error];
+}
+
+- (WFCaseDefinition *)caseDefinitionForKey:(NSString *)key version:(NSInteger)version error:(NSError **)error
+{
+	return [self wf_caseDefinitionForKey:key version:version tenants:nil error:error];
+}
+
+- (WFCaseDefinition *)latestCaseDefinitionForKey:(NSString *)key
+                                        tenantId:(NSString *)tenantId
+                                           error:(NSError **)error
+{
+	return [self wf_caseDefinitionForKey:key version:0 tenants:WFTenantSelection(tenantId) error:error];
+}
+
+- (WFCaseDefinition *)caseDefinitionForKey:(NSString *)key
+                                   version:(NSInteger)version
+                                  tenantId:(NSString *)tenantId
+                                     error:(NSError **)error
+{
+	return [self wf_caseDefinitionForKey:key version:version tenants:WFTenantSelection(tenantId) error:error];
+}
+
+- (WFCaseDefinition *)wf_caseDefinitionForKey:(NSString *)key
+                                      version:(NSInteger)version
+                                      tenants:(NSArray *)tenants
+                                        error:(NSError **)error
+{
+	NSString *what = [NSString stringWithFormat:@"case %@%@", key,
+		version > 0 ? [NSString stringWithFormat:@" version %ld", (long)version] : @""];
+	WFCaseRecord *record = WFPickTenant([_store caseRecordsForKey:key version:version tenants:tenants],
+	                                    tenants, what, error);
+	return record != nil ? [self caseForRecord:record error:error] : nil;
+}
+
+- (WFCaseDefinition *)wf_caseDefinitionForKey:(NSString *)key
+                                 inDeployment:(NSString *)deploymentId
+                                        error:(NSError **)error
+{
+	for (WFCaseRecord *record in [_store caseRecordsInDeployment:deploymentId]) {
+		if ([record.key isEqualToString:key]) {
+			return [self caseForRecord:record error:error];
+		}
+	}
+	if (error != NULL) {
+		*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+			@"case %@ is not in deployment %@", key, deploymentId]);
+	}
+	return nil;
+}
+
+- (WFCaseDefinition *)caseDefinitionWithId:(NSString *)definitionId error:(NSError **)error
+{
+	@synchronized (_cases) {
+		WFCaseDefinition *cached = definitionId != nil ? [_cases objectForKey:definitionId] : nil;
+		if (cached != nil) {
+			return cached;
+		}
+	}
+	WFCaseRecord *record = [_store caseRecordWithId:definitionId];
+	if (record == nil) {
+		if (error != NULL) {
+			*error = WFRepositoryError(WFErrorInvalidDefinition,
+				[NSString stringWithFormat:@"no case definition %@", definitionId]);
+		}
+		return nil;
+	}
+	return [self caseForRecord:record error:error];
 }
 
 - (WFDecisionDefinition *)stampDecision:(WFDecisionDefinition *)parsed with:(WFDecisionRecord *)record
@@ -429,6 +576,14 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 		}
 		[decisions addObject:decision];
 	}
+	NSMutableArray *cases = [NSMutableArray array];
+	for (WFCaseRecord *caseRecord in [_store caseRecordsInDeployment:record.deploymentId]) {
+		WFCaseDefinition *definition = [self caseForRecord:caseRecord error:error];
+		if (definition == nil) {
+			return nil;
+		}
+		[cases addObject:definition];
+	}
 	WFDeployment *deployment = [[WFDeployment alloc] init];
 	deployment.deploymentId = record.deploymentId;
 	deployment.name = record.name;
@@ -436,6 +591,7 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	deployment.tenantId = record.tenantId;
 	deployment.definitions = definitions;
 	deployment.decisions = decisions;
+	deployment.cases = cases;
 	return deployment;
 }
 
@@ -476,6 +632,10 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	if (parsedDecisions == nil) {
 		return nil;
 	}
+	NSArray *parsedCases = [self parseCases:resources error:error];
+	if (parsedCases == nil) {
+		return nil;
+	}
 	for (NSArray *pair in parsed) {
 		NSError *refusal = [WFDeploymentRefusals([pair objectAtIndex:0], resources) firstObject];
 		if (refusal != nil) {
@@ -494,6 +654,15 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 		record.versionTag = decision.versionTag;
 		record.resourceName = [pair objectAtIndex:1];
 		[decisionRecords addObject:record];
+	}
+	NSMutableArray *caseRecords = [NSMutableArray array];
+	for (NSArray *pair in parsedCases) {
+		WFCaseDefinition *definition = [pair objectAtIndex:0];
+		WFCaseRecord *record = [[WFCaseRecord alloc] init];
+		record.key = definition.key;
+		record.name = definition.name;
+		record.resourceName = [pair objectAtIndex:1];
+		[caseRecords addObject:record];
 	}
 	WFDeploymentRecord *deploymentRecord = [[WFDeploymentRecord alloc] init];
 	deploymentRecord.deploymentId = [[NSUUID UUID] UUIDString];
@@ -591,6 +760,7 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	NSArray *stored = [_store insertDeployment:deploymentRecord
 	                               definitions:records
 	                                 decisions:decisionRecords
+	                                     cases:caseRecords
 	                                     error:error];
 	if (stored == nil) {
 		return nil;
@@ -608,6 +778,11 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 		[decisions addObject:[self stampDecision:[[parsedDecisions objectAtIndex:i] objectAtIndex:0]
 		                                    with:[decisionRecords objectAtIndex:i]]];
 	}
+	NSMutableArray *cases = [NSMutableArray array];
+	for (NSUInteger i = 0; i < [caseRecords count]; i++) {
+		[cases addObject:[self stampCase:[[parsedCases objectAtIndex:i] objectAtIndex:0]
+		                            with:[caseRecords objectAtIndex:i]]];
+	}
 	WFDeployment *deployment = [[WFDeployment alloc] init];
 	deployment.deploymentId = deploymentRecord.deploymentId;
 	deployment.name = name;
@@ -615,6 +790,7 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	deployment.tenantId = tenantId;
 	deployment.definitions = definitions;
 	deployment.decisions = decisions;
+	deployment.cases = cases;
 	return deployment;
 }
 

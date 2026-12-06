@@ -46,9 +46,12 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFDuration.m \
 	Source/WFBpmn.m \
 	Source/WFDmn.m \
+	Source/WFCmmn.m \
 	Source/WFEntities.m \
 	Source/WFCommandContext.m \
 	Source/WFServices.m \
+	Source/WFCaseCommands.m \
+	Source/WFCaseService.m \
 	Source/WFTaskQuery.m \
 	Source/WFIdentity.m \
 	Source/WFForm.m \
@@ -66,6 +69,7 @@ WorkflowKit_HEADER_FILES = \
 	WFFlowElements.h \
 	WFProcessDefinition.h \
 	WFDecision.h \
+	WFCase.h \
 	WFHandlers.h \
 	WFStore.h \
 	WFRepositoryService.h \
@@ -83,6 +87,7 @@ WorkflowKit_HEADER_FILES = \
 	WFManagementService.h \
 	WFExternalTaskService.h \
 	WFDecisionService.h \
+	WFCaseService.h \
 	WFProcessEngine.h \
 	WFBpmn.h \
 	WorkflowKit.h

@@ -190,7 +190,8 @@ the element is:
 - **Receive task:** Message (the message, and whether it starts the
   process).
 - **Call activity:** Called Process (process key, binding, version,
-  tenant).
+  tenant), or a called case (`camunda:caseRef`, its binding, version and
+  tenant); naming one forgets the other.
 - **Ad-hoc subprocess:** Ad-hoc (ordering, whether what still runs is
   canceled as it completes, the completion condition); it shows the
   tilde marker.

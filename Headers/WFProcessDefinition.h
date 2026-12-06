@@ -224,6 +224,9 @@
 /* The versionTag binding: the latest version of the called process
  * carrying the tag. */
 - (instancetype)setVersionTag:(NSString *)versionTag forElement:(NSString *)elementId;
+/* The call activity calls a case: its called element is a case's key
+ * (camunda:caseRef). */
+- (instancetype)setCallsCase:(BOOL)callsCase forElement:(NSString *)elementId;
 - (instancetype)addInput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
 - (instancetype)addOutput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
 /* The tenant a call activity's process, or a business rule task's

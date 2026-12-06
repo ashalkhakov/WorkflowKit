@@ -583,6 +583,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @interface WFCallActivity ()
 @property (nonatomic, readwrite) WFCalledElementBinding binding;
+@property (nonatomic, readwrite) BOOL callsCase;
 @property (nonatomic, readwrite) NSInteger calledElementVersion;
 @property (nonatomic, readwrite, copy) NSString *calledElementVersionTag;
 @property (nonatomic, readwrite, strong) WFFeelExpression *calledElementExpression;

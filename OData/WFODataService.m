@@ -9,6 +9,7 @@ NSString * const WFODataScopeOperationsRead = @"Operations.Read";
 NSString * const WFODataScopeOperationsManage = @"Operations.Manage";
 NSString * const WFODataScopeDeploy = @"Deployments.Create";
 NSString * const WFODataScopeExternalWork = @"ExternalTasks.Work";
+NSString * const WFODataScopeCaseWork = @"Cases.Work";
 NSString * const WFODataScopeReadAllTasks = @"Tasks.ReadAll";
 NSString * const WFODataScopeAssignTasks = @"Tasks.Assign";
 NSString * const WFODataScopeReadAllDefinitions = @"ProcessDefinitions.ReadAll";
@@ -135,7 +136,7 @@ WFODataIsNil(NSString *key, BOOL isNil)
 		}
 	}
 	NSArray *tenants = WFODataTenants(request);
-	if (tenants != nil) {
+	if (tenants != nil && self.tenantKeyPath != nil) {
 		[conditions addObject:WFTenantPredicate(self.tenantKeyPath, [tenants arrayByAddingObject:[NSNull null]])];
 	}
 	return [conditions count] == 0 ? nil
@@ -156,6 +157,43 @@ WFODataIsNil(NSString *key, BOOL isNil)
 {
 	(void)request;
 	return self.visible;
+}
+
+@end
+
+/* Variables: a process instance's, at the root of its execution tree, and
+ * a case instance's, each its own tenant's; a case worker without
+ * Operations.Read sees the cases'. */
+@interface WFODataVariablesHandler : WFODataHandler
+@end
+
+@implementation WFODataVariablesHandler
+
+- (instancetype)initWithEntity:(NSEntityDescription *)entity
+{
+	if ((self = [super initWithEntity:entity])) {
+		self.tenantKeyPath = nil;
+	}
+	return self;
+}
+
+- (NSPredicate *)wf_visibleInRequest:(ODataRequest *)request
+{
+	NSArray *tenants = WFODataTenants(request);
+	NSArray *allowed = tenants != nil ? [tenants arrayByAddingObject:[NSNull null]] : nil;
+	NSMutableArray *ofProcesses = [NSMutableArray arrayWithObjects:WFODataIsNil(@"execution", NO),
+		WFODataIsNil(@"execution.parent", YES), WFODataIsNil(@"execution.eventScopeParent", YES), nil];
+	NSMutableArray *ofCases = [NSMutableArray arrayWithObject:WFODataIsNil(@"caseExecution", NO)];
+	if (allowed != nil) {
+		[ofProcesses addObject:WFTenantPredicate(@"execution.tenantId", allowed)];
+		[ofCases addObject:WFTenantPredicate(@"caseExecution.tenantId", allowed)];
+	}
+	NSPredicate *cases = [NSCompoundPredicate andPredicateWithSubpredicates:ofCases];
+	if (!WFODataHasScope(request, WFODataScopeOperationsRead)) {
+		return cases;
+	}
+	return [NSCompoundPredicate orPredicateWithSubpredicates:@[
+		[NSCompoundPredicate andPredicateWithSubpredicates:ofProcesses], cases ]];
 }
 
 @end
@@ -249,7 +287,12 @@ WFODataIsNil(NSString *key, BOOL isNil)
 	                        @"HistoricJobLogs": @"WFHistoricJobLog",
 	                        @"HistoricDecisionInstances": @"WFHistoricDecisionInstance",
 	                        @"HistoricProcessInstances": @"WFHistoricProcessInstance",
-	                        @"HistoricTaskInstances": @"WFHistoricTaskInstance" };
+	                        @"HistoricTaskInstances": @"WFHistoricTaskInstance",
+	                        @"CaseDefinitions": @"WFCaseRecord",
+	                        @"CaseExecutions": @"WFCaseExecution",
+	                        @"HistoricCaseInstances": @"WFHistoricCaseInstance",
+	                        @"HistoricCaseActivityInstances": @"WFHistoricCaseActivityInstance" };
+	NSSet *casing = [NSSet setWithObjects:WFODataScopeOperationsRead, WFODataScopeCaseWork, nil];
 	for (NSString *set in sets) {
 		WFODataHandler *handler = [[WFODataHandler alloc] initWithEntity:[entities objectForKey:[sets objectForKey:set]]];
 		/* A form is its definition's tenant's, a resource its deployment's. */
@@ -258,6 +301,7 @@ WFODataIsNil(NSString *key, BOOL isNil)
 		handler.readScopes = [set isEqualToString:@"Forms"] ? working
 			: [set isEqualToString:@"ExternalTasks"] ? [NSSet setWithObjects:WFODataScopeOperationsRead,
 			                                              WFODataScopeExternalWork, nil]
+			: [set isEqualToString:@"CaseDefinitions"] || [set isEqualToString:@"CaseExecutions"] ? casing
 			: operating;
 		[service setHandler:handler forEntitySet:set];
 	}
@@ -271,13 +315,8 @@ WFODataIsNil(NSString *key, BOOL isNil)
 		WFODataIsNil(@"parent", YES), WFODataIsNil(@"eventScopeParent", YES) ]];
 	instances.readScopes = operating;
 	[service setHandler:instances forEntitySet:@"ProcessInstances"];
-	WFODataFilteredHandler *variables =
-		[[WFODataFilteredHandler alloc] initWithEntity:[entities objectForKey:@"WFVariable"]];
-	variables.visible = [NSCompoundPredicate andPredicateWithSubpredicates:@[
-		WFODataIsNil(@"execution", NO), WFODataIsNil(@"execution.parent", YES),
-		WFODataIsNil(@"execution.eventScopeParent", YES) ]];
-	variables.tenantKeyPath = @"execution.tenantId";
-	variables.readScopes = operating;
+	WFODataHandler *variables = [[WFODataVariablesHandler alloc] initWithEntity:[entities objectForKey:@"WFVariable"]];
+	variables.readScopes = casing;
 	[service setHandler:variables forEntitySet:@"Variables"];
 	return service;
 }

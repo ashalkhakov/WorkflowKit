@@ -8,6 +8,7 @@
 
 BOOL WFIsBpmnResource(NSString *name);
 BOOL WFIsDmnResource(NSString *name);
+BOOL WFIsCmmnResource(NSString *name);
 
 /* The forms of a definition's nodes, and of the nodes of the subprocesses
  * in it, by activity id. */

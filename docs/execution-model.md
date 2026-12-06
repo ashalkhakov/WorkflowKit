@@ -58,7 +58,7 @@ own, and its instance comes and goes as XML through the form's handler
 Who may use the API is twofold. What a caller may do at all is the OAuth
 scopes its identity provider grants, named for what they allow
 (`Tasks.Work`, `Operations.Read`, `Operations.Manage`,
-`Deployments.Create`, and `ExternalTasks.Work` for workers), declared on the sets and operations and checked by
+`Deployments.Create`, `ExternalTasks.Work` for workers, and `Cases.Work` for case workers), declared on the sets and operations and checked by
 ODataKit before anything runs. Which rows it sees is the processes': a
 person's tasks and those offered to them, and the definitions they may
 start, matched by user, group or claim; a few scopes lift those limits for
@@ -371,6 +371,31 @@ tasks, jobs, external tasks -- set across the instance and the instances
 it called, so each place that picks work up filters on its own table.
 A suspended definition is checked where any instance starts.
 
+## Cases
+
+A CMMN case runs on case executions (`WFCaseExecution`), a tree beside the
+process's: the case instance at the root, then one execution per plan
+item instance, each in its lifecycle's state. There are no tokens and no
+flows. What moves a case is a transition -- a plan item created, enabled,
+started, completed, terminated, exited, or a variable of the case
+changed -- and each transition is offered to the sentries of the live
+executions, which remember the on parts that have happened
+(`satisfiedParts`). A sentry whose parts have all happened, and whose if
+part holds, enters its available plan item or exits its live one. A
+stage looks again at whether it is done after each of its plan items
+completes, terminates or is disabled.
+
+The case instance holds the case's variables; plan items have none of
+their own. A plan item's execution goes once it is completed or
+terminated, and its history keeps the last state; the case instance stays
+until a case worker closes it. Each task's work is a BPMN element the
+reader builds (a user task, a call activity, a business rule task), so
+human tasks are ordinary task rows, and process and case tasks call as a
+call activity does. A process started by a process task points back at
+the case execution (`superCaseExecutionId`); a case started by a call
+activity points back at its execution (`superExecutionId`). A case worker's
+call runs as one command, as any other.
+
 ## History
 
 History is written in the same transaction as the runtime change, at the
@@ -379,7 +404,7 @@ configured level:
 | Level | Records |
 |---|---|
 | NONE | nothing |
-| ACTIVITY | process instances, activity instances, task instances |
+| ACTIVITY | process instances, activity instances, task instances, case instances and their plan items' instances |
 | AUDIT (default) | the above, and the latest value of each variable |
 | FULL | the above, every variable update, incidents, and a job log |
 
@@ -393,9 +418,9 @@ relationships, so a command faults in only the executions it touches.
 
 | Group | Entities |
 |---|---|
-| Repository | `WFDeployment`, `WFResource` (BPMN bytes), `WFDefinitionRecord` (key, version, deployment, resource, suspended) |
-| Runtime | `WFExecution` (parent/children, process instance, activity id, activity instance id, active, concurrent, scope, business key, suspended, super execution and called instance), `WFVariable`, `WFTask`, `WFIdentityLink`, `WFEventSubscription`, `WFJob`, `WFExternalTask`, `WFIncident` |
-| History | `WFHistoricProcessInstance`, `WFHistoricActivityInstance`, `WFHistoricTaskInstance`, `WFHistoricVariable`, `WFHistoricVariableUpdate`, `WFHistoricIncident`, `WFHistoricJobLog` |
+| Repository | `WFDeployment`, `WFResource` (BPMN bytes), `WFDefinitionRecord` (key, version, deployment, resource, suspended), `WFCaseRecord` |
+| Runtime | `WFExecution` (parent/children, process instance, activity id, activity instance id, active, concurrent, scope, business key, suspended, super execution and called instance), `WFVariable`, `WFTask`, `WFIdentityLink`, `WFEventSubscription`, `WFJob`, `WFExternalTask`, `WFIncident`, `WFCaseExecution` |
+| History | `WFHistoricProcessInstance`, `WFHistoricActivityInstance`, `WFHistoricTaskInstance`, `WFHistoricVariable`, `WFHistoricVariableUpdate`, `WFHistoricIncident`, `WFHistoricJobLog`, `WFHistoricCaseInstance`, `WFHistoricCaseActivityInstance` |
 
 ## BPMN extensions and expressions
 
@@ -446,7 +471,7 @@ predates FEEL; Camunda 8 moved to FEEL.
 
 - **No Java.** Delegates, listeners and scripts are Objective-C objects found
   by key. No JavaScript.
-- **No identity service**, no CMMN, no DMN, no forms engine.
+- **No identity service.**
 - **One node first.** The job executor is written for many, but only one is
   tested.
 - **`asyncAfter` with several outgoing flows**, which the reference's

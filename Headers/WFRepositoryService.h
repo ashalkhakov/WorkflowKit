@@ -1,5 +1,6 @@
 #import "WFProcessDefinition.h"
 #import "WFDecision.h"
+#import "WFCase.h"
 
 @class WFStore;
 
@@ -12,6 +13,7 @@
 @property (nonatomic, readonly, copy) NSString *tenantId;
 @property (nonatomic, readonly, copy) NSArray<WFProcessDefinition *> *definitions;
 @property (nonatomic, readonly, copy) NSArray<WFDecisionDefinition *> *decisions;
+@property (nonatomic, readonly, copy) NSArray<WFCaseDefinition *> *cases;
 @end
 
 /*
@@ -23,7 +25,8 @@
  * first deployment of a key is version 1, and every later one the next.
  * Instances run on the version they started on. Every resource whose name
  * ends in .dmn or .dmn11.xml is read the same way, each decision in it
- * versioned per decision key.
+ * versioned per decision key, and every one ending in .cmmn or
+ * .cmmn11.xml, each case in it versioned per case key.
  *
  * Definitions are read back from the stored BPMN when first needed, so an
  * engine opened on an existing store needs nothing deployed again.
@@ -111,6 +114,21 @@
                               versionTag:(NSString *)versionTag
                                 tenantId:(NSString *)tenantId
                                    error:(NSError **)error;
+
+- (WFCaseDefinition *)latestCaseDefinitionForKey:(NSString *)key error:(NSError **)error;
+/* version 0 means the latest. */
+- (WFCaseDefinition *)caseDefinitionForKey:(NSString *)key
+                                   version:(NSInteger)version
+                                     error:(NSError **)error;
+- (WFCaseDefinition *)caseDefinitionWithId:(NSString *)definitionId error:(NSError **)error;
+/* The same, among the tenant's cases; nil, those of no tenant. */
+- (WFCaseDefinition *)latestCaseDefinitionForKey:(NSString *)key
+                                        tenantId:(NSString *)tenantId
+                                           error:(NSError **)error;
+- (WFCaseDefinition *)caseDefinitionForKey:(NSString *)key
+                                   version:(NSInteger)version
+                                  tenantId:(NSString *)tenantId
+                                     error:(NSError **)error;
 
 /* A suspended definition starts no instances -- by the API, a message, a
  * signal, its timer or a call activity. With includeInstances its running

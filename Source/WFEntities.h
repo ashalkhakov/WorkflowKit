@@ -16,6 +16,8 @@
 #import "WFExecutionEntity.h"
 #import "WFExecutionEntity+CoreDataProperties.h"
 
+#import "WFCaseExecutionEntity+CoreDataClass.h"
+#import "WFCaseRecordEntity+CoreDataClass.h"
 #import "WFDataStoreEntity+CoreDataClass.h"
 #import "WFDecisionRecordEntity+CoreDataClass.h"
 #import "WFDefinitionRecordEntity+CoreDataClass.h"
@@ -24,6 +26,8 @@
 #import "WFExternalTaskEntity+CoreDataClass.h"
 #import "WFFormRecordEntity+CoreDataClass.h"
 #import "WFHistoricActivityInstanceEntity+CoreDataClass.h"
+#import "WFHistoricCaseActivityInstanceEntity+CoreDataClass.h"
+#import "WFHistoricCaseInstanceEntity+CoreDataClass.h"
 #import "WFHistoricDecisionInstanceEntity+CoreDataClass.h"
 #import "WFHistoricIncidentEntity+CoreDataClass.h"
 #import "WFHistoricJobLogEntity+CoreDataClass.h"

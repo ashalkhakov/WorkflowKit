@@ -21,9 +21,10 @@ WORKFLOWKIT_EXPORT NSString * const WFBuiltDeploymentExtension;
 
 @property (nonatomic, readonly, copy) NSString *name;
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, NSData *> *resources;
-/* The keys of the processes and the decisions it deploys. */
+/* The keys of the processes, the decisions and the cases it deploys. */
 @property (nonatomic, readonly, copy) NSArray<NSString *> *processKeys;
 @property (nonatomic, readonly, copy) NSArray<NSString *> *decisionKeys;
+@property (nonatomic, readonly, copy) NSArray<NSString *> *caseKeys;
 
 /* A deployment's directory as resources: every file under it by its path
  * there, hidden ones aside -- what wf-serve deploys of a directory. */

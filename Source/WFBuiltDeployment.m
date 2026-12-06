@@ -2,6 +2,7 @@
 #import "WFDeployment+Internal.h"
 #import "WFBpmn.h"
 #import "WFDecision.h"
+#import "WFCase.h"
 #import "WFStore.h"
 #import "WFTypes.h"
 
@@ -32,6 +33,7 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 @property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSData *> *resources;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *processKeys;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *decisionKeys;
+@property (nonatomic, readwrite, copy) NSArray<NSString *> *caseKeys;
 @end
 
 @implementation WFBuiltDeployment
@@ -80,6 +82,7 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 		return nil;
 	}
 	NSMutableArray *processKeys = [NSMutableArray array], *decisionKeys = [NSMutableArray array];
+	NSMutableArray *caseKeys = [NSMutableArray array];
 	for (NSString *path in [[resources allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
 		NSData *bytes = [resources objectForKey:path];
 		if (WFIsBpmnResource(path)) {
@@ -90,6 +93,10 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 			for (WFDecisionDefinition *decision in [WFDmnReader decisionsFromData:bytes error:NULL]) {
 				[decisionKeys addObject:decision.key];
 			}
+		} else if (WFIsCmmnResource(path)) {
+			for (WFCaseDefinition *definition in [WFCmmnReader casesFromData:bytes error:NULL]) {
+				[caseKeys addObject:definition.key];
+			}
 		}
 	}
 	WFBuiltDeployment *deployment = [[self alloc] init];
@@ -97,6 +104,7 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 	deployment.resources = resources;
 	deployment.processKeys = processKeys;
 	deployment.decisionKeys = decisionKeys;
+	deployment.caseKeys = caseKeys;
 	return deployment;
 }
 
@@ -138,6 +146,7 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 	deployment.resources = resources;
 	deployment.processKeys = [manifest objectForKey:@"Processes"] ?: @[];
 	deployment.decisionKeys = [manifest objectForKey:@"Decisions"] ?: @[];
+	deployment.caseKeys = [manifest objectForKey:@"Cases"] ?: @[];
 	return deployment;
 }
 
@@ -164,7 +173,8 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 		}
 	}
 	NSDictionary *manifest = @{ @"Format": @(WFBuiltDeploymentFormat), @"Name": self.name, @"Resources": paths,
-	                            @"Processes": self.processKeys ?: @[], @"Decisions": self.decisionKeys ?: @[] };
+	                            @"Processes": self.processKeys ?: @[], @"Decisions": self.decisionKeys ?: @[],
+	                            @"Cases": self.caseKeys ?: @[] };
 	NSData *data = [NSPropertyListSerialization dataWithPropertyList:manifest format:NSPropertyListXMLFormat_v1_0
 	                                                         options:0 error:error];
 	if (data == nil || ![data writeToURL:[partial URLByAppendingPathComponent:WFManifestName] options:0 error:error]) {

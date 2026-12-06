@@ -150,6 +150,13 @@
 #include "WFTenantTests.inc"
 @end
 
+@interface WFCaseSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFCaseSQLiteTests
+#include "WFCaseTests.inc"
+@end
+
 @interface WFTransactionSQLiteTests : WFSQLiteTestCase
 @end
 

@@ -95,6 +95,27 @@ WFIds(NSArray<WFProblem *> *problems)
 	XCTAssertEqualObjects([[problems firstObject] resourceName], @"rules.dmn");
 }
 
+/* A case the engine cannot run, and a case key two files define. */
+- (void)testCasesAreCheckedToo
+{
+	NSString *cmmn = @"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" id=\"d\">"
+		@"<cmmn:case id=\"claim\"><cmmn:casePlanModel id=\"plan\"><cmmn:planItem id=\"PI_t\" definitionRef=\"t\"/>"
+		@"<cmmn:task id=\"t\"/></cmmn:casePlanModel></cmmn:case></cmmn:definitions>";
+	XCTAssertEqualObjects([WFDeploymentChecker problemsInResources:@{ @"claim.cmmn": WFBytes(cmmn) }], @[]);
+	NSArray<WFProblem *> *problems = [WFDeploymentChecker problemsInResources:@{ @"claim.cmmn": WFBytes(cmmn),
+		@"again.cmmn11.xml": WFBytes(cmmn) }];
+	XCTAssertEqualObjects(WFIds(problems), @[ @"claim" ], @"%@", problems);
+	XCTAssertTrue([[[problems firstObject] message] rangeOfString:@"defined twice"].location != NSNotFound);
+
+	NSString *listener = [cmmn stringByReplacingOccurrencesOfString:@"<cmmn:task id=\"t\"/>"
+	                                                     withString:@"<cmmn:userEventListener id=\"t\"/>"];
+	problems = [WFDeploymentChecker problemsInResources:@{ @"claim.cmmn": WFBytes(listener) }];
+	XCTAssertEqual([problems count], (NSUInteger)1, @"%@", problems);
+	XCTAssertEqualObjects([[problems firstObject] resourceName], @"claim.cmmn");
+	XCTAssertTrue([[[problems firstObject] message] rangeOfString:@"event listener"].location != NSNotFound,
+		@"%@", problems);
+}
+
 /* A process that imports an object-role model and a flow beside it
  * (ORMKit's): its tasks done with the model's forms and the flow's
  * entries, by form key; a key naming what it does not import, and an

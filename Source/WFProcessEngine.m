@@ -73,6 +73,7 @@ WFIsConflict(NSError *error)
 	_managementService = [[WFManagementService alloc] initWithProcessEngine:self];
 	_externalTaskService = [[WFExternalTaskService alloc] initWithProcessEngine:self];
 	_decisionService = [[WFDecisionService alloc] initWithProcessEngine:self];
+	_caseService = [[WFCaseService alloc] initWithProcessEngine:self];
 	_delegates = [NSMutableDictionary dictionary];
 	_delegateClasses = [NSMutableDictionary dictionary];
 	_plugins = [NSMutableArray array];

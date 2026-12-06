@@ -3,8 +3,8 @@
 [![Build](https://github.com/ashalkhakov/WorkflowKit/actions/workflows/build.yml/badge.svg)](https://github.com/ashalkhakov/WorkflowKit/actions/workflows/build.yml)
 
 A **BPMN 2.0 workflow engine** in Objective-C, for **macOS, Linux and
-Windows (GNUstep)**. It runs processes and DMN decisions as Camunda
-Modeler draws them: user tasks with forms, service tasks done by
+Windows (GNUstep)**. It runs processes, DMN decisions and CMMN cases as
+Camunda Modeler draws them: user tasks with forms, service tasks done by
 workers, timers, messages, signals, errors, subprocesses, call
 activities, transactions and compensation. Each command commits in one
 Core Data transaction, in memory, in SQLite, or in PostgreSQL or MySQL.
@@ -128,6 +128,10 @@ Issues navigator shows, as you edit, everything the engine would refuse
 - **Decisions**: DMN 1.1–1.3 decision tables with every common hit
   policy, literal expressions and required decisions, evaluated by
   business rule tasks or on their own.
+- **Cases**: CMMN 1.1 stages, human, process, case and decision tasks
+  and milestones, with sentries, manual activation, required and
+  repetition rules, worked through a case service, the OData API, or a
+  call activity's `camunda:caseRef`.
 - **Forms**: `camunda:formData` fields checked by the engine, and XForms
   documents deployed beside the process, with handlers that build a
   form's instance and read it back.
@@ -149,8 +153,9 @@ The full list, construct by construct, is the
   delegates, no scripts (JavaScript, Groovy), no JUEL beyond the
   compatibility subset, and no REST API compatible with Camunda's.
 - **Refused on import**: message flows between pools (each pool's
-  process is read on its own) and CMMN. The reader names what it refuses rather than dropping
-  it.
+  process is read on its own), and CMMN's event listeners,
+  discretionary items and case files. The reader names what it refuses
+  rather than dropping it. The designer has no CMMN canvas.
 - **DMN**: no `PRIORITY` or `OUTPUT ORDER`, business knowledge models or
   boxed expressions other than tables and literals.
 - **FEEL**: no times without a date, time zones by name, names with

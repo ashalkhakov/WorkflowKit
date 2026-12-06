@@ -334,7 +334,7 @@ WFCallActivityXML(NSString *elementId, NSString *attributes, NSString *extension
 		@[ @" camunda:calledElementBinding=\"version\"", @"", @"calledElementVersion" ],
 		@[ @" camunda:calledElementTenantId=\"\"", @"", @"calledElementTenantId is empty" ],
 		@[ @" camunda:calledElementTenantId=\"=a +\"", @"", @"calledElementTenantId" ],
-		@[ @" camunda:caseRef=\"review\"", @"", @"caseRef" ],
+		@[ @" camunda:caseRef=\"review\"", @"", @"not both" ],
 		@[ @" camunda:variableMappingDelegateExpression=\"${a + b}\"", @"", @"not a name" ],
 		@[ @"", @"<camunda:out businessKey=\"#{execution.processBusinessKey}\"/>", @"businessKey" ],
 		@[ @"", @"<camunda:in source=\"a\"/>", @"target" ],
@@ -518,4 +518,45 @@ WFCallActivityXML(NSString *elementId, NSString *attributes, NSString *extension
 	XCTAssertEqualObjects([computed.sourceExpression valueWithVariables:@{ @"a": @1 }], [NSDecimalNumber numberWithInt:2]);
 	XCTAssertTrue([[node.outputs firstObject] isAllVariables]);
 	XCTAssertTrue([[node.outputs firstObject] isLocal]);
+}
+
+/* camunda:caseRef with Camunda's case binding and tenant, read and
+ * written back; what is only for calling a process, refused. */
+- (void)testReadsAndWritesACaseCall
+{
+	NSError *error = nil;
+	NSString *call = [WFCallActivityXML(@"call",
+		@" camunda:caseRef=\"claim\" camunda:caseBinding=\"version\" camunda:caseVersion=\"3\" camunda:caseTenantId=\"a\"",
+		@"<camunda:in source=\"x\" target=\"y\"/><camunda:out variables=\"all\"/>")
+		stringByReplacingOccurrencesOfString:@" calledElement=\"child\"" withString:@""];
+	NSArray *read = [WFBpmnReader definitionsFromData:[WFCallerDocument(call) dataUsingEncoding:NSUTF8StringEncoding]
+	                                            error:&error];
+	XCTAssertEqual([read count], (NSUInteger)2, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:[read lastObject] error:&error];
+	XCTAssertTrue([written rangeOfString:@"camunda:caseRef=\"claim\""].location != NSNotFound, @"%@", written);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	WFCallActivity *node = (WFCallActivity *)[again nodeWithId:@"call"];
+	XCTAssertTrue(node.callsCase, @"%@\n%@", error, written);
+	XCTAssertEqualObjects(node.calledElement, @"claim");
+	XCTAssertEqual(node.binding, WFCalledElementBindingVersion);
+	XCTAssertEqual(node.calledElementVersion, (NSInteger)3);
+	XCTAssertEqualObjects(node.calledElementTenantId, @"a");
+	XCTAssertEqual([node.inputs count], (NSUInteger)1);
+	XCTAssertTrue([[node.outputs firstObject] isAllVariables]);
+
+	NSArray *cases = @[
+		@[ @" camunda:caseRef=\"\"", @"caseRef is empty" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:caseBinding=\"versionTag\"", @"caseBinding \"versionTag\"" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:caseBinding=\"version\"", @"caseVersion" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:calledElementBinding=\"deployment\"", @"not a case" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:variableMappingClass=\"M\"", @"not a case" ],
+	];
+	for (NSArray *c in cases) {
+		NSString *xml = [WFCallActivityXML(@"call", [c objectAtIndex:0], nil)
+			stringByReplacingOccurrencesOfString:@" calledElement=\"child\"" withString:@""];
+		XCTAssertNil([WFBpmnReader definitionsFromData:[WFCallerDocument(xml) dataUsingEncoding:NSUTF8StringEncoding]
+		                                         error:&error], @"%@ was accepted", c);
+		XCTAssertTrue([[error localizedDescription] rangeOfString:[c objectAtIndex:1]].location != NSNotFound,
+			@"%@: %@", [c objectAtIndex:1], error);
+	}
 }

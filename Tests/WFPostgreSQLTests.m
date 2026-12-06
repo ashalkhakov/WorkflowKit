@@ -150,6 +150,13 @@
 #include "WFTenantTests.inc"
 @end
 
+@interface WFCasePostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFCasePostgreSQLTests
+#include "WFCaseTests.inc"
+@end
+
 @interface WFTransactionPostgreSQLTests : WFPostgreSQLTestCase
 @end
 

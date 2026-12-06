@@ -84,6 +84,10 @@ WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *te
 @property (nonatomic, copy) NSString *tenantId;
 @end
 
+/* A case as deployed: one version of one case key, as a decision is. */
+@interface WFCaseRecord : WFDecisionRecord
+@end
+
 @interface WFStore : NSObject
 
 /* The compiled WorkflowKit.momd: the file WORKFLOWKIT_MODEL names if set
@@ -122,12 +126,13 @@ WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *te
  * them. A definition with a message start event gets a start subscription
  * for it, replacing the previous version's; a message name another process
  * key of the tenant already starts on is an error. A timer start event
- * gets a job, replacing the previous version's. Decisions are versioned
- * per decision key and tenant as definitions are; their records are given
- * their version and id in place. */
+ * gets a job, replacing the previous version's. Decisions and cases are
+ * versioned per key and tenant as definitions are; their records are
+ * given their version and id in place. */
 - (NSArray<WFDefinitionRecord *> *)insertDeployment:(WFDeploymentRecord *)deployment
                                         definitions:(NSArray<WFDefinitionRecord *> *)definitions
                                           decisions:(NSArray<WFDecisionRecord *> *)decisions
+                                              cases:(NSArray<WFCaseRecord *> *)cases
                                               error:(NSError **)error;
 /* The most recent deployment of that name for the tenant (nil: for none),
  * resources included. */
@@ -152,5 +157,11 @@ WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *te
                                             versionTag:(NSString *)versionTag
                                                tenants:(NSArray *)tenants;
 - (WFDecisionRecord *)decisionRecordWithId:(NSString *)definitionId;
+/* The same for cases. */
+- (NSArray<WFCaseRecord *> *)caseRecordsInDeployment:(NSString *)deploymentId;
+- (NSArray<WFCaseRecord *> *)caseRecordsForKey:(NSString *)key
+                                       version:(NSInteger)version
+                                       tenants:(NSArray *)tenants;
+- (WFCaseRecord *)caseRecordWithId:(NSString *)definitionId;
 
 @end

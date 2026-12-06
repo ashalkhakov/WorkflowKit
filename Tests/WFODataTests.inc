@@ -64,7 +64,8 @@
 	XCTAssertTrue([type(@"Variable") rangeOfString:@"Name=\"Type\""].location == NSNotFound, @"%@", type(@"Variable"));
 	XCTAssertTrue([type(@"Task") rangeOfString:@"ActivityInstanceId"].location == NSNotFound, @"%@", type(@"Task"));
 	XCTAssertEqualObjects([service.entitySets sortedArrayUsingSelector:@selector(compare:)],
-		(@[ @"DecisionDefinitions", @"Deployments", @"ExternalTasks", @"Forms", @"HistoricActivityInstances",
+		(@[ @"CaseDefinitions", @"CaseExecutions", @"DecisionDefinitions", @"Deployments", @"ExternalTasks", @"Forms",
+		    @"HistoricActivityInstances", @"HistoricCaseActivityInstances", @"HistoricCaseInstances",
 		    @"HistoricDecisionInstances", @"HistoricIncidents", @"HistoricJobLogs", @"HistoricProcessInstances",
 		    @"HistoricTaskInstances", @"HistoricVariableUpdates", @"Incidents", @"Jobs", @"ProcessDefinitions",
 		    @"ProcessInstances", @"Resources", @"Tasks", @"Variables" ]));
@@ -688,3 +689,94 @@
 		(NSInteger)2);
 }
 
+
+/* Cases through the API: created, their executions and variables read,
+ * worked by case workers with their scope, each tenant's apart. */
+- (void)testODataWorksCases
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	ODataService *service = [self serviceFor:engine];
+	NSString *cmmn = @"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" "
+		@"xmlns:camunda=\"http://camunda.org/schema/1.0/cmmn\" id=\"d\">"
+		@"<cmmn:case id=\"claim\"><cmmn:casePlanModel id=\"plan\" autoComplete=\"true\">"
+		@"<cmmn:planItem id=\"check\" definitionRef=\"checkDef\"><cmmn:itemControl><cmmn:requiredRule/>"
+		@"</cmmn:itemControl></cmmn:planItem>"
+		@"<cmmn:planItem id=\"call\" definitionRef=\"callDef\"/>"
+		@"<cmmn:humanTask id=\"checkDef\" name=\"Check\" camunda:assignee=\"ann\"/>"
+		@"<cmmn:task id=\"callDef\"><cmmn:defaultControl><cmmn:manualActivationRule/></cmmn:defaultControl></cmmn:task>"
+		@"</cmmn:casePlanModel></cmmn:case></cmmn:definitions>";
+	for (NSString *tenant in @[ @"a", @"b" ]) {
+		XCTAssertNotNil([engine.repositoryService deployResources:@{ @"claim.cmmn": [cmmn dataUsingEncoding:NSUTF8StringEncoding] }
+		                                                     name:@"claim" tenantId:tenant filterDuplicates:NO
+		                                                    error:&error], @"%@", error);
+	}
+	NSDictionary *worker = @{ @"X-User": @"ann", @"X-Scopes": @"Tasks.Work Cases.Work", @"X-Tenants": @"a" };
+	NSDictionary *clerk = @{ @"X-User": @"bob", @"X-Scopes": @"Tasks.Work" };
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"CreateCaseInstance" body:@{ @"Key": @"claim" }
+	                                  headers:clerk service:service]]), (NSInteger)403);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"CreateCaseInstance"
+	                                     body:@{ @"Key": @"claim", @"TenantId": @"b" } headers:worker service:service]]),
+		(NSInteger)403);
+	NSDictionary *created = [self send:@"POST" path:@"CreateCaseInstance"
+	                              body:@{ @"Key": @"claim", @"BusinessKey": @"c-1", @"Variables": @{ @"amount": @5 } }
+	                           headers:worker service:service];
+	XCTAssertEqual([self statusOf:created], (NSInteger)200, @"%@", [created objectForKey:@"text"]);
+	NSDictionary *instance = [self jsonOf:created];
+	NSString *cid = [instance objectForKey:@"CaseExecutionId"];
+	XCTAssertEqualObjects([instance objectForKey:@"CaseInstanceId"], cid);
+	XCTAssertEqualObjects([instance objectForKey:@"TenantId"], @"a");
+	XCTAssertEqualObjects([instance objectForKey:@"State"], @"active");
+	XCTAssertEqualObjects([instance objectForKey:@"BusinessKey"], @"c-1");
+	XCTAssertNotNil([engine.caseService createCaseInstanceByKey:@"claim" tenantId:@"b" businessKey:nil
+	                                                  variables:@{ @"amount": @9 } error:&error], @"%@", error);
+
+	NSDictionary *executions = [self send:@"GET" path:@"CaseExecutions" body:nil headers:worker service:service];
+	XCTAssertEqual([self statusOf:executions], (NSInteger)200, @"%@", [executions objectForKey:@"text"]);
+	NSArray *rows = [[self jsonOf:executions] objectForKey:@"value"];
+	XCTAssertEqualObjects([NSDictionary dictionaryWithObjects:[rows valueForKey:@"State"]
+	                                                  forKeys:[rows valueForKey:@"ActivityId"]],
+		(@{ @"plan": @"active", @"check": @"active", @"call": @"enabled" }), @"a's alone");
+	NSDictionary *callRow = [[rows filteredArrayUsingPredicate:
+		[NSPredicate predicateWithFormat:@"ActivityId == %@", @"call"]] firstObject];
+	XCTAssertEqualObjects([[[self jsonOf:[self send:@"GET" path:@"Variables" body:nil headers:worker service:service]]
+		objectForKey:@"value"] valueForKey:@"Number"], @[ @5 ], @"a's case's, without Operations.Read");
+	XCTAssertEqualObjects([[[self jsonOf:[self send:@"GET" path:@"CaseDefinitions" body:nil headers:worker service:service]]
+		objectForKey:@"value"] valueForKey:@"TenantId"], @[ @"a" ]);
+	XCTAssertEqual(([self statusOf:[self send:@"GET" path:@"HistoricCaseInstances" body:nil headers:worker
+	                                  service:service]]), (NSInteger)403);
+
+	NSString *call = [NSString stringWithFormat:@"CaseExecutions('%@')", [callRow objectForKey:@"CaseExecutionId"]];
+	NSDictionary *disabled = [self send:@"POST" path:[call stringByAppendingString:@"/WorkflowKit.Disable"] body:nil
+	                            headers:worker service:service];
+	XCTAssertEqual([self statusOf:disabled], (NSInteger)204, @"%@", [disabled objectForKey:@"text"]);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:[call stringByAppendingString:@"/WorkflowKit.Disable"] body:nil
+	                                  headers:worker service:service]]), (NSInteger)409);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:[call stringByAppendingString:@"/WorkflowKit.Reenable"] body:nil
+	                                  headers:worker service:service]]), (NSInteger)204);
+	NSString *root = [NSString stringWithFormat:@"CaseExecutions('%@')", cid];
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:[root stringByAppendingString:@"/WorkflowKit.SetVariables"]
+	                                     body:@{ @"Variables": @{ @"note": @"seen" } } headers:worker service:service]]),
+		(NSInteger)204);
+
+	NSDictionary *tasks = [self jsonOf:[self send:@"GET" path:@"Tasks" body:nil headers:worker service:service]];
+	XCTAssertEqualObjects([[tasks objectForKey:@"value"] valueForKey:@"Name"], @[ @"Check" ]);
+	NSString *task = [NSString stringWithFormat:@"Tasks('%@')/WorkflowKit.Complete",
+		[[[tasks objectForKey:@"value"] firstObject] objectForKey:@"TaskId"]];
+	NSDictionary *completed = [self send:@"POST" path:task body:@{ @"Variables": @{ @"verdict": @"ok" } }
+	                             headers:worker service:service];
+	XCTAssertEqual([self statusOf:completed], (NSInteger)204, @"%@", [completed objectForKey:@"text"]);
+	XCTAssertEqualObjects([[self jsonOf:[self send:@"GET" path:root body:nil headers:worker service:service]]
+		objectForKey:@"State"], @"completed");
+	NSDictionary *closed = [self send:@"POST" path:[root stringByAppendingString:@"/WorkflowKit.Close"] body:nil
+	                          headers:worker service:service];
+	XCTAssertEqual([self statusOf:closed], (NSInteger)204, @"%@", [closed objectForKey:@"text"]);
+	NSDictionary *history = [self jsonOf:[self get:[NSString stringWithFormat:@"HistoricCaseInstances('%@')", cid]
+	                                       service:service]];
+	XCTAssertEqualObjects([history objectForKey:@"State"], @"closed");
+	NSArray *activities = [[self jsonOf:[self get:[NSString stringWithFormat:
+		@"HistoricCaseActivityInstances?$filter=CaseInstanceId eq '%@'", cid] service:service]] objectForKey:@"value"];
+	XCTAssertEqualObjects([NSDictionary dictionaryWithObjects:[activities valueForKey:@"State"]
+	                                                  forKeys:[activities valueForKey:@"ActivityId"]],
+		(@{ @"check": @"completed", @"call": @"terminated" }));
+}

@@ -20,12 +20,17 @@
  *   ProcessDefinitions        deployed definitions, every version
  *   Forms                     their user tasks' and start events' forms
  *   HistoricProcessInstances  and HistoricTaskInstances, as history keeps them
+ *   CaseDefinitions           deployed cases (CMMN), every version
+ *   CaseExecutions            case instances (CaseExecutionId equal to
+ *                             CaseInstanceId) and their plan items'
+ *                             executions, in their lifecycle's State
+ *   HistoricCaseInstances     and HistoricCaseActivityInstances
  *
  * What the engine keeps for itself -- the execution tree, locks, jobs,
  * subscriptions -- is not served (OData.served NO in the model).
  *
- * A variable is a process instance's own (ProcessInstances(id)/Variables),
- * its value in the property of its type: Text, Number, Boolean, Date,
+ * A variable is a process instance's own (ProcessInstances(id)/Variables)
+ * or a case instance's (its CaseInstance, a case execution), its value in the property of its type: Text, Number, Boolean, Date,
  * Json or Bytes, the others null. Tasks are filtered by them as by any
  * navigation:
  *
@@ -56,6 +61,15 @@
  *   Tasks(id)/WorkflowKit.SubmitForm(Instance)
  *   SubmitStartForm(Key, BusinessKey, Instance, TenantId)
  *   Deploy(Name, Resources, TenantId)
+ *
+ * Cases are worked through it as through WFCaseService:
+ *
+ *   CreateCaseInstance(Key, BusinessKey, Variables, TenantId)
+ *   CaseExecutions(id)/WorkflowKit.ManualStart(Variables), .Disable,
+ *       .Reenable, .Complete(Variables), .Terminate, .Close,
+ *       .SetVariables(Variables), .RemoveVariables(Names)
+ *
+ * A case's human tasks are Tasks, worked as a process's are.
  *
  * External tasks are worked through it as through WFExternalTaskService,
  * by workers anywhere:
@@ -129,6 +143,9 @@
  *   ExternalTasks.Work  a worker's: ExternalTasks, FetchAndLock and what
  *                       the worker holding a lock does with it; Unlock
  *                       and SetRetries are Operations.Manage
+ *   Cases.Work          a case worker's: CaseDefinitions, CaseExecutions,
+ *                       the case instances' Variables, and the case
+ *                       actions, which Operations.Manage allows too
  *
  * The service requires a signed-in caller: without an authenticator, or a
  * principal, a request is answered 401.
@@ -138,6 +155,7 @@ WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeOperationsRead;      /* Ope
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeOperationsManage;    /* Operations.Manage */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeDeploy;              /* Deployments.Create */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeExternalWork;        /* ExternalTasks.Work */
+WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeCaseWork;            /* Cases.Work */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeReadAllTasks;        /* Tasks.ReadAll */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeAssignTasks;         /* Tasks.Assign */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeReadAllDefinitions;  /* ProcessDefinitions.ReadAll */

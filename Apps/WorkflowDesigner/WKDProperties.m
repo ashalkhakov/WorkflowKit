@@ -546,17 +546,41 @@ static NSArray *
 WKDCallActivityProperties(void)
 {
 	NSArray *binding = WKDBindingChoice();
-	WKDProperty *called = WKDPlain(@"Called process", @"calledElement");
+	/* A call activity calls a process or a case: naming one forgets the
+	 * other. */
+	WKDProperty *called = WKDMake(@"Called process", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDAttribute(element, @"calledElement");
+	}, WKDEditing(@"Called Process", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetAttribute(element, @"calledElement", [value length] > 0 ? value : nil);
+		if ([value length] > 0) {
+			WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, @"caseRef", nil);
+		}
+	}));
 	called.placeholder = @"A process key, or ${expression}";
+	WKDProperty *calledCase = WKDMake(@"Called case", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"caseRef");
+	}, WKDEditing(@"Called Case", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, @"caseRef", [value length] > 0 ? value : nil);
+		if ([value length] > 0) {
+			WKDSetAttribute(element, @"calledElement", nil);
+		}
+	}));
+	calledCase.placeholder = @"Or a CMMN case key, or ${expression}";
 	WKDProperty *mapping = WKDCamunda(@"Mapping delegate", @"variableMappingDelegateExpression");
 	mapping.placeholder = @"${mapper}";
 	WKDProperty *tenant = WKDCamunda(@"Tenant", @"calledElementTenantId");
 	tenant.placeholder = @"The process's tenant; a tenant id, or ${expression}";
+	WKDProperty *caseTenant = WKDCamunda(@"Case tenant", @"caseTenantId");
+	caseTenant.placeholder = @"The process's tenant; a tenant id, or ${expression}";
 	return @[ called,
 	          WKDChoice(WKDCamunda(@"Binding", @"calledElementBinding"), binding[0], binding[1]),
 	          WKDCamunda(@"Version", @"calledElementVersion"),
 	          WKDCamunda(@"Version tag", @"calledElementVersionTag"), tenant,
-	          WKDCamunda(@"Mapping class", @"variableMappingClass"), mapping ];
+	          WKDCamunda(@"Mapping class", @"variableMappingClass"), mapping,
+	          calledCase,
+	          WKDChoice(WKDCamunda(@"Case binding", @"caseBinding"), @[ @"", @"deployment", @"version" ],
+	                    @[ @"Latest", @"Same deployment", @"Version" ]),
+	          WKDCamunda(@"Case version", @"caseVersion"), caseTenant ];
 }
 
 static WKDProperty *

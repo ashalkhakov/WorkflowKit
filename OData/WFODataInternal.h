@@ -2,6 +2,7 @@
 #import "WFProcessEngine.h"
 
 @class WFExecutionEntity;
+@class WFCaseExecutionEntity;
 
 @protocol WFODataServiceActions <ODataActions>
 - (WFExecutionEntity *)startProcessInstanceWithKey:(NSString *)key
@@ -25,6 +26,11 @@
                                      instance:(NSString *)instance
                                      tenantId:(NSString *)tenantId
                                         reply:(ODataReply *)reply;
+- (WFCaseExecutionEntity *)createCaseInstanceWithKey:(NSString *)key
+                                         businessKey:(NSString *)businessKey
+                                           variables:(NSDictionary *)variables
+                                            tenantId:(NSString *)tenantId
+                                               reply:(ODataReply *)reply;
 /* The external tasks locked for the worker, as JSON objects. */
 - (NSArray *)fetchAndLockWithWorkerId:(NSString *)workerId
                              maxTasks:(int32_t)maxTasks

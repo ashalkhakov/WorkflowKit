@@ -8,6 +8,7 @@
 #import "WFIdentity.h"
 #import "WFProcessDefinition.h"
 #import "WFFormService.h"
+#import "WFCaseService.h"
 #import "WFProcessEngine+Internal.h"
 #import <ODataKit/ODataError.h>
 
@@ -70,6 +71,19 @@
 - (void)unlock:(ODataReply *)reply;
 /* Above 0, resolves the task's incident. */
 - (void)setRetriesWithRetries:(int32_t)retries reply:(ODataReply *)reply;
+@end
+
+@protocol WFODataCaseExecutionActions <ODataActions>
+- (void)manualStartWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply;
+- (void)disable:(ODataReply *)reply;
+- (void)reenable:(ODataReply *)reply;
+- (void)completeWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply;
+- (void)terminate:(ODataReply *)reply;
+/* A completed or terminated case instance's. */
+- (void)close:(ODataReply *)reply;
+/* The case instance's. */
+- (void)setVariablesWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply;
+- (void)removeVariablesWithNames:(NSArray *)names reply:(ODataReply *)reply;
 @end
 
 @protocol WFODataDefinitionActions <ODataActions>
@@ -230,7 +244,9 @@ WFODataJSONValue(id value)
 	          @"startFormInstanceWithKey:tenantId:reply:": start,
 	          @"correlateMessageWithName:businessKey:processInstanceId:variables:tenantId:reply:":
 	              @[ WFODataScopeOperationsManage ],
-	          @"deployWithName:resources:tenantId:reply:": @[ WFODataScopeDeploy ] };
+	          @"deployWithName:resources:tenantId:reply:": @[ WFODataScopeDeploy ],
+	          @"createCaseInstanceWithKey:businessKey:variables:tenantId:reply:":
+	              @[ WFODataScopeCaseWork, WFODataScopeOperationsManage ] };
 }
 
 - (instancetype)initWithEngine:(WFProcessEngine *)engine
@@ -270,6 +286,31 @@ WFODataJSONValue(id value)
 	/* As the request reads it; none when it has ended already. */
 	NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"WFExecution"];
 	[fetch setPredicate:[NSPredicate predicateWithFormat:@"executionId == %@", instance.processInstanceId]];
+	return [[reply.request.context executeFetchRequest:fetch error:NULL] firstObject];
+}
+
+- (WFCaseExecutionEntity *)createCaseInstanceWithKey:(NSString *)key
+                                         businessKey:(NSString *)businessKey
+                                           variables:(NSDictionary *)variables
+                                            tenantId:(NSString *)tenantId
+                                               reply:(ODataReply *)reply
+{
+	BOOL refused = NO;
+	NSArray *tenants = WFODataTenantsFor(tenantId, reply, &refused);
+	if (refused) {
+		return nil;
+	}
+	NSError *error = nil;
+	WFCaseExecution *instance = [_engine.caseService wf_createCaseInstanceByKey:key tenants:tenants
+	                                                                businessKey:WFODataValue(businessKey)
+	                                                                  variables:WFODataValue(variables)
+	                                                                      error:&error];
+	if (instance == nil) {
+		[reply failWithError:WFODataError(error)];
+		return nil;
+	}
+	NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"WFCaseExecution"];
+	[fetch setPredicate:[NSPredicate predicateWithFormat:@"caseExecutionId == %@", instance.caseInstanceId]];
 	return [[reply.request.context executeFetchRequest:fetch error:NULL] firstObject];
 }
 
@@ -838,6 +879,91 @@ WFODataJSONValue(id value)
 	}
 	[reply failWithError:ODataServiceError(404, [NSString stringWithFormat:@"%@ is not deployed", self.resourceName])];
 	return nil;
+}
+
+@end
+
+@interface WFCaseExecutionEntity (WFOData) <WFODataCaseExecutionActions>
+@end
+
+@implementation WFCaseExecutionEntity (WFOData)
+
++ (NSDictionary *)ODataOperationTypes
+{
+	return @{ @"removeVariablesWithNames:reply:.names": @"Collection(Edm.String)" };
+}
+
++ (NSDictionary *)ODataOperationScopes
+{
+	NSArray *work = @[ WFODataScopeCaseWork, WFODataScopeOperationsManage ];
+	return @{ @"manualStartWithVariables:reply:": work, @"disable:": work, @"reenable:": work,
+	          @"completeWithVariables:reply:": work, @"terminate:": work, @"close:": work,
+	          @"setVariablesWithVariables:reply:": work, @"removeVariablesWithNames:reply:": work };
+}
+
+- (WFCaseService *)wf_caseServiceFor:(ODataReply *)reply
+{
+	return [WFODataOperations operationsOf:reply.request].engine.caseService;
+}
+
+- (void)manualStartWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] manuallyStartCaseExecution:self.caseExecutionId
+	                                                             variables:WFODataValue(variables) error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)disable:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] disableCaseExecution:self.caseExecutionId error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)reenable:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] reenableCaseExecution:self.caseExecutionId error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)completeWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] completeCaseExecution:self.caseExecutionId
+	                                                        variables:WFODataValue(variables) error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)terminate:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] terminateCaseExecution:self.caseExecutionId error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)close:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] closeCaseInstance:self.caseExecutionId error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)setVariablesWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] setVariables:WFODataValue(variables) ?: @{}
+	                                         ofCaseExecution:self.caseExecutionId error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)removeVariablesWithNames:(NSArray *)names reply:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] removeVariables:WFODataValue(names) ?: @[]
+	                                            ofCaseExecution:self.caseExecutionId error:&error];
+	WFODataFinish(reply, done, error);
 }
 
 @end

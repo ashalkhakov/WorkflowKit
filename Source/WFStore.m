@@ -8,6 +8,7 @@ static NSString * const WFDeploymentEntityName = @"WFDeployment";
 static NSString * const WFResourceEntityName = @"WFResource";
 static NSString * const WFDefinitionEntityName = @"WFDefinitionRecord";
 static NSString * const WFDecisionEntityName = @"WFDecisionRecord";
+static NSString * const WFCaseEntityName = @"WFCaseRecord";
 static NSString * const WFSubscriptionEntityName = @"WFEventSubscription";
 static NSString * const WFJobEntityName = @"WFJob";
 
@@ -45,6 +46,9 @@ WFTenantPredicate(NSString *keyPath, NSArray *tenants)
 @end
 
 @implementation WFDecisionRecord
+@end
+
+@implementation WFCaseRecord
 @end
 
 
@@ -380,12 +384,14 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	return record;
 }
 
+/* A decision's or a case's record: their rows have the same attributes. */
 - (WFDecisionRecord *)decisionRecordFromRow:(WFDecisionRecordEntity *)row
 {
 	if (row == nil) {
 		return nil;
 	}
-	WFDecisionRecord *record = [[WFDecisionRecord alloc] init];
+	WFDecisionRecord *record = [[[[row entity] name] isEqualToString:WFCaseEntityName]
+		? [WFCaseRecord alloc] : [WFDecisionRecord alloc] init];
 	record.definitionId = row.definitionId;
 	record.key = row.key;
 	record.name = row.name;
@@ -418,6 +424,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 - (NSArray<WFDefinitionRecord *> *)insertDeployment:(WFDeploymentRecord *)deployment
                                         definitions:(NSArray<WFDefinitionRecord *> *)definitions
                                           decisions:(NSArray<WFDecisionRecord *> *)decisions
+                                              cases:(NSArray<WFCaseRecord *> *)cases
                                               error:(NSError **)error
 {
 	__block BOOL ok = NO;
@@ -613,34 +620,38 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 				start.createdAt = deployment.deployedAt;
 			}
 		}
-		NSMutableDictionary *nextDecision = [NSMutableDictionary dictionary];
-		for (WFDecisionRecord *decision in decisions) {
-			NSNumber *version = [nextDecision objectForKey:decision.key];
-			if (version == nil) {
-				WFDecisionRecordEntity *latest = [[self fetch:WFDecisionEntityName
-				                             predicate:[NSPredicate predicateWithFormat:@"key == %@", decision.key]
-				                                   and:tenant
-				                                  sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"version"
-				                                                                        ascending:NO] ]
-				                                 limit:1] lastObject];
-				version = [NSNumber numberWithLongLong:latest.version + 1];
+		/* Decisions, then cases: rows of the same attributes. */
+		for (NSArray *kind in @[ @[ WFDecisionEntityName, decisions ?: @[] ], @[ WFCaseEntityName, cases ?: @[] ] ]) {
+			NSString *entityName = [kind objectAtIndex:0];
+			NSMutableDictionary *nextDecision = [NSMutableDictionary dictionary];
+			for (WFDecisionRecord *decision in [kind objectAtIndex:1]) {
+				NSNumber *version = [nextDecision objectForKey:decision.key];
+				if (version == nil) {
+					WFDecisionRecordEntity *latest = [[self fetch:entityName
+					                             predicate:[NSPredicate predicateWithFormat:@"key == %@", decision.key]
+					                                   and:tenant
+					                                  sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"version"
+					                                                                        ascending:NO] ]
+					                                 limit:1] lastObject];
+					version = [NSNumber numberWithLongLong:latest.version + 1];
+				}
+				[nextDecision setObject:[NSNumber numberWithInteger:[version integerValue] + 1] forKey:decision.key];
+				decision.definitionId = [[NSUUID UUID] UUIDString];
+				decision.version = [version integerValue];
+				decision.deploymentId = deployment.deploymentId;
+				decision.tenantId = tenantId;
+				WFDecisionRecordEntity *decisionRow = [NSEntityDescription
+					insertNewObjectForEntityForName:entityName
+					         inManagedObjectContext:self->_context];
+				decisionRow.definitionId = decision.definitionId;
+				decisionRow.key = decision.key;
+				decisionRow.name = decision.name;
+				decisionRow.version = [version longLongValue];
+				decisionRow.versionTag = decision.versionTag;
+				decisionRow.resourceName = decision.resourceName;
+				decisionRow.tenantId = tenantId;
+				decisionRow.deployment = row;
 			}
-			[nextDecision setObject:[NSNumber numberWithInteger:[version integerValue] + 1] forKey:decision.key];
-			decision.definitionId = [[NSUUID UUID] UUIDString];
-			decision.version = [version integerValue];
-			decision.deploymentId = deployment.deploymentId;
-			decision.tenantId = tenantId;
-			WFDecisionRecordEntity *decisionRow = [NSEntityDescription
-				insertNewObjectForEntityForName:WFDecisionEntityName
-				         inManagedObjectContext:self->_context];
-			decisionRow.definitionId = decision.definitionId;
-			decisionRow.key = decision.key;
-			decisionRow.name = decision.name;
-			decisionRow.version = [version longLongValue];
-			decisionRow.versionTag = decision.versionTag;
-			decisionRow.resourceName = decision.resourceName;
-			decisionRow.tenantId = tenantId;
-			decisionRow.deployment = row;
 		}
 		if (localError != nil) {
 			[self->_context rollback];
@@ -779,9 +790,14 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 
 - (NSArray<WFDecisionRecord *> *)decisionRecords:(NSPredicate *)predicate limit:(NSUInteger)limit
 {
+	return [self records:WFDecisionEntityName matching:predicate limit:limit];
+}
+
+- (NSArray<WFDecisionRecord *> *)records:(NSString *)entity matching:(NSPredicate *)predicate limit:(NSUInteger)limit
+{
 	NSMutableArray *records = [NSMutableArray array];
 	[_context performBlockAndWait:^{
-		NSArray *rows = [self fetch:WFDecisionEntityName
+		NSArray *rows = [self fetch:entity
 		                  predicate:predicate
 		                       sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"key" ascending:YES],
 		                               [NSSortDescriptor sortDescriptorWithKey:@"version" ascending:NO] ]
@@ -827,6 +843,42 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	}
 	return [[self decisionRecords:[NSPredicate predicateWithFormat:@"definitionId == %@", definitionId] limit:1]
 		firstObject];
+}
+
+- (NSArray<WFCaseRecord *> *)caseRecordsInDeployment:(NSString *)deploymentId
+{
+	return (NSArray<WFCaseRecord *> *)[self records:WFCaseEntityName
+	                                       matching:[NSPredicate predicateWithFormat:@"deployment.deploymentId == %@",
+	                                                    deploymentId]
+	                                          limit:0];
+}
+
+- (NSArray<WFCaseRecord *> *)caseRecordsForKey:(NSString *)key
+                                       version:(NSInteger)version
+                                       tenants:(NSArray *)tenants
+{
+	NSMutableArray *records = [NSMutableArray array];
+	if (key == nil) {
+		return records;
+	}
+	[_context performBlockAndWait:^{
+		for (WFCaseRecordEntity *row in [self latestOfEachTenant:WFCaseEntityName key:key version:version
+		                                              versionTag:nil tenants:tenants]) {
+			[records addObject:[self decisionRecordFromRow:(WFDecisionRecordEntity *)row]];
+		}
+		[self->_context reset];
+	}];
+	return records;
+}
+
+- (WFCaseRecord *)caseRecordWithId:(NSString *)definitionId
+{
+	if (definitionId == nil) {
+		return nil;
+	}
+	return (WFCaseRecord *)[[self records:WFCaseEntityName
+	                             matching:[NSPredicate predicateWithFormat:@"definitionId == %@", definitionId]
+	                                limit:1] firstObject];
 }
 
 @end

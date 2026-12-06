@@ -12,6 +12,8 @@
 @property (nonatomic, readonly, copy) NSString *tenantId;
 /* The instance whose call activity started this one; nil otherwise. */
 @property (nonatomic, readonly, copy) NSString *superProcessInstanceId;
+/* The case instance whose process task started this one; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *superCaseInstanceId;
 /* Suspended: its tasks cannot be completed, its jobs and external tasks
  * wait, and messages and signals pass it by, until it is activated. */
 @property (nonatomic, readonly, getter=isSuspended) BOOL suspended;

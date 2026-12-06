@@ -152,6 +152,13 @@
 #include "WFTenantTests.inc"
 @end
 
+@interface WFCaseInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFCaseInMemoryTests
+#include "WFCaseTests.inc"
+@end
+
 @interface WFTransactionInMemoryTests : WFInMemoryTestCase
 @end
 

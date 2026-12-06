@@ -748,21 +748,24 @@ WFCaughtCode(NSString *code)
 	} else if ([node isKindOfClass:[WFCallActivity class]]) {
 		WFCallActivity *call = (WFCallActivity *)node;
 		tag = @"bpmn:callActivity";
-		[attributes addObject:@[ @"calledElement", call.calledElementExpression != nil
+		/* A case's attributes are Camunda's case ones. */
+		NSString *prefix = call.callsCase ? @"camunda:case" : @"camunda:calledElement";
+		[attributes addObject:@[ call.callsCase ? @"camunda:caseRef" : @"calledElement",
+			call.calledElementExpression != nil
 			? [@"=" stringByAppendingString:[call.calledElementExpression expressionString]]
 			: call.calledElement ?: @"" ]];
 		if (call.binding == WFCalledElementBindingDeployment) {
-			[attributes addObject:@[ @"camunda:calledElementBinding", @"deployment" ]];
+			[attributes addObject:@[ [prefix stringByAppendingString:@"Binding"], @"deployment" ]];
 		} else if (call.binding == WFCalledElementBindingVersion) {
-			[attributes addObject:@[ @"camunda:calledElementBinding", @"version" ]];
-			[attributes addObject:@[ @"camunda:calledElementVersion",
+			[attributes addObject:@[ [prefix stringByAppendingString:@"Binding"], @"version" ]];
+			[attributes addObject:@[ [prefix stringByAppendingString:@"Version"],
 				[NSString stringWithFormat:@"%ld", (long)call.calledElementVersion] ]];
 		} else if (call.binding == WFCalledElementBindingVersionTag) {
 			[attributes addObject:@[ @"camunda:calledElementBinding", @"versionTag" ]];
 			[attributes addObject:@[ @"camunda:calledElementVersionTag", call.calledElementVersionTag ?: @"" ]];
 		}
 		if (call.calledElementTenantId != nil || call.calledElementTenantIdExpression != nil) {
-			[attributes addObject:@[ @"camunda:calledElementTenantId", call.calledElementTenantIdExpression != nil
+			[attributes addObject:@[ [prefix stringByAppendingString:@"TenantId"], call.calledElementTenantIdExpression != nil
 				? [@"=" stringByAppendingString:[call.calledElementTenantIdExpression expressionString]]
 				: call.calledElementTenantId ]];
 		}
@@ -2207,19 +2210,26 @@ WFIsExpressionText(NSString *text)
          context:(WFBpmnReadContext *)context
 {
 	NSUInteger reported = [context.problems count];
-	if ([self attr:@"caseRef" namespace:WFCamundaNamespace of:element] != nil) {
-		[self fail:context error:WFBpmnError(@"%@: camunda:caseRef is not supported", elementId)];
-		return NO;
-	}
-	NSString *called = [self trimmed:[self attr:@"calledElement" of:element]];
-	if ([called length] == 0) {
+	/* camunda:caseRef calls a case, with Camunda's case attributes in
+	 * place of the process's. */
+	NSString *caseRef = [self attr:@"caseRef" namespace:WFCamundaNamespace of:element];
+	BOOL callsCase = caseRef != nil;
+	if (callsCase && [self attr:@"calledElement" of:element] != nil) {
 		[self fail:context error:WFBpmnError(
-			@"%@: a call activity needs calledElement, the key of a process", elementId)];
+			@"%@: a call activity calls a process (calledElement) or a case (camunda:caseRef), not both", elementId)];
 		return NO;
 	}
+	NSString *called = [self trimmed:callsCase ? caseRef : [self attr:@"calledElement" of:element]];
+	if ([called length] == 0) {
+		[self fail:context error:callsCase
+			? WFBpmnError(@"%@: camunda:caseRef is empty", elementId)
+			: WFBpmnError(@"%@: a call activity needs calledElement, the key of a process", elementId)];
+		return NO;
+	}
+	NSString *what = callsCase ? @"camunda:caseRef" : @"calledElement";
 	if (WFIsExpressionText(called)) {
 		WFFeelExpression *expression = [self expressionFrom:called language:nil
-		                                               what:[NSString stringWithFormat:@"%@: calledElement", elementId]
+		                                               what:[NSString stringWithFormat:@"%@: %@", elementId, what]
 		                                            context:context];
 		if (expression == nil) {
 			return NO;
@@ -2228,8 +2238,16 @@ WFIsExpressionText(NSString *text)
 	} else {
 		[builder addCallActivity:elementId calledElement:called];
 	}
-	if (![self readTenantOf:element attribute:@"calledElementTenantId" id:elementId into:builder context:context]) {
+	if (callsCase) {
+		[builder setCallsCase:YES forElement:elementId];
+	}
+	if (![self readTenantOf:element attribute:callsCase ? @"caseTenantId" : @"calledElementTenantId" id:elementId
+	                   into:builder context:context]) {
 		return NO;
+	}
+	if (callsCase) {
+		return [self readCaseCall:element id:elementId into:builder context:context]
+			&& [context.problems count] == reported;
 	}
 	NSString *mappingClass = [self attr:@"variableMappingClass" namespace:WFCamundaNamespace of:element];
 	NSString *mappingExpression = [self attr:@"variableMappingDelegateExpression" namespace:WFCamundaNamespace
@@ -2293,6 +2311,58 @@ WFIsExpressionText(NSString *text)
 		}
 	}
 	return [context.problems count] == reported;
+}
+
+/* A call activity calling a case: camunda:caseBinding and caseVersion,
+ * and its camunda:in and camunda:out. */
++ (BOOL)readCaseCall:(NSXMLElement *)element
+                  id:(NSString *)elementId
+                into:(WFDefinitionBuilder *)builder
+             context:(WFBpmnReadContext *)context
+{
+	for (NSString *processOnly in @[ @"variableMappingClass", @"variableMappingDelegateExpression",
+	                                 @"calledElementBinding", @"calledElementVersion", @"calledElementVersionTag",
+	                                 @"calledElementTenantId" ]) {
+		if ([self attr:processOnly namespace:WFCamundaNamespace of:element] != nil) {
+			[self fail:context error:WFBpmnError(@"%@: camunda:%@ is for calling a process, not a case",
+				elementId, processOnly)];
+			return NO;
+		}
+	}
+	NSString *binding = [self attr:@"caseBinding" namespace:WFCamundaNamespace of:element];
+	if ([binding isEqualToString:@"deployment"]) {
+		[builder setBinding:WFCalledElementBindingDeployment version:0 forElement:elementId];
+	} else if ([binding isEqualToString:@"version"]) {
+		NSString *text = [self attr:@"caseVersion" namespace:WFCamundaNamespace of:element];
+		long long version = 0;
+		if (text == nil || !WFParseWhole(text, &version) || version < 1) {
+			[self fail:context error:WFBpmnError(
+				@"%@: the version binding needs camunda:caseVersion, a version number", elementId)];
+			return NO;
+		}
+		[builder setBinding:WFCalledElementBindingVersion version:(NSInteger)version forElement:elementId];
+	} else if (binding != nil && ![binding isEqualToString:@"latest"]) {
+		[self fail:context error:WFBpmnError(@"%@: camunda:caseBinding \"%@\" is not supported", elementId, binding)];
+		return NO;
+	}
+	NSXMLElement *extensions = [self child:element named:@"extensionElements"];
+	for (NSXMLElement *extension in [self children:extensions of:WFCamundaNamespace]) {
+		NSString *kind = [extension localName];
+		BOOL input = [kind isEqualToString:@"in"];
+		if (!input && ![kind isEqualToString:@"out"]) {
+			continue;
+		}
+		WFVariableMapping *mapping = [self mappingFrom:extension input:input id:elementId context:context];
+		if (mapping == nil) {
+			return NO;
+		}
+		if (input) {
+			[builder addInput:mapping forElement:elementId];
+		} else {
+			[builder addOutput:mapping forElement:elementId];
+		}
+	}
+	return YES;
 }
 
 + (WFVariableMapping *)mappingFrom:(NSXMLElement *)extension
