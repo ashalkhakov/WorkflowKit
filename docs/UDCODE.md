@@ -193,10 +193,11 @@ the element is:
 - **Complex gateway:** Activation (its activation condition, over
   `activationCount` and `activationCounts`).
 - **Event:** its definition's details: a timer's kind and value; a message
-  or signal by name; an error or escalation by its code; a condition. A
-  boundary event can also be made non-interrupting. A multiple event shows
-  its marker (a pentagon, or a plus for parallel multiple); the inspector
-  edits its first definition.
+  or signal by name; an error or escalation by its code; a condition; for
+  a compensation throw, the activity it compensates and whether it waits
+  for the handlers. A boundary event can also be made non-interrupting.
+  A multiple event shows its marker (a pentagon, or a plus for parallel
+  multiple); the inspector edits its first definition.
 - **Activity:** Loop: multi-instance (parallel or sequential, collection,
   element variable, cardinality, completion condition, output collection,
   the body's continuation) or a standard loop (condition, test before,

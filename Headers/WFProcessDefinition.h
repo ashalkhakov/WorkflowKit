@@ -275,6 +275,9 @@
 - (instancetype)addCompensationEnd:(NSString *)elementId activity:(NSString *)activityId;
 /* camunda:errorCodeVariable or escalationCodeVariable on a catch. */
 - (instancetype)setCodeVariable:(NSString *)name forElement:(NSString *)elementId;
+/* waitForCompletion="false" on a compensation throw or end event: it goes
+ * on as the handlers run. */
+- (instancetype)setWaitForCompletion:(BOOL)waits forElement:(NSString *)elementId;
 /* isForCompensation, as a file says it; -addBoundaryCompensation:... sets
  * it on its handler. */
 - (instancetype)setForCompensation:(BOOL)forCompensation forElement:(NSString *)elementId;

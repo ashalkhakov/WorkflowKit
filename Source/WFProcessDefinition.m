@@ -55,6 +55,7 @@
 - (void)setCodeVariable:(NSString *)name;
 - (void)wf_setMessageName:(NSString *)name;
 - (void)wf_setCondition:(WFEventCondition *)condition;
+- (void)wf_setWaitsForCompletion:(BOOL)waits;
 @end
 
 @interface WFGateway (WFBuilderAccess)
@@ -1038,6 +1039,15 @@
 	          messageName:activityId timer:nil attachedToId:nil errorRef:nil interrupting:YES];
 }
 
+- (instancetype)setWaitForCompletion:(BOOL)waits forElement:(NSString *)elementId
+{
+	WFFlowNode *node = [self.nodes objectForKey:elementId];
+	if ([node isKindOfClass:[WFEvent class]]) {
+		[(WFEvent *)node wf_setWaitsForCompletion:waits];
+	}
+	return self;
+}
+
 - (instancetype)setCodeVariable:(NSString *)name forElement:(NSString *)elementId
 {
 	WFFlowNode *node = [self.nodes objectForKey:elementId];
@@ -1515,6 +1525,16 @@
 		}
 	}
 	BOOL valid = YES;
+	NSUInteger handlers = 0;
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)node isTriggeredByEvent]
+		    && [[(WFSubProcess *)node innerDefinition] startEvent].trigger == WFEventTriggerCompensation) {
+			handlers += 1;
+		}
+	}
+	if (handlers > 1) {
+		valid = [self fail:error message:@"a process or subprocess has at most one compensation event subprocess"];
+	}
 	/* With elements unread, how many starts and ends there are is not known. */
 	if ([self.unread count] == 0) {
 		if (starts != 1) {

@@ -259,6 +259,19 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @end
 
 @implementation WFEvent
+{
+	BOOL _goesOn;
+}
+
+- (BOOL)waitsForCompletion
+{
+	return !_goesOn;
+}
+
+- (void)wf_setWaitsForCompletion:(BOOL)waits
+{
+	_goesOn = !waits;
+}
 
 - (NSString *)linkName
 {

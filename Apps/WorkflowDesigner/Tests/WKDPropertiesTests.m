@@ -92,6 +92,26 @@
 	XCTAssertFalse([labels(@"refused") containsObject:@"Outputs"]);
 }
 
+/* A compensation throw: the activity it compensates, and whether it
+ * waits for the handlers. */
+- (void)testACompensationThrow
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	NSString *reason = nil;
+	XCTAssertTrue([editor changeType:@"refused" to:[WKDNodeType type:@"endEvent"
+	                                                eventDefinition:@"compensateEventDefinition" title:nil]
+	                           error:&reason], @"%@", reason);
+	XCTAssertEqualObjects([self get:@"Wait for completion" of:@"refused" in:editor], @"true");
+	[self set:@"Wait for completion" of:@"refused" to:@"false" in:editor];
+	[self set:@"Activity" of:@"refused" to:@"review" in:editor];
+	NSXMLElement *definition = WKDChild([editor elementWithId:@"refused"], WKDBpmnNamespace, @"compensateEventDefinition");
+	XCTAssertEqualObjects(WKDAttribute(definition, @"waitForCompletion"), @"false");
+	XCTAssertEqualObjects(WKDAttribute(definition, @"activityRef"), @"review");
+	WFEvent *end = (WFEvent *)[[self engineRead:editor] nodeWithId:@"refused"];
+	XCTAssertFalse(end.waitsForCompletion);
+	XCTAssertEqualObjects(end.activityRef, @"review");
+}
+
 - (void)testAttributesAreReadAndWritten
 {
 	WKDEditor *editor = [self editorOf:WKDModellerFile];

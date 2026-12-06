@@ -320,6 +320,7 @@ WFCaughtCode(NSString *code)
 	case WFEventTriggerCompensation:
 		definition = WFElement(@"bpmn:compensateEventDefinition");
 		WFSet(definition, @"activityRef", event.activityRef);
+		WFSet(definition, @"waitForCompletion", event.waitsForCompletion ? nil : @"false");
 		break;
 	case WFEventTriggerSignal:
 		definition = WFElement(@"bpmn:signalEventDefinition");
@@ -2248,11 +2249,7 @@ WFIsExpressionText(NSString *text)
 		NSString *ref = [self attr:@"errorRef" of:definition];
 		errorCode = ref == nil ? nil : ([context.errors objectForKey:ref] ?: ref);
 	}
-	if (compensate && [[self attr:@"waitForCompletion" of:definition] isEqualToString:@"false"]) {
-		[self fail:context error:WFBpmnError(
-			@"%@: waitForCompletion=\"false\" is not supported; compensation is waited for", elementId)];
-		return NO;
-	}
+	BOOL goesOn = compensate && [[self attr:@"waitForCompletion" of:definition] isEqualToString:@"false"];
 	NSString *signalName = nil;
 	if (signal) {
 		NSString *ref = [self attr:@"signalRef" of:definition];
@@ -2316,6 +2313,7 @@ WFIsExpressionText(NSString *text)
 			[builder addEscalationEnd:elementId code:escalationCode];
 		} else if (compensate) {
 			[builder addCompensationEnd:elementId activity:[self attr:@"activityRef" of:definition]];
+			[builder setWaitForCompletion:!goesOn forElement:elementId];
 		} else if (cancel) {
 			if (!context.inTransaction) {
 				[self fail:context error:WFBpmnError(
@@ -2357,6 +2355,7 @@ WFIsExpressionText(NSString *text)
 			[builder addEscalationThrow:elementId code:escalationCode];
 		} else if (compensate) {
 			[builder addCompensationThrow:elementId activity:[self attr:@"activityRef" of:definition]];
+			[builder setWaitForCompletion:!goesOn forElement:elementId];
 		} else if (link) {
 			[builder addLinkThrow:elementId link:linkName];
 		} else if (definition == nil) {
@@ -2541,11 +2540,6 @@ WFIsExpressionText(NSString *text)
 		if (scope == nil) {
 			context.error = context.error ?: [context.problems objectAtIndex:before];
 			[context.unread addObject:elementId];
-			return NO;
-		}
-		if (triggered && [scope startEvent].trigger == WFEventTriggerCompensation && !outerEmbedded) {
-			[self fail:context error:WFBpmnError(
-				@"%@: a compensation event subprocess can only be in a subprocess", elementId)];
 			return NO;
 		}
 		if (transaction) {

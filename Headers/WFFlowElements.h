@@ -210,6 +210,9 @@ typedef NS_ENUM(NSInteger, WFTimerKind) {
 /* A compensation throw's activityRef: the activity to compensate; nil
  * for every completed one in the scope. */
 @property (nonatomic, readonly, copy) NSString *activityRef;
+/* A compensation throw's waitForCompletion: whether it waits for the
+ * handlers it runs (the default), or goes on as they run beside it. */
+@property (nonatomic, readonly) BOOL waitsForCompletion;
 /* A compensation boundary event's handler, the activity its association
  * points at. */
 @property (nonatomic, readonly, copy) NSString *compensationHandlerId;

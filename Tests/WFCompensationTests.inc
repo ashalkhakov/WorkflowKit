@@ -182,9 +182,15 @@
 		@"%@", error);
 	NSString *noWait = [xml stringByReplacingOccurrencesOfString:@"activityRef=\"book\""
 		withString:@"activityRef=\"book\" waitForCompletion=\"false\""];
-	XCTAssertNil([WFBpmnReader definitionFromXMLString:noWait error:&error]);
-	XCTAssertTrue([[error localizedDescription] rangeOfString:@"waitForCompletion"].location != NSNotFound,
-		@"%@", error);
+	WFProcessDefinition *goesOn = [WFBpmnReader definitionFromXMLString:noWait error:&error];
+	XCTAssertNotNil(goesOn, @"%@", error);
+	BOOL waits = YES;
+	for (WFFlowNode *node in [goesOn.nodes allValues]) {
+		if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node activityRef] != nil) {
+			waits = [(WFEvent *)node waitsForCompletion];
+		}
+	}
+	XCTAssertFalse(waits, @"waitForCompletion=\"false\" is read");
 }
 
 - (id<WFCondition>)feel:(NSString *)text
@@ -361,13 +367,138 @@
 			 @"<bpmn:startEvent id=\"cs2\"><bpmn:compensateEventDefinition/></bpmn:startEvent><bpmn:endEvent id=\"ce2\"/>"
 			 @"<bpmn:sequenceFlow id=\"d1\" sourceRef=\"cs2\" targetRef=\"ce2\"/></bpmn:subProcess>"
 			boundary:@"" interrupting:@""],
-		@"only be in a subprocess": [xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"e\">"
+		@"a process or subprocess has at most one": [xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"e\">"
 			withString:@"<bpmn:subProcess id=\"top\" triggeredByEvent=\"true\">"
 			 @"<bpmn:startEvent id=\"ts\"><bpmn:compensateEventDefinition/></bpmn:startEvent><bpmn:endEvent id=\"te\"/>"
-			 @"<bpmn:sequenceFlow id=\"t1\" sourceRef=\"ts\" targetRef=\"te\"/></bpmn:subProcess><bpmn:endEvent id=\"e\">"],
+			 @"<bpmn:sequenceFlow id=\"t1\" sourceRef=\"ts\" targetRef=\"te\"/></bpmn:subProcess>"
+			 @"<bpmn:subProcess id=\"top2\" triggeredByEvent=\"true\">"
+			 @"<bpmn:startEvent id=\"ts2\"><bpmn:compensateEventDefinition/></bpmn:startEvent><bpmn:endEvent id=\"te2\"/>"
+			 @"<bpmn:sequenceFlow id=\"t2\" sourceRef=\"ts2\" targetRef=\"te2\"/></bpmn:subProcess><bpmn:endEvent id=\"e\">"],
 	};
 	for (NSString *reason in refused) {
 		XCTAssertNil([WFBpmnReader definitionFromXMLString:[refused objectForKey:reason] error:&error], @"%@", reason);
 		XCTAssertTrue([[error localizedDescription] rangeOfString:reason].location != NSNotFound, @"%@", error);
 	}
+}
+
+#pragma mark - Call activities and waitForCompletion
+
+/* hotelProcess: start -> reserve (undone by release) -> end, with the
+ * room handler as its compensation event subprocess when handler; and
+ * trip: start -> book (calls it) -> undo (compensation end), book undone
+ * by its own refundAll when ownHandler. */
+- (WFProcessEngine *)calledHotel:(BOOL)handler ownHandler:(BOOL)ownHandler
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *called = [WFDefinitionBuilder process:@"hotelProcess"];
+	[called addStart:@"s"];
+	[self add:@"reserve" undoneBy:@"release" to:called];
+	[[called addEnd:@"e"] connect:@"s" to:@"reserve"];
+	[called connect:@"reserve" to:@"e"];
+	if (handler) {
+		WFProcessDefinition *handlerScope = [[self roomHandler] build:&error];
+		XCTAssertNotNil(handlerScope, @"%@", error);
+		[called addEventSubProcess:@"undoHotel" name:@"Undo hotel" inner:handlerScope];
+	}
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"trip"];
+	[[[b addStart:@"start"] addCallActivity:@"book" calledElement:@"hotelProcess"] addCompensationEnd:@"undo" activity:nil];
+	[[b connect:@"start" to:@"book"] connect:@"book" to:@"undo"];
+	if (ownHandler) {
+		[b addUserTask:@"refundAll" name:@"Refund all" assignee:@"ann"];
+		[b addBoundaryCompensation:@"undo_book" onTask:@"book" handler:@"refundAll"];
+	}
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	WFProcessDefinition *calledDefinition = [called build:&error];
+	XCTAssertNotNil(calledDefinition, @"%@", error);
+	[self deploy:calledDefinition engine:engine];
+	WFProcessDefinition *trip = [b build:&error];
+	XCTAssertNotNil(trip, @"%@", error);
+	[self deploy:trip engine:engine];
+	return engine;
+}
+
+/* Starts trip and completes the called reserve with room "101": the
+ * called instance's id. */
+- (NSString *)bookIn:(NSString *)pid engine:(WFProcessEngine *)engine
+{
+	NSString *calledId = [[[engine.runtimeService subProcessInstancesOf:pid error:NULL] firstObject] processInstanceId];
+	XCTAssertNotNil(calledId);
+	[self complete:@"reserve" of:calledId engine:engine variables:@{ @"room": @"101" }];
+	return calledId;
+}
+
+/* A called process's compensation event subprocess compensates the call
+ * activity, over the called instance's variables as it completed. */
+- (void)testACalledProcessIsCompensatedByItsCompensationEventSubprocess
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self calledHotel:YES ownHandler:NO];
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"trip" variables:nil error:&error].processInstanceId;
+	NSString *calledId = [self bookIn:pid engine:engine];
+	XCTAssertTrue([self ended:calledId engine:engine], @"the called instance has ended");
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"cancelRoom" ], @"it saw the called instance's room");
+	XCTAssertNil([self task:@"release" of:pid engine:engine], @"it stands for the handlers inside");
+	[self complete:@"cancelRoom" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+	XCTAssertEqual([[self rows:@"WFExecution" engine:engine] count], (NSUInteger)0, @"nothing is kept");
+}
+
+/* Without one, the handlers of what the called instance completed run. */
+- (void)testACalledProcessWithoutAHandlerHasWhatItCompletedCompensated
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self calledHotel:NO ownHandler:NO];
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"trip" variables:nil error:&error].processInstanceId;
+	[self bookIn:pid engine:engine];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"release" ]);
+	[self complete:@"release" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+	XCTAssertEqual([[self rows:@"WFExecution" engine:engine] count], (NSUInteger)0);
+}
+
+/* A call activity's own handler stands for the called process. */
+- (void)testACallActivitysOwnHandlerStandsForTheCalledProcess
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self calledHotel:YES ownHandler:YES];
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"trip" variables:nil error:&error].processInstanceId;
+	[self bookIn:pid engine:engine];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"refundAll" ]);
+	[self complete:@"refundAll" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+}
+
+/* waitForCompletion="false": the thrower goes on at once, and the
+ * handlers run beside it, newest first. */
+- (void)testACompensationThrowThatDoesNotWait
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"trip"];
+	[b addStart:@"start"];
+	[self add:@"book" undoneBy:@"cancelBooking" to:b];
+	[self add:@"charge" undoneBy:@"refund" to:b];
+	[[[b addCompensationThrow:@"undo" activity:nil] addUserTask:@"after" name:@"After" assignee:@"ann"] addEnd:@"end"];
+	[b setWaitForCompletion:NO forElement:@"undo"];
+	[[[b connect:@"start" to:@"book"] connect:@"book" to:@"charge"] connect:@"charge" to:@"undo"];
+	[[b connect:@"undo" to:@"after"] connect:@"after" to:@"end"];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:definition engine:engine variables:nil];
+	[self complete:@"book" of:pid engine:engine variables:nil];
+	[self complete:@"charge" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], (@[ @"after", @"refund" ]));
+	[self complete:@"after" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"refund" ], @"the instance waits for its handlers");
+	[self complete:@"refund" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"cancelBooking" ]);
+	[self complete:@"cancelBooking" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertTrue([written rangeOfString:@"waitForCompletion=\"false\""].location != NSNotFound, @"%@", written);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@", error);
+	XCTAssertFalse([(WFEvent *)[again nodeWithId:@"undo"] waitsForCompletion]);
+	XCTAssertTrue([(WFEvent *)[definition nodeWithId:@"end"] waitsForCompletion]);
 }

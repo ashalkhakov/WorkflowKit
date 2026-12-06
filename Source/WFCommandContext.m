@@ -1994,21 +1994,62 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 		scopeExecution = host.isCompensation ? host : [self scopeExecutionFor:owner from:host];
 	}
 	NSString *target = event.activityRef;
+	NSMutableArray *queued = [NSMutableArray array];
 	for (WFEventSubscriptionEntity *subscription in [self compensationsOn:scopeExecution]) {
 		if (target == nil || [subscription.activityId isEqualToString:target]
 		    || [subscription.eventName isEqualToString:target]) {
-			/* Queued on the thrower, which works through them. */
-			subscription.eventType = WFEventTypeCompensating;
-			subscription.execution = execution;
+			[queued addObject:subscription];
 		}
 	}
+	/* Queued on the thrower, which works through them; or, when it does
+	 * not wait for them, on a path of their own beside it, which ends with
+	 * the last. */
+	WFExecutionEntity *runner = execution;
+	if (!event.waitsForCompletion && [queued count] > 0) {
+		WFExecutionEntity *level = [self scopeExecutionFor:event from:execution];
+		BOOL alone = execution == level;
+		runner = [self pathBeside:level keeping:[self scopeWaitsOf:[self definitionScopeOf:level]]];
+		runner.activityId = nil;
+		runner.isActive = NO;
+		if (alone) {
+			for (WFExecutionEntity *path in [level concurrentChildren]) {
+				if (path != runner) {
+					execution = path;
+				}
+			}
+		}
+	}
+	for (WFEventSubscriptionEntity *subscription in queued) {
+		subscription.eventType = WFEventTypeCompensating;
+		subscription.execution = runner;
+	}
 	execution.isActive = NO;
+	if (runner != execution) {
+		WFExecutionEntity *thrower = execution;
+		[self schedule:^{
+			if (!WFGone(runner)) {
+				[self compensateNext:runner];
+			}
+		}];
+		[self compensateNext:thrower];
+		return;
+	}
 	[self compensateNext:execution];
 }
 
 - (void)compensateNext:(WFExecutionEntity *)thrower
 {
 	WFEventSubscriptionEntity *next = [[self subscriptions:WFEventTypeCompensating on:thrower] firstObject];
+	if (next == nil && thrower.activityId == nil) {
+		/* Done, where no event threw: a called instance's handlers have
+		 * run, or those a throw that did not wait for set going. */
+		if (thrower.isCompensation) {
+			[self scopeEnded:thrower];
+		} else {
+			[self endPath:thrower];
+		}
+		return;
+	}
 	if (next == nil) {
 		/* Done: the thrower goes on, or its path ends. */
 		thrower.isActive = YES;
@@ -2027,11 +2068,16 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	WFFlowNode *activity = [self node:next.activityId of:thrower];
 	if (next.configuration != nil) {
 		/* A subprocess compensated by its compensation event subprocess,
-		 * which runs in the event scope the subprocess left. */
+		 * which runs in the event scope the subprocess left; a call
+		 * activity by its called process's, in the instance it kept, or
+		 * without one by the handlers of what that instance completed. */
 		WFExecutionEntity *eventScope = [self eventScope:next.configuration above:thrower];
-		WFSubProcess *handler = [self compensationEventSubProcessOf:activity];
+		BOOL called = [activity isKindOfClass:[WFCallActivity class]];
+		WFSubProcess *handler = called && eventScope != nil
+			? [self compensationEventSubProcessIn:[self definitionForExecution:eventScope]]
+			: [self compensationEventSubProcessOf:activity];
 		[self remove:next];
-		if (eventScope == nil || handler == nil) {
+		if (eventScope == nil || (handler == nil && !called)) {
 			[self compensateNext:thrower];
 			return;
 		}
@@ -2039,6 +2085,19 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 		eventScope.parent = thrower;
 		eventScope.isCompensation = YES;
 		eventScope.isActive = YES;
+		if (handler == nil) {
+			eventScope.activityId = nil;
+			eventScope.isActive = NO;
+			for (WFEventSubscriptionEntity *waiting in [self compensationsOn:eventScope]) {
+				waiting.eventType = WFEventTypeCompensating;
+			}
+			[self schedule:^{
+				if (!WFGone(eventScope)) {
+					[self compensateNext:eventScope];
+				}
+			}];
+			return;
+		}
 		[self schedule:^{
 			if (!WFGone(eventScope)) {
 				[self enter:handler execution:eventScope];
@@ -2068,12 +2127,77 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	if (![node isKindOfClass:[WFSubProcess class]] || [(WFSubProcess *)node isTriggeredByEvent]) {
 		return nil;
 	}
-	for (WFSubProcess *handler in [self eventSubProcessesIn:[(WFSubProcess *)node innerDefinition]]) {
+	return [self compensationEventSubProcessIn:[(WFSubProcess *)node innerDefinition]];
+}
+
+/* The compensation event subprocess of a process or subprocess. */
+- (WFSubProcess *)compensationEventSubProcessIn:(WFProcessDefinition *)scope
+{
+	for (WFSubProcess *handler in [self eventSubProcessesIn:scope]) {
 		if ([handler.innerDefinition startEvent].trigger == WFEventTriggerCompensation) {
 			return handler;
 		}
 	}
 	return nil;
+}
+
+/* A called instance completed: when it can be compensated -- by its
+ * process's compensation event subprocess, or by the handlers of what it
+ * completed -- and its call activity has no compensation handler of its
+ * own, its root stays, out of the tree, as an event scope of the call
+ * activity in the calling instance: its variables as they are now, the
+ * compensations waiting in it. It is the caller's from now on, with an id
+ * of its own: the called instance has ended. NO when it is not kept. */
+- (BOOL)keepCalledInstance:(WFExecutionEntity *)root for:(WFExecutionEntity *)caller
+{
+	WFFlowNode *call = [self node:caller.activityId of:caller];
+	if (![call isKindOfClass:[WFCallActivity class]] || [self compensationBoundaryOf:call execution:caller] != nil) {
+		return NO;
+	}
+	if ([self compensationEventSubProcessIn:[self definitionForExecution:root]] == nil
+	    && [[self compensationsOn:root] count] == 0) {
+		return NO;
+	}
+	WFExecutionEntity *outer = [self scopeExecutionFor:call from:caller];
+	if (outer == nil) {
+		return NO;
+	}
+	/* What it still waited for, its event subprocesses' starts, goes. */
+	for (WFEventSubscriptionEntity *subscription in [root.eventSubscriptions allObjects]) {
+		if (![subscription isDeleted] && ![subscription.eventType isEqualToString:WFEventTypeCompensate]) {
+			[self remove:subscription];
+		}
+	}
+	for (WFJobEntity *job in [root.jobs allObjects]) {
+		if (![job isDeleted]) {
+			[self historyJob:job state:WFJobLogStateDeleted];
+			[self remove:job];
+		}
+	}
+	NSString *processInstanceId = caller.processInstanceId;
+	NSMutableArray *kept = [NSMutableArray arrayWithObject:root];
+	for (NSUInteger i = 0; i < [kept count]; i++) {
+		WFExecutionEntity *at = [kept objectAtIndex:i];
+		at.processInstanceId = processInstanceId;
+		for (WFVariableEntity *variable in at.variables) {
+			variable.processInstanceId = processInstanceId;
+		}
+		for (WFEventSubscriptionEntity *subscription in at.eventSubscriptions) {
+			subscription.processInstanceId = processInstanceId;
+		}
+		[kept addObjectsFromArray:[at.eventScopes allObjects]];
+		[kept addObjectsFromArray:[at.children allObjects]];
+	}
+	root.executionId = [WFCommandContext newId];
+	root.superExecution = nil;
+	root.eventScopeParent = outer;
+	root.isActive = NO;
+	root.activityId = call.elementId;
+	root.activityInstanceId = nil;
+	WFEventSubscriptionEntity *subscription = [self subscribe:outer type:WFEventTypeCompensate name:@""
+	                                                 activity:call.elementId];
+	subscription.configuration = root.executionId;
+	return YES;
 }
 
 /* A subprocess with a compensation event subprocess completed: its scope
@@ -2699,7 +2823,9 @@ static NSString * const WFLoopCounter = @"loopCounter";
  * scope; nil for an activity's own scope, which has no flow of its own. */
 - (WFProcessDefinition *)definitionScopeOf:(WFExecutionEntity *)execution
 {
-	if (execution.parent == nil) {
+	/* A process's root -- or a called one's, kept for its compensation and
+	 * running it under the caller's thrower. */
+	if (execution.parent == nil || ![execution.definitionId isEqualToString:execution.parent.definitionId]) {
 		return [self definitionForExecution:execution];
 	}
 	if (!execution.isScope || execution.isMultiInstanceBody || execution.parent.isMultiInstanceBody) {
@@ -4407,7 +4533,9 @@ WFJSONValue(id value)
 		ended:YES];
 	WFExecutionEntity *caller = root.superExecution;
 	NSDictionary *calledVariables = caller != nil ? [self visibleVariables:root] : nil;
-	[self remove:root];
+	if (caller == nil || ![self keepCalledInstance:root for:caller]) {
+		[self remove:root];
+	}
 	if (caller != nil) {
 		[self returnFrom:calledVariables to:caller];
 	}

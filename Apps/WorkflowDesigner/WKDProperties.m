@@ -782,6 +782,25 @@ WKDEventProperties(NSXMLElement *element)
 			                [value length] > 0 ? value : nil);
 		}));
 		[properties addObject:link];
+	} else if ([definition isEqualToString:@"compensateEventDefinition"]
+	           && ([type isEqualToString:@"intermediateThrowEvent"] || [type isEqualToString:@"endEvent"])) {
+		/* What a compensation throw compensates, and whether it waits. */
+		WKDProperty *activity = WKDMake(@"Activity", WKDPropertyText, ^NSString *(NSXMLElement *e, NSXMLDocument *d) {
+			return WKDAttribute(WKDChild(e, WKDBpmnNamespace, definition), @"activityRef");
+		}, WKDEditing(@"Activity", ^(NSXMLElement *e, NSXMLDocument *d, NSString *value, WKDEditor *editor) {
+			WKDSetAttribute(WKDEnsureChild(d, e, WKDBpmnNamespace, definition), @"activityRef",
+			                [value length] > 0 ? value : nil);
+		}));
+		activity.placeholder = @"Every completed activity";
+		WKDProperty *waits = WKDMake(@"Wait for completion", WKDPropertyCheck, ^NSString *(NSXMLElement *e, NSXMLDocument *d) {
+			NSString *value = WKDAttribute(WKDChild(e, WKDBpmnNamespace, definition), @"waitForCompletion");
+			return [value isEqualToString:@"false"] ? @"false" : @"true";
+		}, WKDEditing(@"Wait for completion", ^(NSXMLElement *e, NSXMLDocument *d, NSString *value, WKDEditor *editor) {
+			WKDSetAttribute(WKDEnsureChild(d, e, WKDBpmnNamespace, definition), @"waitForCompletion",
+			                [value isEqualToString:@"false"] ? @"false" : nil);
+		}));
+		[properties addObject:activity];
+		[properties addObject:waits];
 	}
 	if ([type isEqualToString:@"boundaryEvent"]) {
 		[properties addObject:WKDFlag(@"Interrupting", nil, @"cancelActivity", YES)];
