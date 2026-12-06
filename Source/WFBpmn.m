@@ -763,9 +763,16 @@ WFCaughtCode(NSString *code)
 				[NSString stringWithFormat:@"${%@}", call.variableMapping.delegateName] ]];
 		}
 	} else if ([node isKindOfClass:[WFSubProcess class]]) {
-		tag = [(WFSubProcess *)node isTransaction] ? @"bpmn:transaction" : @"bpmn:subProcess";
-		if ([(WFSubProcess *)node isTriggeredByEvent]) {
+		WFSubProcess *sub = (WFSubProcess *)node;
+		tag = sub.isTransaction ? @"bpmn:transaction" : sub.isAdHoc ? @"bpmn:adHocSubProcess" : @"bpmn:subProcess";
+		if (sub.isTriggeredByEvent) {
 			[attributes addObject:@[ @"triggeredByEvent", @"true" ]];
+		}
+		if (sub.isAdHoc && sub.isSequential) {
+			[attributes addObject:@[ @"ordering", @"Sequential" ]];
+		}
+		if (sub.isAdHoc && !sub.cancelRemainingInstances) {
+			[attributes addObject:@[ @"cancelRemainingInstances", @"false" ]];
 		}
 		/* Its flow elements go in after the wiring, which BPMN puts first. */
 		scope = [(WFSubProcess *)node innerDefinition];
@@ -879,6 +886,12 @@ WFCaughtCode(NSString *code)
 	[parent addChild:element];
 	if (scope != nil && ![self appendScope:scope to:element context:context error:error]) {
 		return NO;
+	}
+	WFFeelExpression *completion = [node isKindOfClass:[WFSubProcess class]]
+		? [(WFSubProcess *)node completionCondition] : nil;
+	if (completion != nil) {
+		/* After its flow elements, as BPMN's schema has it. */
+		[element addChild:WFFormalExpression(@"bpmn:completionCondition", [completion expressionString])];
 	}
 
 	if (node.boundsWidth > 0 || node.boundsHeight > 0) {
@@ -996,7 +1009,9 @@ WFIgnoredElements(void)
 			@"ioSpecification", @"dataInputAssociation",
 			@"dataOutputAssociation", @"incoming", @"outgoing",
 			/* A subprocess's own loop, read with the subprocess. */
-			@"multiInstanceLoopCharacteristics", @"standardLoopCharacteristics", nil];
+			@"multiInstanceLoopCharacteristics", @"standardLoopCharacteristics",
+			/* An ad-hoc subprocess's, read with it. */
+			@"completionCondition", nil];
 	});
 	return names;
 }
@@ -1419,9 +1434,11 @@ WFIgnoredElements(void)
            context:(WFBpmnReadContext *)context
 {
 	BOOL activity = [@[ @"task", @"userTask", @"serviceTask", @"sendTask", @"receiveTask", @"scriptTask",
-	                    @"businessRuleTask", @"manualTask", @"subProcess", @"transaction", @"callActivity" ]
+	                    @"businessRuleTask", @"manualTask", @"subProcess", @"transaction", @"adHocSubProcess",
+	                    @"callActivity" ]
 		containsObject:name];
-	BOOL scope = [name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"];
+	BOOL scope = [name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"]
+		|| [name isEqualToString:@"adHocSubProcess"];
 	BOOL catching = [@[ @"startEvent", @"intermediateCatchEvent", @"boundaryEvent" ] containsObject:name];
 	BOOL throwing = [@[ @"intermediateThrowEvent", @"endEvent" ] containsObject:name];
 	NSMutableArray *inputs = [NSMutableArray array];
@@ -2609,7 +2626,8 @@ WFIsExpressionText(NSString *text)
 		[builder addComplex:elementId activationCondition:condition defaultFlow:[self attr:@"default" of:element]];
 	} else if ([name isEqualToString:@"callActivity"]) {
 		return [self readCall:element id:elementId into:builder context:context];
-	} else if ([name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"]) {
+	} else if ([name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"]
+	           || [name isEqualToString:@"adHocSubProcess"]) {
 		/* A transaction's method (#Compensate, #Store, #Image) is not read:
 		 * it is always compensated. */
 		BOOL transaction = [name isEqualToString:@"transaction"];
@@ -2618,6 +2636,8 @@ WFIsExpressionText(NSString *text)
 			[WFDefinitionBuilder process:elementId
 			                        name:[self attr:@"name" of:element] ?: elementId];
 		inner.eventSubProcess = triggered;
+		BOOL adHoc = [name isEqualToString:@"adHocSubProcess"];
+		inner.adHoc = adHoc;
 		BOOL outer = context.inEventSubProcess;
 		BOOL outerTransaction = context.inTransaction;
 		BOOL outerEmbedded = context.inEmbeddedSubProcess;
@@ -2637,7 +2657,31 @@ WFIsExpressionText(NSString *text)
 			[context.unread addObject:elementId];
 			return NO;
 		}
-		if (transaction) {
+		if (adHoc) {
+			NSString *ordering = [self attr:@"ordering" of:element] ?: @"Parallel";
+			if (![ordering isEqualToString:@"Parallel"] && ![ordering isEqualToString:@"Sequential"]) {
+				[self fail:context error:WFBpmnError(@"%@: ordering \"%@\" is not Parallel or Sequential",
+					elementId, ordering)];
+				return NO;
+			}
+			NSXMLElement *conditionElement = [self child:element named:@"completionCondition"];
+			WFFeelExpression *condition = nil;
+			if (conditionElement != nil) {
+				condition = [self expressionFrom:[conditionElement stringValue]
+				                        language:[self attr:@"language" of:conditionElement]
+				                            what:[NSString stringWithFormat:@"%@: completion condition", elementId]
+				                         context:context];
+				if (condition == nil) {
+					return NO;
+				}
+			}
+			[builder addAdHocSubProcess:elementId
+			                       name:[self attr:@"name" of:element] ?: elementId
+			                      inner:scope
+			                 sequential:[ordering isEqualToString:@"Sequential"]
+			   cancelRemainingInstances:![[self attr:@"cancelRemainingInstances" of:element] isEqualToString:@"false"]
+			        completionCondition:condition];
+		} else if (transaction) {
 			[builder addTransaction:elementId
 			                   name:[self attr:@"name" of:element] ?: elementId
 			                  inner:scope];

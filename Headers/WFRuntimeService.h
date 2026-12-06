@@ -145,6 +145,22 @@
  * none. A suspended instance cannot be modified. */
 - (BOOL)modifyProcessInstance:(WFProcessInstanceModification *)modification error:(NSError **)error;
 
+/*
+ * An ad-hoc subprocess instance, by its activity instance id (from the
+ * activity instance tree): the activities that can be started in it --
+ * those with no incoming flow, sorted; none while it completes or, when
+ * it is sequential, while one of its paths runs. Starting one runs it on
+ * a new path, the variables its own; completing it does what its
+ * completion condition holding would.
+ */
+- (NSArray<NSString *> *)enabledActivitiesInAdHocSubProcess:(NSString *)activityInstanceId
+                                                      error:(NSError **)error;
+- (BOOL)startActivity:(NSString *)activityId
+    inAdHocSubProcess:(NSString *)activityInstanceId
+            variables:(NSDictionary *)variables
+                error:(NSError **)error;
+- (BOOL)completeAdHocSubProcess:(NSString *)activityInstanceId error:(NSError **)error;
+
 /* Checks the plan against its two definitions: YES, or NO with an error
  * saying what cannot be mapped. */
 - (BOOL)validateMigrationPlan:(WFMigrationPlan *)plan error:(NSError **)error;

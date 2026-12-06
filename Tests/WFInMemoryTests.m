@@ -138,6 +138,13 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFAdHocInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFAdHocInMemoryTests
+#include "WFAdHocTests.inc"
+@end
+
 @interface WFTransactionInMemoryTests : WFInMemoryTestCase
 @end
 

@@ -136,6 +136,13 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFAdHocMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFAdHocMySQLTests
+#include "WFAdHocTests.inc"
+@end
+
 @interface WFTransactionMySQLTests : WFMySQLTestCase
 @end
 

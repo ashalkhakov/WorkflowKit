@@ -397,6 +397,28 @@ WKDActivationCondition(void)
 	return WKDHoldingExpression(condition, WFExpressionPlaceExpression);
 }
 
+/* An ad-hoc subprocess's ordering, whether what still runs is canceled
+ * when it completes, and its completion condition. */
+static NSArray *
+WKDAdHocProperties(void)
+{
+	WKDProperty *ordering = WKDMake(@"Ordering", WKDPropertyChoice, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDAttribute(element, @"ordering") ?: @"Parallel";
+	}, WKDEditing(@"Ordering", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetAttribute(element, @"ordering", [value isEqualToString:@"Parallel"] ? nil : value);
+	}));
+	ordering.values = @[ @"Parallel", @"Sequential" ];
+	ordering.titles = @[ @"Parallel", @"Sequential: one at a time" ];
+	WKDProperty *condition = WKDMake(@"Completion condition", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDChildText(element, WKDBpmnNamespace, @"completionCondition");
+	}, WKDEditing(@"Completion condition", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetExpression(document, element, @"completionCondition", value);
+	}));
+	condition.placeholder = @"done";
+	return @[ ordering, WKDFlag(@"Cancel remaining instances", nil, @"cancelRemainingInstances", YES),
+	          WKDHoldingExpression(condition, WFExpressionPlaceExpression) ];
+}
+
 #pragma mark Activities
 
 static NSArray *
@@ -1454,6 +1476,8 @@ WKDSectionsFor(WKDEditor *editor, NSString *elementId)
 		                                                  WKDFlag(@"Starts the process", nil, @"instantiate", NO) ])];
 	} else if ([type isEqualToString:@"complexGateway"]) {
 		[sections addObject:WKDMakeSection(@"Activation", @[ WKDActivationCondition() ])];
+	} else if ([type isEqualToString:@"adHocSubProcess"]) {
+		[sections addObject:WKDMakeSection(@"Ad-hoc", WKDAdHocProperties())];
 	} else if (WKDIsContainerType(type)) {
 		[sections addObject:WKDMakeSection(@"Subprocess", @[ WKDFlag(@"Event subprocess", nil, @"triggeredByEvent", NO) ])];
 	}

@@ -68,7 +68,8 @@ WFActivityType(WFFlowNode *node)
 	}
 	if ([node isKindOfClass:[WFSubProcess class]]) {
 		return [(WFSubProcess *)node isTriggeredByEvent] ? @"eventSubProcess"
-			: [(WFSubProcess *)node isTransaction] ? @"transaction" : @"subProcess";
+			: [(WFSubProcess *)node isTransaction] ? @"transaction"
+			: [(WFSubProcess *)node isAdHoc] ? @"adHocSubProcess" : @"subProcess";
 	}
 	return @"activity";
 }
@@ -701,19 +702,53 @@ WFGone(NSManagedObject *object)
 		return;
 	}
 	if ([node isKindOfClass:[WFSubProcess class]]) {
-		WFProcessDefinition *innerDefinition = [(WFSubProcess *)node innerDefinition];
-		[self beginScope:innerDefinition on:inner];
-		WFEvent *start = [innerDefinition startEvent];
-		[self schedule:^{
-			if (!WFGone(inner)) {
-				[self enter:start execution:inner];
-			}
-		}];
+		[self startInside:(WFSubProcess *)node on:inner];
 		return;
 	}
 	inner.activityId = node.elementId;
 	inner.activityInstanceId = execution.activityInstanceId;
 	[self execute:node scope:scope execution:inner];
+}
+
+/* The subprocess begins in its scope execution, from its start event --
+ * or, ad-hoc, waits for its activities to be started and its free catch
+ * events to fire. */
+- (void)startInside:(WFSubProcess *)node on:(WFExecutionEntity *)inner
+{
+	WFProcessDefinition *innerDefinition = node.innerDefinition;
+	[self beginScope:innerDefinition on:inner];
+	if (node.isAdHoc) {
+		inner.isActive = NO;
+		for (WFEvent *event in [self freeCatchesIn:innerDefinition]) {
+			[self arm:event on:inner];
+		}
+		return;
+	}
+	WFEvent *start = [innerDefinition startEvent];
+	[self schedule:^{
+		if (!WFGone(inner)) {
+			[self enter:start execution:inner];
+		}
+	}];
+}
+
+/* An ad-hoc subprocess's intermediate catch events with no incoming
+ * flow, which wait on its scope execution while it is active. */
+- (NSArray<WFEvent *> *)freeCatchesIn:(WFProcessDefinition *)scope
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (WFFlowNode *node in [scope.nodes allValues]) {
+		if ([self isFreeCatch:node]) {
+			[found addObject:node];
+		}
+	}
+	return found;
+}
+
+- (BOOL)isFreeCatch:(WFFlowNode *)node
+{
+	return [node isKindOfClass:[WFEvent class]] && [(WFEvent *)node kind] == WFEventKindIntermediateCatch
+		&& [(WFEvent *)node trigger] != WFEventTriggerLink && [node.incomingFlowIds count] == 0;
 }
 
 /* The activity's message, signal and timer boundary events wait on its
@@ -1308,8 +1343,8 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	}
 	WFEvent *event = (WFEvent *)node;
 	/* A parallel multiple start waits for each part anew instead. */
-	return !event.isInterrupting && !event.isParallelMultiple
-		&& (event.kind == WFEventKindBoundary || event.kind == WFEventKindStart);
+	return [self isFreeCatch:event] || (!event.isInterrupting && !event.isParallelMultiple
+		&& (event.kind == WFEventKindBoundary || event.kind == WFEventKindStart));
 }
 
 /* A job on the node for the execution. Its attempts come from the node's
@@ -1596,6 +1631,18 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 			}
 		}
 		[self eventSubProcessStarted:event on:execution];
+		return;
+	}
+	if ([self isFreeCatch:event]) {
+		/* An ad-hoc subprocess's catch event with no incoming flow: a path
+		 * goes on from it, and it waits again -- a timer only when it
+		 * repeats. */
+		WFExecutionEntity *path = [self pathBeside:execution
+		                                   keeping:[self scopeWaitsOf:[self definitionScopeOf:execution]]];
+		path.activityId = event.elementId;
+		path.activityInstanceId = [WFCommandContext newId];
+		[self activityStarted:event execution:path];
+		[self leave:event execution:path];
 		return;
 	}
 	if (event != nil && event.kind == WFEventKindBoundary) {
@@ -2687,14 +2734,7 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	if ([node isKindOfClass:[WFSubProcess class]]) {
 		WFExecutionEntity *inner = [self newChildOf:instance concurrent:NO];
 		instance.isActive = NO;
-		WFProcessDefinition *innerDefinition = [(WFSubProcess *)node innerDefinition];
-		[self beginScope:innerDefinition on:inner];
-		WFEvent *start = [innerDefinition startEvent];
-		[self schedule:^{
-			if (!WFGone(inner)) {
-				[self enter:start execution:inner];
-			}
-		}];
+		[self startInside:(WFSubProcess *)node on:inner];
 		return;
 	}
 	[self execute:node scope:[self scopeOf:node.elementId execution:instance] execution:instance];
@@ -2963,6 +3003,9 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	for (WFSubProcess *other in [self eventSubProcessesIn:scope]) {
 		[starts addObject:[other.innerDefinition startEvent].elementId];
 	}
+	for (WFEvent *event in [self freeCatchesIn:scope]) {
+		[starts addObject:event.elementId];
+	}
 	return starts;
 }
 
@@ -3058,6 +3101,8 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	scopeExecution.activityId = nil;
 	scopeExecution.activityInstanceId = nil;
 	scopeExecution.isActive = YES;
+	/* An ad-hoc subprocess ends with what interrupted it. */
+	scopeExecution.isCompleting = YES;
 }
 
 /* A new concurrent path in the scope. When the scope execution is itself
@@ -3313,10 +3358,12 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	if (execution.isConcurrent) {
 		[self remove:execution];
 		NSArray *paths = [parent concurrentChildren];
-		if ([paths count] == 0) {
+		if ([paths count] == 0 && [self adHocOf:parent] != nil) {
+			/* An ad-hoc subprocess waits on with nothing running. */
+		} else if ([paths count] == 0) {
 			[self detachEmpty:parent];
 		} else {
-			if ([paths count] == 1) {
+			if ([paths count] == 1 && [self adHocOf:parent] == nil) {
 				[self compact:parent into:[paths objectAtIndex:0]];
 			}
 			[self retryInclusiveJoinsAt:parent];
@@ -3390,6 +3437,12 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	}
 	[self armBoundaryEventsOf:container scope:scope on:inner];
 	[self beginScope:container.innerDefinition on:inner];
+	if (container.isAdHoc) {
+		inner.isActive = NO;
+		for (WFEvent *event in [self freeCatchesIn:container.innerDefinition]) {
+			[self arm:event on:inner];
+		}
+	}
 	if (![self fire:container.executionListeners event:WFListenerEventStart on:inner activity:container.elementId
 	      canceled:NO]) {
 		return nil;
@@ -3401,7 +3454,9 @@ static NSString * const WFLoopCounter = @"loopCounter";
  * holds nothing, else a path beside what it holds. */
 - (WFExecutionEntity *)newPathIn:(WFExecutionEntity *)scopeExecution
 {
-	if (scopeExecution.activityId == nil && [scopeExecution.children count] == 0) {
+	/* An ad-hoc subprocess's paths are always beside its scope execution. */
+	if (scopeExecution.activityId == nil && [scopeExecution.children count] == 0
+	    && [self adHocOf:scopeExecution] == nil) {
 		scopeExecution.isActive = YES;
 		return scopeExecution;
 	}
@@ -3983,6 +4038,182 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 	[self scopeEnded:scope];
 }
 
+#pragma mark - Ad-hoc subprocesses
+
+/* The ad-hoc subprocess whose scope execution (or one instance's) this
+ * is; nil for any other execution. */
+- (WFSubProcess *)adHocOf:(WFExecutionEntity *)execution
+{
+	if (!execution.isScope || execution.isConcurrent || execution.isMultiInstanceBody || execution.parent == nil
+	    || execution.parent.isMultiInstanceBody) {
+		return nil;
+	}
+	WFExecutionEntity *host = execution.parent;
+	WFFlowNode *node = [self node:host.activityId of:host];
+	return [node isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)node isAdHoc] ? (WFSubProcess *)node : nil;
+}
+
+/* Whether the ad-hoc subprocess completes now: it was told to, its
+ * condition holds over its variables, or something interrupted it. Then
+ * the paths still in it are canceled, if it says so; else it completes
+ * once they have ended. */
+- (BOOL)adHocCompletes:(WFExecutionEntity *)scope node:(WFSubProcess *)adHoc
+{
+	if (_failure != nil) {
+		return NO;
+	}
+	if (!scope.isCompleting && adHoc.completionCondition != nil) {
+		NSError *error = nil;
+		BOOL holds = [adHoc.completionCondition evaluateWithVariables:[self visibleVariables:scope] error:&error];
+		if (error != nil) {
+			[self fail:error];
+			return NO;
+		}
+		scope.isCompleting = holds;
+	}
+	if (!scope.isCompleting) {
+		return NO;
+	}
+	NSArray *paths = [scope concurrentChildren];
+	if ([paths count] == 0) {
+		return YES;
+	}
+	if (!adHoc.cancelRemainingInstances) {
+		return NO;
+	}
+	for (WFExecutionEntity *path in paths) {
+		[self cancelSubtree:path];
+		[self remove:path];
+	}
+	return YES;
+}
+
+/* An activity in an ad-hoc subprocess has completed on the path: whether
+ * the subprocess completes, so that the path goes no further. */
+- (BOOL)adHocCompletesAfter:(WFExecutionEntity *)path
+{
+	WFExecutionEntity *scope = path.isConcurrent ? path.parent : path;
+	WFSubProcess *adHoc = [self adHocOf:scope];
+	if (adHoc == nil || _failure != nil) {
+		return NO;
+	}
+	if (!scope.isCompleting && adHoc.completionCondition != nil) {
+		NSError *error = nil;
+		BOOL holds = [adHoc.completionCondition evaluateWithVariables:[self visibleVariables:path] error:&error];
+		if (error != nil) {
+			[self fail:error];
+			return NO;
+		}
+		scope.isCompleting = holds;
+	}
+	return scope.isCompleting;
+}
+
+/* The scope execution of the ad-hoc subprocess instance with that
+ * activity instance id, or nil with the command failed. */
+- (WFExecutionEntity *)adHocScope:(NSString *)activityInstanceId node:(WFSubProcess **)node
+{
+	NSArray *hosts = activityInstanceId == nil ? @[] : [self fetch:WFExecutionName
+		predicate:[NSPredicate predicateWithFormat:@"activityInstanceId == %@", activityInstanceId]
+		     sort:nil
+		    limit:0];
+	for (WFExecutionEntity *host in hosts) {
+		for (WFExecutionEntity *child in host.children) {
+			WFSubProcess *adHoc = [child isDeleted] ? nil : [self adHocOf:child];
+			if (adHoc != nil) {
+				*node = adHoc;
+				return child;
+			}
+		}
+	}
+	[self fail:WFCommandError(WFErrorUnknownElement, [NSString stringWithFormat:
+		@"%@ is not a running ad-hoc subprocess", activityInstanceId])];
+	return nil;
+}
+
+/* NO, with the command failed, when the scope's process instance is
+ * suspended. */
+- (BOOL)isActiveInstance:(WFExecutionEntity *)scope
+{
+	WFExecutionEntity *root = scope;
+	while (root.parent != nil) {
+		root = root.parent;
+	}
+	if (root.suspended) {
+		[self fail:WFCommandError(WFErrorSuspended, [NSString stringWithFormat:
+			@"process instance %@ is suspended", root.processInstanceId])];
+		return NO;
+	}
+	return YES;
+}
+
+- (NSArray<NSString *> *)enabledActivitiesIn:(WFExecutionEntity *)scope node:(WFSubProcess *)adHoc
+{
+	if (scope.isCompleting || (adHoc.isSequential && [[scope concurrentChildren] count] > 0)) {
+		return @[];
+	}
+	NSMutableArray *enabled = [NSMutableArray array];
+	for (WFFlowNode *node in [adHoc.innerDefinition.nodes allValues]) {
+		if (![node isKindOfClass:[WFEvent class]] && ![node isKindOfClass:[WFGateway class]]
+		    && [node.incomingFlowIds count] == 0 && !node.isForCompensation
+		    && !([node isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)node isTriggeredByEvent])) {
+			[enabled addObject:node.elementId];
+		}
+	}
+	return [enabled sortedArrayUsingSelector:@selector(compare:)];
+}
+
+- (NSArray<NSString *> *)enabledActivitiesInAdHocSubProcess:(NSString *)activityInstanceId
+{
+	WFSubProcess *adHoc = nil;
+	WFExecutionEntity *scope = [self adHocScope:activityInstanceId node:&adHoc];
+	return scope != nil ? [self enabledActivitiesIn:scope node:adHoc] : nil;
+}
+
+- (BOOL)startActivity:(NSString *)activityId
+    inAdHocSubProcess:(NSString *)activityInstanceId
+            variables:(NSDictionary *)variables
+{
+	WFSubProcess *adHoc = nil;
+	WFExecutionEntity *scope = [self adHocScope:activityInstanceId node:&adHoc];
+	if (scope == nil || ![self isActiveInstance:scope]) {
+		return NO;
+	}
+	if (![[self enabledActivitiesIn:scope node:adHoc] containsObject:activityId ?: @""]) {
+		[self fail:WFCommandError(WFErrorInvalidState, [NSString stringWithFormat:
+			@"%@ cannot start in %@: it is not one of its activities with no incoming flow, or the subprocess is completing%@",
+			activityId, adHoc.elementId, adHoc.isSequential ? @" or running another" : @""])];
+		return NO;
+	}
+	WFExecutionEntity *path = [self pathBeside:scope keeping:[self scopeWaitsOf:adHoc.innerDefinition]];
+	for (NSString *name in variables) {
+		if (![self setLocal:name value:[variables objectForKey:name] on:path]) {
+			return NO;
+		}
+	}
+	WFFlowNode *target = [adHoc.innerDefinition nodeWithId:activityId];
+	[self schedule:^{
+		if (!WFGone(path)) {
+			[self enter:target execution:path];
+		}
+	}];
+	return YES;
+}
+
+- (BOOL)completeAdHocSubProcess:(NSString *)activityInstanceId
+{
+	WFSubProcess *adHoc = nil;
+	WFExecutionEntity *scope = [self adHocScope:activityInstanceId node:&adHoc];
+	if (scope == nil || ![self isActiveInstance:scope]) {
+		return NO;
+	}
+	scope.isCompleting = YES;
+	if ([self adHocCompletes:scope node:adHoc]) {
+		[self scopeEnded:scope];
+	}
+	return _failure == nil;
+}
+
 #pragma mark - Data stores
 
 /* The data store of that name, made when first used. */
@@ -4487,6 +4718,12 @@ WFJSONValue(id value)
 		return;
 	}
 	WFProcessDefinition *scope = [self scopeOf:node.elementId execution:execution];
+	if (scope.isAdHoc && ![node isKindOfClass:[WFEvent class]] && ![node isKindOfClass:[WFGateway class]]
+	    && [self adHocCompletesAfter:execution]) {
+		/* No further activity runs: the path ends here. */
+		[self take:@[] scope:scope execution:execution];
+		return;
+	}
 	NSMutableArray *flows = [NSMutableArray array];
 	for (WFSequenceFlow *flow in [scope outgoingFlowsFrom:node.elementId]) {
 		NSError *error = nil;
@@ -4558,6 +4795,16 @@ WFJSONValue(id value)
 	WFExecutionEntity *level = execution.parent;
 	[self remove:execution];
 	NSArray *paths = [level concurrentChildren];
+	WFSubProcess *adHoc = [self adHocOf:level];
+	if (adHoc != nil) {
+		/* An ad-hoc subprocess does not end with its paths. */
+		if ([self adHocCompletes:level node:adHoc]) {
+			[self scopeEnded:level];
+		} else if (_failure == nil) {
+			[self retryInclusiveJoinsAt:level];
+		}
+		return;
+	}
 	if ([paths count] == 0) {
 		[self scopeEnded:level];
 		return;
@@ -4615,6 +4862,17 @@ WFJSONValue(id value)
 		[self remove:scopeExecution];
 		[self compensateNext:thrower];
 		return;
+	}
+	WFSubProcess *adHoc = [self adHocOf:scopeExecution];
+	if (adHoc != nil) {
+		/* The path the scope execution itself held -- an interrupting event
+		 * subprocess's -- has ended. */
+		scopeExecution.activityId = nil;
+		scopeExecution.activityInstanceId = nil;
+		scopeExecution.isActive = NO;
+		if (![self adHocCompletes:scopeExecution node:adHoc]) {
+			return;
+		}
 	}
 	if (scopeExecution.parent.isMultiInstanceBody) {
 		/* An instance whose path ended without leaving the activity -- an
@@ -4906,7 +5164,7 @@ WFJSONValue(id value)
                                    level:(WFExecutionEntity *)level
 {
 	survivor.isActive = YES;
-	if (survivor.isConcurrent && [[level concurrentChildren] count] == 1) {
+	if (survivor.isConcurrent && [[level concurrentChildren] count] == 1 && [self adHocOf:level] == nil) {
 		[self compact:level into:survivor];
 		return level;
 	}

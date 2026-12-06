@@ -28,6 +28,8 @@
  * whose inside this is: variables of its scope, null as it starts, so
  * what runs inside sets them there. */
 @property (nonatomic, readonly, copy) NSArray<NSString *> *dataObjects;
+/* The inside of an ad-hoc subprocess. */
+@property (nonatomic, readonly, getter=isAdHoc) BOOL adHoc;
 /* Who may start it: camunda:candidateStarterUsers and
  * camunda:candidateStarterGroups (a group, or name:value, a claim: see
  * WFIdentity.h). Anyone, when it names none. */
@@ -69,6 +71,10 @@
  * compensate the scope around it and so may name its activities: they
  * are checked when the event subprocess is added there. */
 @property (nonatomic) BOOL eventSubProcess;
+/* Building the inside of an ad-hoc subprocess: no start or end events,
+ * and activities and catch events need no incoming flow, activities and
+ * throw events no outgoing one. */
+@property (nonatomic) BOOL adHoc;
 
 - (instancetype)addStart:(NSString *)elementId;
 - (instancetype)addMessageStart:(NSString *)elementId message:(NSString *)messageName;
@@ -192,6 +198,13 @@
                           name:(NSString *)name
                          inner:(WFProcessDefinition *)inner;
 - (instancetype)addCancelEnd:(NSString *)elementId;
+/* An ad-hoc subprocess (WFSubProcess.adHoc), inner built with adHoc. */
+- (instancetype)addAdHocSubProcess:(NSString *)elementId
+                              name:(NSString *)name
+                             inner:(WFProcessDefinition *)inner
+                        sequential:(BOOL)sequential
+          cancelRemainingInstances:(BOOL)cancelRemainingInstances
+               completionCondition:(WFFeelExpression *)completionCondition;
 /* Always interrupting; at most one on a transaction. */
 - (instancetype)addBoundaryCancel:(NSString *)elementId onTask:(NSString *)transactionId;
 /* Calls the latest version of the process with that key; the binding,

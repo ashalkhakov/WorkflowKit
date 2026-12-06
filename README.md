@@ -113,8 +113,8 @@ Issues navigator shows, as you edit, everything the engine would refuse
 
 - **Activities**: user tasks with assignees, candidates, due dates and
   forms; service, send, business rule and script tasks done by external
-  workers or by host delegates; receive tasks; embedded, event and
-  transaction subprocesses; call activities (bound by key, version or
+  workers or by host delegates; receive tasks; embedded, event,
+  transaction and ad-hoc subprocesses; call activities (bound by key, version or
   version tag, with expressions and variable mappings); multi-instance,
   parallel or sequential; `asyncBefore`/`asyncAfter`.
 - **Gateways**: exclusive, parallel, inclusive, event-based and complex.
@@ -148,7 +148,7 @@ The full list, construct by construct, is the
   reads its extensions, but it is a separate engine. It has no Java
   delegates, no scripts (JavaScript, Groovy), no JUEL beyond the
   compatibility subset, and no REST API compatible with Camunda's.
-- **Refused on import**: ad-hoc subprocesses, message flows between pools (each pool's
+- **Refused on import**: message flows between pools (each pool's
   process is read on its own), tenants and CMMN. The reader names what it refuses rather than dropping
   it.
 - **DMN**: no `PRIORITY` or `OUTPUT ORDER`, business knowledge models or

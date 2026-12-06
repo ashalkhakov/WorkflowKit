@@ -136,6 +136,13 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFAdHocSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFAdHocSQLiteTests
+#include "WFAdHocTests.inc"
+@end
+
 @interface WFTransactionSQLiteTests : WFSQLiteTestCase
 @end
 

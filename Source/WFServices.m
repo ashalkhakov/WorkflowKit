@@ -446,6 +446,40 @@ WFServiceError(WFErrorCode code, NSString *message)
 	} error:error];
 }
 
+- (NSArray<NSString *> *)enabledActivitiesInAdHocSubProcess:(NSString *)activityInstanceId
+                                                      error:(NSError **)error
+{
+	__block NSArray *enabled = nil;
+	BOOL ok = [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
+		(void)commandError;
+		enabled = [command enabledActivitiesInAdHocSubProcess:activityInstanceId];
+		return enabled != nil;
+	} error:error];
+	return ok ? enabled : nil;
+}
+
+- (BOOL)startActivity:(NSString *)activityId
+    inAdHocSubProcess:(NSString *)activityInstanceId
+            variables:(NSDictionary *)variables
+                error:(NSError **)error
+{
+	if (variables != nil && ![WFCommandContext areStorableVariables:variables error:error]) {
+		return NO;
+	}
+	return [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
+		(void)commandError;
+		return [command startActivity:activityId inAdHocSubProcess:activityInstanceId variables:variables];
+	} error:error];
+}
+
+- (BOOL)completeAdHocSubProcess:(NSString *)activityInstanceId error:(NSError **)error
+{
+	return [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
+		(void)commandError;
+		return [command completeAdHocSubProcess:activityInstanceId];
+	} error:error];
+}
+
 /* The plan's two definitions and its resolved mappings, in the command;
  * nil, with the command failed, when it cannot be. */
 - (NSArray *)resolve:(WFMigrationPlan *)plan command:(WFCommandContext *)command error:(NSError **)error

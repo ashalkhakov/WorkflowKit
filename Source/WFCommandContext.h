@@ -95,6 +95,14 @@
  * startBefore an ancestor and variables -- run in order. An instance left
  * with nothing ends, externally terminated. */
 - (void)modifyProcessInstance:(WFExecutionEntity *)root instructions:(NSArray<NSDictionary *> *)instructions;
+/* An ad-hoc subprocess instance, by its activity instance id: what can
+ * start in it, starting one, completing it. nil or NO with the command
+ * failed. */
+- (NSArray<NSString *> *)enabledActivitiesInAdHocSubProcess:(NSString *)activityInstanceId;
+- (BOOL)startActivity:(NSString *)activityId
+    inAdHocSubProcess:(NSString *)activityInstanceId
+            variables:(NSDictionary *)variables;
+- (BOOL)completeAdHocSubProcess:(NSString *)activityInstanceId;
 /* Migration: the plan's mappings -- each a dictionary of source, target
  * and updateEventTrigger -- resolved and checked against the two
  * definitions; with mapEqual, activities of the same id, type and scope

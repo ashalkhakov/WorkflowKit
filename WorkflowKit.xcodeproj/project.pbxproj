@@ -546,6 +546,7 @@
 		0D9E881A6CBBB60E5366EA0B /* GNUmakefile */ = { isa = PBXFileReference; lastKnownFileType = text; path = GNUmakefile; sourceTree = "<group>"; };
 		0DE2A8B934CE80EDBCE4F927 /* WFMultiInstanceTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFMultiInstanceTests.inc; sourceTree = "<group>"; };
 		0DF9A194328F5C1D79DAEA7E /* WDFormDocument.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WDFormDocument.m; sourceTree = "<group>"; };
+		0E2597288EAAA7D294AD7E8E /* WFAdHocTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFAdHocTests.inc; sourceTree = "<group>"; };
 		0E5FEA1E8AF5DE4477685CD2 /* WKDProcessEditor.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDProcessEditor.m; sourceTree = "<group>"; };
 		0FBE0B36CE777D3717DE2714 /* WFCompensationTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFCompensationTests.inc; sourceTree = "<group>"; };
 		0FE395E00ECEDFAAD2E5175F /* WFExpressionTextTests.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFExpressionTextTests.m; sourceTree = "<group>"; };
@@ -1137,6 +1138,7 @@
 				35FF4FE6D5E73F21CE6C7862 /* WFBuiltDeploymentTests.m */,
 				ECCB17D2C3CAB41308A3DB4D /* WFInMemoryTests.m */,
 				82A4864EAEF5AEB472FAF8F3 /* WFSQLiteTests.m */,
+				0E2597288EAAA7D294AD7E8E /* WFAdHocTests.inc */,
 				AE65B7CC7F6769D3281593A8 /* WFBpmnTests.inc */,
 				21FAD5B0AD47341B37FB415E /* WFCallActivityTests.inc */,
 				0FBE0B36CE777D3717DE2714 /* WFCompensationTests.inc */,

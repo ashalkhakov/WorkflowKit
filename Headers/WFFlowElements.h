@@ -409,6 +409,22 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
  * compensating what it completed before it leaves through its cancel
  * boundary event. */
 @property (nonatomic, readonly, getter=isTransaction) BOOL transaction;
+/*
+ * An ad-hoc subprocess: no start or end events, and its activities run
+ * when they are started (-[WFRuntimeService startActivity:inAdHocSubProcess:
+ * variables:error:]) -- those with no incoming flow, any number of times,
+ * one at a time when it is sequential -- and its flows lead on from
+ * them. An intermediate catch event with no incoming flow waits while it
+ * is active and goes on from each time it fires. After each path in it
+ * ends, the completion condition is asked over its variables: when it
+ * holds (or it is told to complete), it completes, the paths still in it
+ * canceled when cancelRemainingInstances says so, else once they have
+ * ended. Without a condition it completes only when told to.
+ */
+@property (nonatomic, readonly, getter=isAdHoc) BOOL adHoc;
+@property (nonatomic, readonly, getter=isSequential) BOOL sequential;
+@property (nonatomic, readonly) BOOL cancelRemainingInstances;
+@property (nonatomic, readonly, strong) WFFeelExpression *completionCondition;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                  innerDefinition:(WFProcessDefinition *)innerDefinition NS_DESIGNATED_INITIALIZER;

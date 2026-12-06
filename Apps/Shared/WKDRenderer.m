@@ -482,6 +482,15 @@ WKDDrawNode(id<DKSurface> surface, WKDLook *look, NSRect rect, BOOL names)
 	}
 	WKDTaskMarker(surface, type, rect);
 	WKDLoopMarker(surface, look.loop, rect);
+	if ([type isEqualToString:@"adHocSubProcess"]) {
+		/* The tilde, beside a loop marker if there is one. */
+		double cx = NSMidX(rect) + (look.loop != nil ? 14 : 0), y = NSMaxY(rect) - 11;
+		DKPath *tilde = [DKPath path];
+		[tilde moveTo:NSMakePoint(cx - 7, y + 1)];
+		[tilde curveTo:NSMakePoint(cx, y) control1:NSMakePoint(cx - 5, y - 4) control2:NSMakePoint(cx - 2, y - 3)];
+		[tilde curveTo:NSMakePoint(cx + 7, y - 1) control1:NSMakePoint(cx + 2, y + 3) control2:NSMakePoint(cx + 5, y + 4)];
+		WKDStroke(surface, tilde, WKDInk(), 1.5, DKStrokeSolid);
+	}
 	if (names) {
 		if (container) {
 			WKDDrawText(surface, look.name, NSMakeRect(NSMinX(rect) + 8, NSMinY(rect) + 4, NSWidth(rect) - 16, 16), 11);

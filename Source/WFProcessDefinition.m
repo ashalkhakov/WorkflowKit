@@ -71,6 +71,10 @@
 @interface WFSubProcess (WFBuilderAccess)
 - (void)setTriggeredByEvent:(BOOL)triggeredByEvent;
 - (void)setTransaction:(BOOL)transaction;
+- (void)setAdHoc:(BOOL)adHoc;
+- (void)setSequential:(BOOL)sequential;
+- (void)setCancelRemainingInstances:(BOOL)cancelRemainingInstances;
+- (void)setCompletionCondition:(WFFeelExpression *)completionCondition;
 @end
 
 @interface WFCallActivity (WFBuilderAccess)
@@ -92,6 +96,7 @@
 @property (nonatomic, readwrite, strong) NSNumber *historyTimeToLive;
 @property (nonatomic, readwrite, copy) NSString *versionTag;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *dataObjects;
+@property (nonatomic, readwrite, getter=isAdHoc) BOOL adHoc;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterUsers;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterGroups;
 @property (nonatomic, readwrite, copy) NSArray<WFListener *> *executionListeners;
@@ -803,6 +808,23 @@
 	return [self addNode:node];
 }
 
+- (instancetype)addAdHocSubProcess:(NSString *)elementId
+                              name:(NSString *)name
+                             inner:(WFProcessDefinition *)inner
+                        sequential:(BOOL)sequential
+          cancelRemainingInstances:(BOOL)cancelRemainingInstances
+               completionCondition:(WFFeelExpression *)completionCondition
+{
+	WFSubProcess *node = [[WFSubProcess alloc] initWithElementId:elementId
+	                                                        name:name
+	                                            innerDefinition:inner];
+	[node setAdHoc:YES];
+	[node setSequential:sequential];
+	[node setCancelRemainingInstances:cancelRemainingInstances];
+	[node setCompletionCondition:completionCondition];
+	return [self addNode:node];
+}
+
 - (instancetype)addCancelEnd:(NSString *)elementId
 {
 	return [self addEvent:elementId kind:WFEventKindEnd trigger:WFEventTriggerCancel
@@ -1434,7 +1456,7 @@
 			@"%@: a transaction with a cancel end event needs a cancel boundary event", node.elementId]];
 	}
 	if (!node.isTriggeredByEvent) {
-		if (start == nil || start.trigger != WFEventTriggerNone) {
+		if (!node.isAdHoc && (start == nil || start.trigger != WFEventTriggerNone)) {
 			return [self fail:error message:[NSString stringWithFormat:
 				@"%@: an embedded subprocess starts from a none start event", node.elementId]];
 		}
@@ -1599,8 +1621,18 @@
 	if (handlers > 1) {
 		valid = [self fail:error message:@"a process or subprocess has at most one compensation event subprocess"];
 	}
-	/* With elements unread, how many starts and ends there are is not known. */
-	if ([self.unread count] == 0) {
+	BOOL activities = NO;
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		activities = activities || (![node isKindOfClass:[WFEvent class]] && ![node isKindOfClass:[WFGateway class]]);
+	}
+	if (self.adHoc && (starts > 0 || ends > 0)) {
+		valid = [self fail:error message:@"an ad-hoc subprocess has no start or end events"];
+	} else if (self.adHoc && !activities && [self.unread count] == 0) {
+		valid = [self fail:error message:@"an ad-hoc subprocess has an activity at least"];
+	} else if (self.adHoc) {
+		/* Its activities start when they are started. */
+	} else if ([self.unread count] == 0) {
+		/* With elements unread, how many starts and ends there are is not known. */
 		if (starts != 1) {
 			valid = [self fail:error message:
 				@"definition needs exactly one start event, or one receive task that instantiates it in its place"];
@@ -1897,10 +1929,22 @@
 		}
 	}
 
-	if (!isStart && !isLinkCatch && [node.incomingFlowIds count] == 0) {
+	/* In an ad-hoc subprocess, an activity starts when it is started, and
+	 * a catch event fires while the subprocess is active; a path ends
+	 * after an activity or throw event with nowhere to go. */
+	BOOL activity = ![node isKindOfClass:[WFEvent class]] && ![node isKindOfClass:[WFGateway class]];
+	BOOL catching = event.kind == WFEventKindIntermediateCatch;
+	if (self.adHoc && catching && [node.incomingFlowIds count] == 0 && event.isParallelMultiple) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a parallel multiple catch event in an ad-hoc subprocess has an incoming flow", node.elementId]];
+	}
+	if (!isStart && !isLinkCatch && [node.incomingFlowIds count] == 0 && !(self.adHoc && (activity || catching))) {
 		return [self fail:error
 		          message:[NSString stringWithFormat:
 				@"%@: no incoming flow", node.elementId]];
+	}
+	if (self.adHoc && (activity || event.kind == WFEventKindIntermediateThrow)) {
+		return YES;
 	}
 	if (!isEnd && !isLinkThrow && [node.outgoingFlowIds count] == 0) {
 		return [self fail:error
@@ -1967,6 +2011,7 @@
 	definition.historyTimeToLive = self.processTimeToLive;
 	definition.versionTag = self.tagOfProcess;
 	definition.dataObjects = self.scopeDataObjects ?: @[];
+	definition.adHoc = self.adHoc;
 	definition.candidateStarterUsers = self.starterUsers ?: @[];
 	definition.candidateStarterGroups = self.starterGroups ?: @[];
 	definition.executionListeners = self.processListeners ?: @[];

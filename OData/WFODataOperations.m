@@ -29,11 +29,19 @@
 - (void)cancelWithReason:(NSString *)reason reply:(ODataReply *)reply;
 - (void)setVariablesWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply;
 - (void)removeVariablesWithNames:(NSArray *)names reply:(ODataReply *)reply;
+/* In one of its ad-hoc subprocesses, by activity instance id. */
+- (void)startActivityWithActivityId:(NSString *)activityId
+                 activityInstanceId:(NSString *)activityInstanceId
+                          variables:(NSDictionary *)variables
+                              reply:(ODataReply *)reply;
+- (void)completeAdHocSubProcessWithActivityInstanceId:(NSString *)activityInstanceId reply:(ODataReply *)reply;
 @end
 
 @protocol WFODataProcessInstanceFunctions <ODataFunctions>
 /* The activities it is in now, each once. */
 - (NSArray *)activeActivities:(ODataReply *)reply;
+/* What can start in one of its ad-hoc subprocesses. */
+- (NSArray *)enabledActivitiesWithActivityInstanceId:(NSString *)activityInstanceId reply:(ODataReply *)reply;
 @end
 
 @protocol WFODataJobActions <ODataActions>
@@ -442,7 +450,8 @@ WFODataJSONValue(id value)
 + (NSDictionary *)ODataOperationTypes
 {
 	return @{ @"removeVariablesWithNames:reply:.names": @"Collection(Edm.String)",
-	          @"activeActivities:": @"Collection(Edm.String)" };
+	          @"activeActivities:": @"Collection(Edm.String)",
+	          @"enabledActivitiesWithActivityInstanceId:reply:": @"Collection(Edm.String)" };
 }
 
 + (NSDictionary *)ODataOperationScopes
@@ -450,7 +459,10 @@ WFODataJSONValue(id value)
 	NSArray *manage = @[ WFODataScopeOperationsManage ];
 	return @{ @"suspend:": manage, @"activate:": manage, @"cancelWithReason:reply:": manage,
 	          @"setVariablesWithVariables:reply:": manage, @"removeVariablesWithNames:reply:": manage,
-	          @"activeActivities:": @[ WFODataScopeOperationsRead ] };
+	          @"startActivityWithActivityId:activityInstanceId:variables:reply:": manage,
+	          @"completeAdHocSubProcessWithActivityInstanceId:reply:": manage,
+	          @"activeActivities:": @[ WFODataScopeOperationsRead ],
+	          @"enabledActivitiesWithActivityInstanceId:reply:": @[ WFODataScopeOperationsRead ] };
 }
 
 - (WFRuntimeService *)wf_runtimeServiceFor:(ODataReply *)reply
@@ -496,6 +508,53 @@ WFODataJSONValue(id value)
 	WFODataFinish(reply, done, error);
 }
 
+/* Whether the activity instance is this instance's; answered 404 if not. */
+- (BOOL)wf_holds:(NSString *)activityInstanceId reply:(ODataReply *)reply
+{
+	NSError *error = nil;
+	WFActivityInstance *tree = [[self wf_runtimeServiceFor:reply] activityInstanceTreeOfProcessInstance:self.executionId
+	                                                                                              error:&error];
+	NSMutableArray *pending = tree != nil ? [NSMutableArray arrayWithObject:tree] : [NSMutableArray array];
+	while ([pending count] > 0) {
+		WFActivityInstance *each = [pending lastObject];
+		[pending removeLastObject];
+		if ([each.activityInstanceId isEqualToString:activityInstanceId]) {
+			return YES;
+		}
+		[pending addObjectsFromArray:each.childActivityInstances];
+	}
+	[reply failWithError:WFODataError(error ?: [NSError errorWithDomain:WFErrorDomain code:WFErrorUnknownElement
+		userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"process instance %@ has no activity instance %@",
+			self.executionId, activityInstanceId] }])];
+	return NO;
+}
+
+- (void)startActivityWithActivityId:(NSString *)activityId
+                 activityInstanceId:(NSString *)activityInstanceId
+                          variables:(NSDictionary *)variables
+                              reply:(ODataReply *)reply
+{
+	if (![self wf_holds:WFODataValue(activityInstanceId) reply:reply]) {
+		return;
+	}
+	NSError *error = nil;
+	BOOL done = [[self wf_runtimeServiceFor:reply] startActivity:WFODataValue(activityId)
+	                                           inAdHocSubProcess:WFODataValue(activityInstanceId)
+	                                                   variables:WFODataValue(variables) error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)completeAdHocSubProcessWithActivityInstanceId:(NSString *)activityInstanceId reply:(ODataReply *)reply
+{
+	if (![self wf_holds:WFODataValue(activityInstanceId) reply:reply]) {
+		return;
+	}
+	NSError *error = nil;
+	BOOL done = [[self wf_runtimeServiceFor:reply] completeAdHocSubProcess:WFODataValue(activityInstanceId)
+	                                                                 error:&error];
+	WFODataFinish(reply, done, error);
+}
+
 @end
 
 @implementation WFExecutionEntity (WFODataFunctions)
@@ -509,6 +568,20 @@ WFODataJSONValue(id value)
 		return nil;
 	}
 	return [[NSOrderedSet orderedSetWithArray:active] array];
+}
+
+- (NSArray *)enabledActivitiesWithActivityInstanceId:(NSString *)activityInstanceId reply:(ODataReply *)reply
+{
+	if (![self wf_holds:WFODataValue(activityInstanceId) reply:reply]) {
+		return nil;
+	}
+	NSError *error = nil;
+	NSArray *enabled = [[self wf_runtimeServiceFor:reply] enabledActivitiesInAdHocSubProcess:WFODataValue(activityInstanceId)
+	                                                                                    error:&error];
+	if (enabled == nil) {
+		[reply failWithError:WFODataError(error)];
+	}
+	return enabled;
 }
 
 @end

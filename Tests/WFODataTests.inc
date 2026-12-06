@@ -72,11 +72,13 @@
 	XCTAssertEqualObjects(service.operationProblems, @[]);
 	for (NSString *action in @[ @"StartProcessInstance", @"CorrelateMessage", @"Complete", @"Claim", @"Unclaim",
 	                            @"Assign", @"Suspend", @"Activate", @"Cancel", @"SetVariables", @"RemoveVariables",
-	                            @"SubmitForm", @"SubmitStartForm", @"Deploy", @"Execute", @"SetRetries" ]) {
+	                            @"SubmitForm", @"SubmitStartForm", @"Deploy", @"Execute", @"SetRetries",
+	                            @"StartActivity", @"CompleteAdHocSubProcess" ]) {
 		NSString *declared = [NSString stringWithFormat:@"<Action Name=\"%@\"", action];
 		XCTAssertTrue([xml rangeOfString:declared].location != NSNotFound, @"%@", action);
 	}
-	for (NSString *function in @[ @"FormInstance", @"StartFormInstance", @"ActiveActivities", @"Bpmn" ]) {
+	for (NSString *function in @[ @"FormInstance", @"StartFormInstance", @"ActiveActivities", @"Bpmn",
+	                              @"EnabledActivities" ]) {
 		NSString *declared = [NSString stringWithFormat:@"<Function Name=\"%@\"", function];
 		XCTAssertTrue([xml rangeOfString:declared].location != NSNotFound, @"%@", function);
 	}
@@ -312,6 +314,48 @@
 		[texts setObject:[node stringValue] ?: @"" forKey:[node name]];
 	}
 	return texts;
+}
+
+/* An ad-hoc subprocess is worked through its instance: what can start,
+ * starting it, completing the subprocess; only its own instance's. */
+- (void)testODataWorksAdHocSubprocesses
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	ODataService *service = [self serviceFor:engine];
+	NSString *xml =
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
+		 @"xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\" id=\"d\">"
+		 @"<bpmn:process id=\"notes\" isExecutable=\"true\"><bpmn:startEvent id=\"s\"/>"
+		 @"<bpmn:adHocSubProcess id=\"jot\"><bpmn:userTask id=\"write\" camunda:assignee=\"ann\"/>"
+		 @"</bpmn:adHocSubProcess><bpmn:endEvent id=\"e\"/>"
+		 @"<bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"jot\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"jot\" targetRef=\"e\"/></bpmn:process></bpmn:definitions>";
+	XCTAssertNotNil([engine.repositoryService
+		deployResources:@{ @"notes.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] }
+		           name:@"notes" filterDuplicates:NO error:&error], @"%@", error);
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"notes" variables:nil error:&error]
+		.processInstanceId;
+	NSString *adHoc = [[[[engine.runtimeService activityInstanceTreeOfProcessInstance:pid error:&error]
+		activityInstancesForActivity:@"jot"] firstObject] activityInstanceId];
+	XCTAssertNotNil(adHoc, @"%@", error);
+	NSString *path = [NSString stringWithFormat:@"ProcessInstances('%@')/WorkflowKit.", pid];
+
+	NSString *enabled = [NSString stringWithFormat:@"%@EnabledActivities(ActivityInstanceId='%@')", path, adHoc];
+	XCTAssertEqualObjects([[self jsonOf:[self get:enabled service:service]] objectForKey:@"value"], @[ @"write" ]);
+	NSDictionary *started = [self send:@"POST" path:[path stringByAppendingString:@"StartActivity"]
+	                              body:@{ @"ActivityId": @"write", @"ActivityInstanceId": adHoc,
+	                                      @"Variables": @{ @"page": @1 } } service:service];
+	XCTAssertEqual([self statusOf:started], (NSInteger)204, @"%@", [started objectForKey:@"text"]);
+	XCTAssertNotNil([self task:@"write" of:pid engine:engine]);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:[path stringByAppendingString:@"StartActivity"]
+	                                      body:@{ @"ActivityId": @"write", @"ActivityInstanceId": @"elsewhere" }
+	                                   service:service]]), (NSInteger)404);
+	NSDictionary *completed = [self send:@"POST" path:[path stringByAppendingString:@"CompleteAdHocSubProcess"]
+	                                body:@{ @"ActivityInstanceId": adHoc } service:service];
+	XCTAssertEqual([self statusOf:completed], (NSInteger)204, @"%@", [completed objectForKey:@"text"]);
+	XCTAssertTrue([engine waitUntilSettled:pid timeout:10.0]);
+	XCTAssertTrue([self ended:pid engine:engine]);
 }
 
 - (void)testODataServesForms

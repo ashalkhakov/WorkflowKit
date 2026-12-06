@@ -47,7 +47,12 @@
  *   Tasks(id)/WorkflowKit.Complete(Variables), .Claim(UserId),
  *       .Unclaim, .Assign(UserId)
  *   ProcessInstances(id)/WorkflowKit.Suspend, .Activate, .Cancel(Reason),
- *       .SetVariables(Variables), .RemoveVariables(Names)
+ *       .SetVariables(Variables), .RemoveVariables(Names),
+ *       .StartActivity(ActivityId, ActivityInstanceId, Variables),
+ *       .CompleteAdHocSubProcess(ActivityInstanceId)
+ *       -- the last two in the instance's ad-hoc subprocess of that
+ *       activity instance, whose EnabledActivities(ActivityInstanceId)
+ *       say what can start
  *   Tasks(id)/WorkflowKit.SubmitForm(Instance)
  *   SubmitStartForm(Key, BusinessKey, Instance)
  *
@@ -104,7 +109,8 @@
  *                       one may start; claiming, completing, submitting
  *                       forms; starting what one may
  *   Operations.Read     every other set, a definition's Bpmn(), an
- *                       instance's ActiveActivities()
+ *                       instance's ActiveActivities() and
+ *                       EnabledActivities()
  *   Operations.Manage   the rest of the actions: on instances, jobs and
  *                       definitions, CorrelateMessage
  *   Deployments.Create  Deploy

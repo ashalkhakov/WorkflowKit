@@ -184,6 +184,32 @@
 	XCTAssertEqualObjects(gateway.defaultFlowId, @"f4", @"the default stays");
 }
 
+- (void)testAnAdHocSubprocess
+{
+	WKDEditor *editor = [self editorOf:
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
+		 @"xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" id=\"d\">"
+		 @"<bpmn:process id=\"p\" isExecutable=\"true\"><bpmn:startEvent id=\"s\"/>"
+		 @"<bpmn:adHocSubProcess id=\"jot\"><bpmn:task id=\"write\"/></bpmn:adHocSubProcess>"
+		 @"<bpmn:endEvent id=\"e\"/><bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"jot\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"jot\" targetRef=\"e\"/></bpmn:process></bpmn:definitions>"];
+	XCTAssertEqualObjects([self get:@"Ordering" of:@"jot" in:editor], @"Parallel");
+	XCTAssertEqualObjects([self get:@"Cancel remaining instances" of:@"jot" in:editor], @"true");
+	[self set:@"Ordering" of:@"jot" to:@"Sequential" in:editor];
+	[self set:@"Cancel remaining instances" of:@"jot" to:@"false" in:editor];
+	[self set:@"Completion condition" of:@"jot" to:@"done" in:editor];
+	NSXMLElement *jot = [editor elementWithId:@"jot"];
+	XCTAssertEqualObjects([[[jot children] lastObject] localName], @"completionCondition",
+	                      @"after its flow elements, as BPMN's schema has it");
+	WFSubProcess *node = (WFSubProcess *)[[self engineRead:editor] nodeWithId:@"jot"];
+	XCTAssertTrue(node.isAdHoc);
+	XCTAssertTrue(node.isSequential);
+	XCTAssertFalse(node.cancelRemainingInstances);
+	XCTAssertEqualObjects([node.completionCondition expressionString], @"done");
+	[self set:@"Ordering" of:@"jot" to:@"Parallel" in:editor];
+	XCTAssertNil(WKDAttribute(jot, @"ordering"));
+}
+
 /* Where the engine reads an expression, the inspector colours and checks
  * one, as the engine reads it there; and what the empty fields suggest is
  * something it reads. */

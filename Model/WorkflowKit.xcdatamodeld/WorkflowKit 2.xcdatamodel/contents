@@ -124,6 +124,11 @@
                 <entry key="OData.served" value="NO"/>
             </userInfo>
         </attribute>
+        <attribute name="isCompleting" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES">
+            <userInfo>
+                <entry key="OData.served" value="NO"/>
+            </userInfo>
+        </attribute>
         <attribute name="isConcurrent" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES">
             <userInfo>
                 <entry key="OData.served" value="NO"/>
