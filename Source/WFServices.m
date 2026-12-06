@@ -1,5 +1,7 @@
 #import "WFProcessEngine+Internal.h"
 #import "WFCommandContext.h"
+#import "WFMigration.h"
+#import "WFModification.h"
 #import "WFEntities.h"
 #import "WFTaskQuery+Internal.h"
 #import "WFFlowElements.h"
@@ -203,10 +205,6 @@ WFServiceError(WFErrorCode code, NSString *message)
 
 @interface WFActivityInstance (WFInternal)
 + (instancetype)wf_instanceWithTree:(NSDictionary *)tree;
-@end
-
-@interface WFProcessInstanceModification (WFInternal)
-- (NSArray<NSDictionary *> *)instructions;
 @end
 
 @interface WFMigrationPlan ()
@@ -477,11 +475,8 @@ WFServiceError(WFErrorCode code, NSString *message)
 - (BOOL)modifyProcessInstance:(WFProcessInstanceModification *)modification error:(NSError **)error
 {
 	NSString *processInstanceId = modification.processInstanceId;
-	for (NSDictionary *instruction in modification.instructions) {
-		NSDictionary *variables = [instruction objectForKey:@"variables"];
-		if (variables != nil && ![WFCommandContext areStorableVariables:variables error:error]) {
-			return NO;
-		}
+	if (![modification wf_checkVariables:error]) {
+		return NO;
 	}
 	return [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		WFExecutionEntity *root = [self root:processInstanceId in:command];
@@ -491,7 +486,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 			}
 			return NO;
 		}
-		[command modifyProcessInstance:root instructions:modification.instructions];
+		[modification wf_applyTo:root in:command];
 		return YES;
 	} error:error];
 }
@@ -530,9 +525,9 @@ WFServiceError(WFErrorCode code, NSString *message)
 	} error:error];
 }
 
-/* The plan's two definitions and its resolved mappings, in the command;
- * nil, with the command failed, when it cannot be. */
-- (NSArray *)resolve:(WFMigrationPlan *)plan command:(WFCommandContext *)command error:(NSError **)error
+/* The plan resolved against its two definitions; nil, with the error,
+ * when it cannot be. */
+- (WFMigration *)resolve:(WFMigrationPlan *)plan error:(NSError **)error
 {
 	WFProcessDefinition *source = [_engine.repositoryService definitionWithId:plan.sourceDefinitionId error:error];
 	WFProcessDefinition *target = source != nil
@@ -550,15 +545,14 @@ WFServiceError(WFErrorCode code, NSString *message)
 		}
 		return nil;
 	}
-	NSDictionary *mappings = [command migrationFrom:source to:target mappings:plan.mappings
-	                                        mapEqual:plan.mapsEqualActivities];
-	return mappings != nil ? @[ source, target, mappings ] : nil;
+	return [WFMigration migrationFrom:source to:target mappings:plan.mappings mapEqual:plan.mapsEqualActivities
+	                            error:error];
 }
 
 - (BOOL)validateMigrationPlan:(WFMigrationPlan *)plan error:(NSError **)error
 {
 	return [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
-		return [self resolve:plan command:command error:commandError] != nil;
+		return [self resolve:plan error:commandError] != nil;
 	} error:error];
 }
 
@@ -567,8 +561,8 @@ WFServiceError(WFErrorCode code, NSString *message)
                           error:(NSError **)error
 {
 	return [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
-		NSArray *resolved = [self resolve:plan command:command error:commandError];
-		if (resolved == nil) {
+		WFMigration *migration = [self resolve:plan error:commandError];
+		if (migration == nil) {
 			return NO;
 		}
 		for (NSString *processInstanceId in processInstanceIds) {
@@ -579,8 +573,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 				}
 				return NO;
 			}
-			if (![command migrate:root mappings:[resolved objectAtIndex:2] source:[resolved objectAtIndex:0]
-			               target:[resolved objectAtIndex:1]]) {
+			if (![migration migrate:root in:command]) {
 				return NO;
 			}
 		}
@@ -1202,7 +1195,7 @@ processInstanceId:(NSString *)processInstanceId
 			return NO;
 		}
 		task.assignee = userId;
-		[command historyTask:task.taskId assignee:userId];
+		[command.history task:task.taskId assignedTo:userId];
 		return [command taskAssigned:task];
 	} error:error];
 }
@@ -1255,7 +1248,7 @@ processInstanceId:(NSString *)processInstanceId
 		if (![command setVariables:variables from:execution] || ![command taskCompleting:task]) {
 			return NO;
 		}
-		[command historyTaskCompleted:task.taskId];
+		[command.history taskCompleted:task.taskId];
 		[command.context deleteObject:task];
 		[command completeActivity:execution];
 		return YES;
@@ -1644,75 +1637,6 @@ processInstanceId:(NSString *)processInstanceId
 		                                                                               withString:@"\n  "]];
 	}
 	return text;
-}
-
-@end
-
-@implementation WFProcessInstanceModification
-{
-	NSMutableArray *_instructions;
-}
-
-+ (instancetype)modificationOfProcessInstance:(NSString *)processInstanceId
-{
-	return [[self alloc] initWithProcessInstance:processInstanceId];
-}
-
-- (instancetype)initWithProcessInstance:(NSString *)processInstanceId
-{
-	self = [super init];
-	if (self) {
-		_processInstanceId = [processInstanceId copy];
-		_instructions = [NSMutableArray array];
-	}
-	return self;
-}
-
-- (NSArray<NSDictionary *> *)instructions
-{
-	return [_instructions copy];
-}
-
-- (instancetype)add:(NSString *)type target:(NSString *)target
-{
-	[_instructions addObject:@{ @"type": type, @"target": target ?: @"" }];
-	return self;
-}
-
-- (instancetype)startBeforeActivity:(NSString *)activityId
-{
-	return [self add:@"startBefore" target:activityId];
-}
-
-- (instancetype)startBeforeActivity:(NSString *)activityId
-                           ancestor:(NSString *)ancestorActivityInstanceId
-                          variables:(NSDictionary *)variables
-{
-	NSMutableDictionary *instruction = [@{ @"type": @"startBefore", @"target": activityId ?: @"" } mutableCopy];
-	[instruction setValue:ancestorActivityInstanceId forKey:@"ancestor"];
-	[instruction setValue:variables forKey:@"variables"];
-	[_instructions addObject:instruction];
-	return self;
-}
-
-- (instancetype)startAfterActivity:(NSString *)activityId
-{
-	return [self add:@"startAfter" target:activityId];
-}
-
-- (instancetype)startTransition:(NSString *)flowId
-{
-	return [self add:@"startTransition" target:flowId];
-}
-
-- (instancetype)cancelActivityInstance:(NSString *)activityInstanceId
-{
-	return [self add:@"cancel" target:activityInstanceId];
-}
-
-- (instancetype)cancelAllForActivity:(NSString *)activityId
-{
-	return [self add:@"cancelAll" target:activityId];
 }
 
 @end

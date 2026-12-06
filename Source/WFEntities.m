@@ -69,6 +69,54 @@ NSString * const WFHistoricStateExternallyTerminated = @"EXTERNALLY_TERMINATED";
 	return nil;
 }
 
+- (NSDictionary<NSString *, id> *)localVariables
+{
+	NSMutableDictionary *local = [NSMutableDictionary dictionary];
+	for (WFVariableEntity *variable in self.variables) {
+		if (![variable isDeleted]) {
+			[local setObject:[variable wf_value] ?: [NSNull null] forKey:variable.name];
+		}
+	}
+	return local;
+}
+
+- (NSArray<WFExecutionEntity *> *)subtree
+{
+	NSMutableArray *all = [NSMutableArray array];
+	NSMutableArray *pending = [NSMutableArray arrayWithObject:self];
+	while ([pending count] > 0) {
+		WFExecutionEntity *execution = [pending lastObject];
+		[pending removeLastObject];
+		if ([execution isDeleted] || [execution managedObjectContext] == nil) {
+			continue;
+		}
+		[all addObject:execution];
+		[pending addObjectsFromArray:[execution.children allObjects]];
+	}
+	return all;
+}
+
+- (WFExecutionEntity *)executionOfActivityInstance:(NSString *)activityInstanceId
+{
+	for (WFExecutionEntity *execution in [self subtree]) {
+		if (execution.activityId != nil && [execution.activityInstanceId isEqualToString:activityInstanceId]
+		    && ![execution.parent.activityInstanceId isEqualToString:activityInstanceId]) {
+			return execution;
+		}
+	}
+	return nil;
+}
+
+- (BOOL)isUnderActivityInstance:(NSString *)activityInstanceId
+{
+	for (WFExecutionEntity *scope = self; scope != nil; scope = scope.parent) {
+		if ([scope.activityInstanceId isEqualToString:activityInstanceId]) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
 @end
 
 BOOL

@@ -656,6 +656,11 @@ static NSString * const WFComplexLoop =
 	[self finish:[tasks objectAtIndex:1] engine:engine variables:nil];
 	XCTAssertEqualObjects([self active:pid engine:engine], (@[ @"after", @"notice" ]));
 
+	/* The delegate hears of each message on the callback queue. */
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
+	while ([deadline timeIntervalSinceNow] > 0 && [[recorder messages] count] < 3) {
+		[NSThread sleepForTimeInterval:0.02];
+	}
 	XCTAssertEqualObjects([recorder messages], (@[ @"done", @"done", @"done" ]));
 	NSDictionary *second = [[recorder variables] objectAtIndex:1];
 	XCTAssertEqualObjects(second, (@{ @"nrOfInstances": @3, @"nrOfActiveInstances": @1,

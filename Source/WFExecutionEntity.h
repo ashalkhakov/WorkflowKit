@@ -28,4 +28,14 @@
 - (WFExecutionEntity *)scopeExecution;
 - (NSArray<WFExecutionEntity *> *)concurrentChildren;
 - (WFVariableEntity *)localVariableNamed:(NSString *)name;
+/* Its own variables' values, by name; NSNull for null. */
+- (NSDictionary<NSString *, id> *)localVariables;
+/* This execution and every one under it, those gone left out. */
+- (NSArray<WFExecutionEntity *> *)subtree;
+/* The execution under this one that holds the activity instance: the
+ * topmost of those that carry its id -- a scope activity's host, not its
+ * inner scope. */
+- (WFExecutionEntity *)executionOfActivityInstance:(NSString *)activityInstanceId;
+/* Whether this execution, or one above it, is that activity instance. */
+- (BOOL)isUnderActivityInstance:(NSString *)activityInstanceId;
 @end

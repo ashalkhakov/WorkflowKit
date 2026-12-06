@@ -595,7 +595,7 @@ WFIsConflict(NSError *error)
 		job.exceptionMessage = [failure localizedDescription];
 		job.lockOwner = nil;
 		job.lockExpiration = nil;
-		[command historyJob:job state:WFJobLogStateFailed];
+		[command.history job:job loggedAs:WFJobLogStateFailed];
 		if (job.retries == 0) {
 			[command raiseIncident:WFIncidentTypeFailedJob
 			         configuration:job.jobId

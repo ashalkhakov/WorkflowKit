@@ -49,6 +49,15 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFCmmn.m \
 	Source/WFEntities.m \
 	Source/WFCommandContext.m \
+	Source/WFHistoryRecorder.m \
+	Source/WFMigration.m \
+	Source/WFModification.m \
+	Source/WFGatewayBehaviour.m \
+	Source/WFTaskBehaviour.m \
+	Source/WFCallActivityBehaviour.m \
+	Source/WFCallActivity+Mapping.m \
+	Source/WFDecisionResult+Mapping.m \
+	Source/WFProcessDefinition+Structure.m \
 	Source/WFServices.m \
 	Source/WFCaseCommands.m \
 	Source/WFCaseService.m \

@@ -7,10 +7,11 @@
 #import <objc/runtime.h>
 #import "WFFlowElements.h"
 #import "WFDecision.h"
+#import "WFDecisionResult+Mapping.h"
+#import "WFCallActivity+Mapping.h"
+#import "WFCallActivityBehaviour.h"
 
 static NSString * const WFCaseExecutionName = @"WFCaseExecution";
-static NSString * const WFHistoricCaseInstanceName = @"WFHistoricCaseInstance";
-static NSString * const WFHistoricCaseActivityName = @"WFHistoricCaseActivityInstance";
 
 /* Repeating more often than this in one command is a case that never
  * stops: a repetition rule that always holds on a task that is done at
@@ -182,7 +183,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 			[self fail:WFCaseError(WFErrorInvalidState, @"variable %@ is not a value the engine stores", name)];
 			return NO;
 		}
-		[self recordHistoryOf:variable];
+		[self.history variableChanged:variable];
 		[changes addObject:@[ name, change ]];
 	}
 	[self caseVariables:changes changedIn:root];
@@ -343,38 +344,6 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	}];
 }
 
-#pragma mark - History
-
-- (void)historyOf:(WFCaseExecutionEntity *)execution update:(void (^)(WFHistoricCaseActivityInstanceEntity *row))update
-{
-	if (![self records:WFHistoryLevelActivity] || execution.parent == nil) {
-		return;
-	}
-	WFHistoricCaseActivityInstanceEntity *row = [[self fetch:WFHistoricCaseActivityName
-	                                               predicate:[NSPredicate predicateWithFormat:
-	                                                   @"caseActivityInstanceId == %@", execution.caseExecutionId]
-	                                                    sort:nil
-	                                                   limit:1] lastObject];
-	if (row != nil) {
-		update(row);
-	}
-}
-
-- (void)historyOfInstance:(NSString *)caseInstanceId update:(void (^)(WFHistoricCaseInstanceEntity *row))update
-{
-	if (![self records:WFHistoryLevelActivity]) {
-		return;
-	}
-	WFHistoricCaseInstanceEntity *row = [[self fetch:WFHistoricCaseInstanceName
-	                                       predicate:[NSPredicate predicateWithFormat:@"caseInstanceId == %@",
-	                                           caseInstanceId]
-	                                            sort:nil
-	                                           limit:1] lastObject];
-	if (row != nil) {
-		update(row);
-	}
-}
-
 #pragma mark - Creating
 
 - (WFCaseExecutionEntity *)createCaseInstance:(WFCaseDefinition *)definition
@@ -402,18 +371,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		[self.span setAttribute:definition.key forKey:@"workflow.case_definition.key"];
 		[self.span setAttribute:root.caseInstanceId forKey:@"workflow.case_instance.id"];
 	}
-	if ([self records:WFHistoryLevelActivity]) {
-		WFHistoricCaseInstanceEntity *history = [self insert:WFHistoricCaseInstanceName];
-		history.caseInstanceId = root.caseInstanceId;
-		history.businessKey = businessKey;
-		history.definitionId = definition.definitionId;
-		history.definitionKey = definition.key;
-		history.tenantId = definition.tenantId;
-		history.startTime = root.createdAt;
-		history.state = WFCaseStateActive;
-		history.superProcessInstanceId = root.superProcessInstanceId;
-		history.superCaseInstanceId = root.superCaseInstanceId;
-	}
+	[self.history caseInstanceStarted:root definition:definition];
 	if (![self setCaseVariables:variables ?: @{} on:root]) {
 		return nil;
 	}
@@ -441,19 +399,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 			.timeIntervalSinceReferenceDate + 0.000001)];
 	execution.state = WFCaseStateAvailable;
 	execution.required = [self holds:item.requiredRule named:@"required rule" of:item in:stage.caseInstanceId];
-	if ([self records:WFHistoryLevelActivity]) {
-		WFHistoricCaseActivityInstanceEntity *row = [self insert:WFHistoricCaseActivityName];
-		row.caseActivityInstanceId = execution.caseExecutionId;
-		row.caseInstanceId = execution.caseInstanceId;
-		row.activityId = item.planItemId;
-		row.activityName = item.name;
-		row.activityType = item.activityType;
-		row.required = execution.required;
-		row.state = WFCaseStateAvailable;
-		row.tenantId = execution.tenantId;
-		row.startTime = [NSDate date];
-		row.sequence = [self.engine wf_nextSequence];
-	}
+	[self.history planItemCreated:execution item:item];
 	return execution;
 }
 
@@ -515,7 +461,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 {
 	execution.state = state;
 	BOOL done = WFIsTerminal(state);
-	[self historyOf:execution update:^(WFHistoricCaseActivityInstanceEntity *row) {
+	[self.history planItemOf:execution update:^(WFHistoricCaseActivityInstanceEntity *row) {
 		row.state = state;
 		if (done) {
 			row.endTime = [NSDate date];
@@ -688,7 +634,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 {
 	for (WFTaskEntity *task in execution.tasks) {
 		if (![task isDeleted]) {
-			[self historyTaskCompleted:task.taskId];
+			[self.history taskCompleted:task.taskId];
 			[self remove:task];
 		}
 	}
@@ -712,7 +658,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	}
 	for (WFTaskEntity *task in execution.tasks) {
 		if (![task isDeleted]) {
-			[self task:task.taskId endedBecause:@"deleted"];
+			[self.history task:task.taskId endedBecause:@"deleted"];
 			[self remove:task];
 		}
 	}
@@ -754,7 +700,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 - (void)caseInstanceEnded:(WFCaseExecutionEntity *)root state:(NSString *)state
 {
 	root.state = state;
-	[self historyOfInstance:root.caseInstanceId update:^(WFHistoricCaseInstanceEntity *row) {
+	[self.history caseInstance:root.caseInstanceId update:^(WFHistoricCaseInstanceEntity *row) {
 		row.state = state;
 		row.endTime = [NSDate date];
 	}];
@@ -766,7 +712,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		                                    sort:nil
 		                                   limit:1] lastObject];
 		if (caller != nil && ![caller isDeleted]) {
-			[self returnFrom:[self caseVariablesOf:root] to:caller];
+			[WFCallActivityBehaviour returnFrom:[self caseVariablesOf:root] to:caller command:self];
 		}
 	}
 	if (root.superCaseExecutionId != nil) {
@@ -794,7 +740,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	if (![call isKindOfClass:[WFCallActivity class]]) {
 		return;
 	}
-	NSDictionary *outputs = [self outputsOf:call from:calledVariables local:NO];
+	NSDictionary *outputs = [call wf_outputsFrom:calledVariables local:NO];
 	if ([outputs count] > 0 && ![self setCaseVariables:outputs on:caller]) {
 		return;
 	}
@@ -826,9 +772,9 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	if (![self assign:work to:row]) {
 		return;
 	}
-	[self taskStarted:row];
+	[self.history taskStarted:row];
 	NSString *taskId = row.taskId;
-	[self historyOf:execution update:^(WFHistoricCaseActivityInstanceEntity *history) {
+	[self.history planItemOf:execution update:^(WFHistoricCaseActivityInstanceEntity *history) {
 		history.taskId = taskId;
 	}];
 	WFWorkItem *value = [WFWorkItem wf_workItemWithEntity:row];
@@ -858,22 +804,15 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		}
 	}
 	WFExecutionEntity *root = [self startProcessInstance:called businessKey:businessKey
-	                                          variables:[self inputsOf:call visible:variables local:variables]
+	                                          variables:[call wf_inputsFrom:variables local:variables]
 	                                         startEvent:nil superExecution:nil];
 	if (root == nil) {
 		return;
 	}
 	root.superCaseInstanceId = execution.caseInstanceId;
 	NSString *processInstanceId = root.processInstanceId;
-	if ([self records:WFHistoryLevelActivity]) {
-		WFHistoricProcessInstanceEntity *history = [[self fetch:@"WFHistoricProcessInstance"
-		                                              predicate:[NSPredicate predicateWithFormat:
-		                                                  @"processInstanceId == %@", processInstanceId]
-		                                                   sort:nil
-		                                                  limit:1] lastObject];
-		history.superCaseInstanceId = execution.caseInstanceId;
-	}
-	[self historyOf:execution update:^(WFHistoricCaseActivityInstanceEntity *history) {
+	[self.history processInstance:processInstanceId calledByCase:execution.caseInstanceId];
+	[self.history planItemOf:execution update:^(WFHistoricCaseActivityInstanceEntity *history) {
 		history.calledProcessInstanceId = processInstanceId;
 	}];
 	if (item.isBlocking) {
@@ -904,7 +843,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		execution.calledInstanceId = @"";
 	}
 	WFCaseExecutionEntity *root = [self createCaseInstance:called businessKey:businessKey
-	                                             variables:[self inputsOf:call visible:variables local:variables]
+	                                             variables:[call wf_inputsFrom:variables local:variables]
 	                                        superExecution:nil
 	                                    superCaseExecution:item.isBlocking ? execution : nil];
 	if (root == nil) {
@@ -916,10 +855,10 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		execution.calledInstanceId = root.caseInstanceId;
 	}
 	NSString *calledId = root.caseInstanceId;
-	[self historyOf:execution update:^(WFHistoricCaseActivityInstanceEntity *history) {
+	[self.history planItemOf:execution update:^(WFHistoricCaseActivityInstanceEntity *history) {
 		history.calledCaseInstanceId = calledId;
 	}];
-	[self historyOfInstance:calledId update:^(WFHistoricCaseInstanceEntity *history) {
+	[self.history caseInstance:calledId update:^(WFHistoricCaseInstanceEntity *history) {
 		history.superCaseInstanceId = execution.caseInstanceId;
 	}];
 	if (!item.isBlocking && WFLive(execution)) {
@@ -939,8 +878,13 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		return;
 	}
 	if (task.resultVariable != nil) {
-		id value = [self valueOf:result mappedBy:task];
-		if (value == nil || ![self setCaseVariables:@{ task.resultVariable: value } on:execution]) {
+		NSError *error = nil;
+		id value = [result wf_valueMappedBy:task error:&error];
+		if (value == nil) {
+			[self fail:error];
+			return;
+		}
+		if (![self setCaseVariables:@{ task.resultVariable: value } on:execution]) {
 			return;
 		}
 	}
@@ -1028,7 +972,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	    && ![caseInstance.state isEqualToString:WFCaseStateTerminated]) {
 		return [self refuse:caseInstance to:@"close until it is completed or terminated"];
 	}
-	[self historyOfInstance:caseInstance.caseInstanceId update:^(WFHistoricCaseInstanceEntity *row) {
+	[self.history caseInstance:caseInstance.caseInstanceId update:^(WFHistoricCaseInstanceEntity *row) {
 		row.state = WFCaseStateClosed;
 		row.closeTime = [NSDate date];
 	}];
@@ -1038,7 +982,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	                                 caseInstance.caseInstanceId]
 	                                  sort:nil
 	                                 limit:0]) {
-		[self task:task.taskId endedBecause:@"deleted"];
+		[self.history task:task.taskId endedBecause:@"deleted"];
 		[self remove:task];
 	}
 	[self remove:caseInstance];
@@ -1052,7 +996,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	if ([variables count] > 0 && root != nil && ![self setCaseVariables:variables on:root]) {
 		return NO;
 	}
-	[self historyTaskCompleted:task.taskId];
+	[self.history taskCompleted:task.taskId];
 	[self remove:task];
 	if (WFLive(execution) && [execution.state isEqualToString:WFCaseStateActive]) {
 		[self moveCaseExecution:execution to:WFCaseStateCompleted event:@"complete"];
@@ -1070,13 +1014,9 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	if (called == nil) {
 		return;
 	}
-	NSString *businessKey = nil;
-	for (WFVariableMapping *mapping in call.inputs) {
-		if (mapping.isBusinessKey) {
-			businessKey = [execution processInstance].businessKey;
-		}
-	}
-	[self createCaseInstance:called businessKey:businessKey variables:[self inputsOf:call execution:execution]
+	NSString *businessKey = [call wf_passesBusinessKey] ? [execution processInstance].businessKey : nil;
+	[self createCaseInstance:called businessKey:businessKey
+	               variables:[call wf_inputsFrom:[self visibleVariables:execution] local:[execution localVariables]]
 	          superExecution:execution superCaseExecution:nil];
 }
 

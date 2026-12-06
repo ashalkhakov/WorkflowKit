@@ -1,0 +1,198 @@
+# Design
+
+WorkflowKit's objects are designed by their responsibilities, after
+Wirfs-Brock and Wilkerson: each object has a role, knows some things,
+decides some things, does some things, and works with a few others. This
+document has the roles, where each kind of responsibility goes, and a card
+for each main object. `execution-model.md` is the execution model the
+objects carry out.
+
+## Roles
+
+| Role | Here |
+|---|---|
+| **Information holder** | Knows and answers facts: the flow elements, a definition, a decision, the public values the services answer (`WFProcessInstance`, `WFJob`, `WFHistoric*`), the Core Data entities. |
+| **Structurer** | Keeps objects in relation and answers questions about the structure: `WFProcessDefinition` (nodes, flows, scopes, reach), the execution tree (`WFExecutionEntity`). |
+| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFMigration`, the gateway behaviours, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
+| **Coordinator** | Hands work to others and keeps them in step without deciding it: `WFCommandContext`, `WFProcessEngine`. |
+| **Controller** | Decides what happens and directs others: the behaviours of the flow nodes, a modification's instructions. |
+| **Interfacer** | Translates at a boundary: the services (the engine's API), `WFStore` (Core Data), `WFODataService` (HTTP), `WFBpmnReader`/`WFBpmnWriter` (XML). |
+
+## Where responsibilities go
+
+- **A fact about one object, or a decision it can make alone,** is a
+  method of its class, in a prefixed category when the class is public and
+  the method is the engine's own (`WFProcessDefinition (WFStructure)`,
+  `WFFlowNode (WFStructure)`). The definition answers its own scopes,
+  containers and reach; an execution answers its own subtree and ancestry.
+- **What a kind of node does with a path** is its behaviour object's:
+  one class per kind, chosen once from the node (`WFGatewayBehaviour`).
+  The command never switches on a gateway's kind.
+- **Making, finding and removing** is the class's, or the owning
+  structure's: a definition is built by `WFDefinitionBuilder` and read by
+  `WFBpmnReader`; rows are made and fetched through the command's context.
+- **History** is written only by `WFHistoryRecorder`. Runtime code tells
+  it what happened; it decides what the history level keeps.
+- **Services** check their arguments, run one command, and translate rows
+  into public values. They decide nothing about execution.
+- **The command** runs the agenda, owns the transaction, and offers the
+  runtime operations on the execution tree (paths, waits, jobs, listeners,
+  variables) that behaviours call. Behaviours see those through
+  `WFCommandContext+Runtime.h`; services see `WFCommandContext.h`.
+- **Free C functions** only for value arithmetic and what belongs to no
+  object: error construction, JSON values, date arithmetic.
+
+## Cards
+
+### WFProcessEngine — coordinator, interfacer
+
+- **Knows:** its store, its services, its delegate, the history level, the
+  tracer.
+- **Decides:** when a job is due and who runs it (the job executor).
+- **Does:** runs a command for a service (`wf_runCommand:of:body:error:`),
+  as a span when it traces; delivers messages and signals thrown after
+  commit; runs jobs and external-task handlers.
+- **Collaborates with:** `WFStore`, `WFCommandContext`, the services.
+
+### The services — interfacers
+
+`WFRepositoryService`, `WFRuntimeService`, `WFTaskService`,
+`WFExternalTaskService`, `WFManagementService`, `WFHistoryService`,
+`WFDecisionService`, `WFFormService`, `WFCaseService`.
+
+- **Know:** their engine.
+- **Decide:** whether the arguments are acceptable (ids, storable
+  variables, a tenant).
+- **Do:** run one command per call and answer public values made from rows.
+- **Collaborate with:** `WFProcessEngine`, `WFCommandContext`, the objects
+  a command hands work to (`WFMigration`, `WFProcessInstanceModification`).
+
+### WFCommandContext — coordinator
+
+- **Knows:** its Core Data context, the agenda, what to do after commit,
+  the definitions it has loaded, the failure, the variable changes not yet
+  dispatched.
+- **Decides:** nothing about BPMN that a node's behaviour can decide; it
+  still holds the behaviour of events, tasks, call activities,
+  multi-instance bodies, subprocesses and compensation, which are to move to
+  behaviour objects as gateways have.
+- **Does:** runs the body and the agenda, then saves or rolls back; makes,
+  fetches and removes rows; offers the runtime operations behaviours use.
+- **Collaborates with:** `WFProcessEngine`, `WFHistoryRecorder`,
+  `WFGatewayBehaviour`, `WFStore`, the definitions.
+
+### WFHistoryRecorder — service provider
+
+- **Knows:** its command; the history rows it has written or found in this
+  command (open activity instances, variables).
+- **Decides:** what the engine's history level keeps.
+- **Does:** writes and updates every historic row: process and case
+  instances, activity and plan item instances, tasks, variable updates,
+  jobs, incidents, decisions.
+- **Collaborates with:** `WFCommandContext` (rows, the engine).
+
+### WFGatewayBehaviour — controller
+
+One subclass per gateway kind: exclusive, parallel, inclusive, complex,
+event-based.
+
+- **Knows:** its gateway, the scope it is in, the command.
+- **Decides:** whether an arriving path waits or leaves; which outgoing
+  flows it takes; when a join is complete (all incoming flows, or nothing
+  else that can reach it); a complex gateway's activation and reset.
+- **Does:** joins paths, takes flows, arms the waits after an event-based
+  gateway, schedules a job for asyncAfter.
+- **Collaborates with:** `WFCommandContext` (through its runtime
+  operations), `WFProcessDefinition` (reach, flow order).
+
+### WFMigration — service provider
+
+- **Knows:** the source and target definitions, which target activity each
+  source activity becomes, and which mappings update their event trigger.
+- **Decides:** whether a plan holds (same kinds, corresponding scopes,
+  boundary events with their activities); whether an instance can move.
+- **Does:** moves an instance's executions, tasks, jobs, subscriptions,
+  incidents and event scopes onto the target.
+- **Collaborates with:** `WFCommandContext`, `WFHistoryRecorder`,
+  `WFProcessDefinition`.
+
+### WFProcessInstanceModification — controller
+
+- **Knows:** the process instance and its instructions: start before,
+  start after, start on a transition, cancel an activity instance, cancel
+  every instance of an activity. Each instruction is an object of its own.
+- **Decides:** each instruction where in the tree it applies (the scope
+  executions to find or open), and whether the instance, left empty, ends.
+- **Does:** applies its instructions in order, each one's work done before
+  the next.
+- **Collaborates with:** `WFCommandContext`, `WFExecutionEntity`.
+
+### WFProcessDefinition — structurer, information holder
+
+- **Knows:** its nodes, flows, flow order, listeners and attributes; a
+  subprocess's inside is a definition of its own.
+- **Decides:** (`WFStructure`) whether a node is a scope activity, which
+  subprocess contains a scope, whether one node can reach another, which
+  of a node's incoming flows a path can still take, whether it has a join
+  that waits on reach.
+- **Does:** nothing at run time; it is read-only once built.
+- **Collaborates with:** the flow elements.
+
+### Flow elements — information holders
+
+`WFFlowNode` and its subclasses `WFEvent`, `WFTask`, `WFGateway`,
+`WFCallActivity`, `WFSubProcess`; `WFSequenceFlow`; `WFMultiInstance`,
+`WFStandardLoop`, `WFParameter`, `WFListener`.
+
+- **Know:** what the BPMN says of them.
+- **Decide:** (`WFStructure`) whether two nodes are of the same kind.
+
+### WFDefinitionBuilder — service provider
+
+- **Knows:** the definition being built.
+- **Does:** makes a definition, node by node, for code and for the readers.
+- **Collaborates with:** `WFBpmnReader`, `WFCmmnReader`.
+
+### WFBpmnReader, WFBpmnWriter, WFDmnReader, WFCmmnReader — interfacers
+
+- **Do:** translate between XML and definitions, refusing what the engine
+  does not run.
+
+### WFDeploymentChecker — service provider
+
+- **Decides:** what deploying the resources would find wrong, all of it,
+  without a store.
+
+### WFStore — interfacer
+
+- **Knows:** the persistent store and the model.
+- **Does:** opens, migrates and serves Core Data contexts; keeps the
+  deployed definitions, decisions and cases.
+
+### WFExecutionEntity — structurer
+
+- **Knows:** its place in the execution tree and what it is at.
+- **Decides:** whether it is a process instance; its scope execution, its
+  concurrent children, its subtree, the execution of an activity instance
+  under it, whether it is under one.
+
+### WFDecisionDefinition — information holder, service provider
+
+- **Knows:** its table or literal expression, the decisions it requires.
+- **Does:** evaluates itself over variables.
+
+### WFCaseDefinition and the case commands — information holder, controller
+
+- **Knows:** its case plan model, plan items and sentries.
+- The case commands (`WFCaseCommands.m`, a category of the command) decide
+  when plan items become enabled, active, completed or terminated.
+
+### FEEL — service providers
+
+`WFFeelLexer`, the parser, `WFFeelNode`, `WFFeelExpression`: a lexer,
+a parser to an AST, and the AST's evaluation.
+
+### WFODataService, WFServerApplication — interfacers
+
+- **Do:** serve the services over OData, with the scopes each set and
+  action needs; run the engine as an HTTP server.
