@@ -184,6 +184,26 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @end
 
+@implementation WFComplexBehavior
+
+- (instancetype)initWithCondition:(WFFeelExpression *)condition event:(WFEvent *)event
+{
+	self = [super init];
+	if (self) {
+		_condition = condition;
+		_event = event;
+	}
+	return self;
+}
+
+@end
+
+@interface WFMultiInstance ()
+@property (nonatomic, readwrite) WFMultiInstanceBehavior behavior;
+@property (nonatomic, readwrite, strong) WFEvent *behaviorEvent;
+@property (nonatomic, strong) NSMutableArray<WFComplexBehavior *> *mutableComplexBehaviors;
+@end
+
 @implementation WFMultiInstance
 
 - (instancetype)initSequential:(BOOL)sequential
@@ -220,8 +240,25 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 		_asyncBefore = asyncBefore;
 		_asyncAfter = asyncAfter;
 		_exclusive = exclusive;
+		_mutableComplexBehaviors = [NSMutableArray array];
 	}
 	return self;
+}
+
+- (NSArray<WFComplexBehavior *> *)complexBehaviors
+{
+	return [_mutableComplexBehaviors copy];
+}
+
+- (void)setBehavior:(WFMultiInstanceBehavior)behavior event:(WFEvent *)event
+{
+	self.behavior = behavior;
+	self.behaviorEvent = event;
+}
+
+- (void)addComplexBehavior:(WFComplexBehavior *)complexBehavior
+{
+	[_mutableComplexBehaviors addObject:complexBehavior];
 }
 
 @end

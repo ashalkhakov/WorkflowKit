@@ -128,6 +128,9 @@ WFFormalExpression(NSString *qualifiedName, NSString *text)
 /* The data stores nodes read or write, by name, as the ids of their
  * references in the process. */
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *dataStores;
+/* Event definitions of the definitions' own: the none and one
+ * behaviors' events. */
+@property (nonatomic, strong) NSMutableArray<NSXMLElement *> *eventDefinitions;
 /* The diagram's plane, which shapes and edges go into as their elements
  * are written. */
 @property (nonatomic, strong) NSXMLElement *plane;
@@ -181,6 +184,7 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 	context.signals = [NSMutableDictionary dictionary];
 	context.escalations = [NSMutableDictionary dictionary];
 	context.dataStores = [NSMutableDictionary dictionary];
+	context.eventDefinitions = [NSMutableArray array];
 	context.plane = WFElement(@"bpmndi:BPMNPlane");
 	WFSet(context.plane, @"id", WFXMLId(@"Plane_", definition.processId));
 	WFSet(context.plane, @"bpmnElement", definition.processId);
@@ -250,6 +254,9 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 			}
 			[root addChild:element];
 		}
+	}
+	for (NSXMLElement *eventDefinition in context.eventDefinitions) {
+		[root addChild:eventDefinition];
 	}
 	[root addChild:process];
 	if ([context.plane childCount] > 0) {
@@ -390,7 +397,7 @@ WFCaughtCode(NSString *code)
 	return definition;
 }
 
-+ (NSXMLElement *)loopFor:(WFMultiInstance *)loop
++ (NSXMLElement *)loopFor:(WFMultiInstance *)loop activity:(NSString *)elementId context:(WFBpmnWriteContext *)context
 {
 	if ([loop isKindOfClass:[WFStandardLoop class]]) {
 		WFStandardLoop *standard = (WFStandardLoop *)loop;
@@ -419,6 +426,17 @@ WFCaughtCode(NSString *code)
 	if (!loop.isExclusive) {
 		WFSet(element, @"camunda:exclusive", @"false");
 	}
+	if (loop.behavior != WFMultiInstanceBehaviorAll) {
+		WFSet(element, @"behavior", [@[ @"All", @"None", @"One", @"Complex" ] objectAtIndex:(NSUInteger)loop.behavior]);
+	}
+	if (loop.behaviorEvent != nil) {
+		NSXMLElement *definition = [self eventDefinitionFor:loop.behaviorEvent context:context];
+		NSString *definitionId = WFXMLId(@"EventDefinition_", elementId);
+		WFSet(definition, @"id", definitionId);
+		[context.eventDefinitions addObject:definition];
+		WFSet(element, loop.behavior == WFMultiInstanceBehaviorOne ? @"oneBehaviorEventRef" : @"noneBehaviorEventRef",
+			definitionId);
+	}
 	if (loop.loopCardinality != nil) {
 		[element addChild:WFFormalExpression(@"bpmn:loopCardinality", [loop.loopCardinality expressionString])];
 	}
@@ -430,6 +448,23 @@ WFCaughtCode(NSString *code)
 		NSXMLElement *item = WFElement(@"bpmn:outputDataItem");
 		WFSet(item, @"name", loop.outputElement);
 		[element addChild:item];
+	}
+	NSUInteger i = 0;
+	for (WFComplexBehavior *complex in loop.complexBehaviors) {
+		NSXMLElement *definition = WFElement(@"bpmn:complexBehaviorDefinition");
+		WFSet(definition, @"id", WFXMLId(@"ComplexBehavior_", [NSString stringWithFormat:@"%@_%lu", elementId,
+			(unsigned long)i++]));
+		[definition addChild:WFFormalExpression(@"bpmn:condition", [complex.condition expressionString])];
+		/* Written as the throw event it is, then named for its place. */
+		NSXMLElement *holder = WFElement(@"bpmn:holder");
+		[self appendNode:complex.event to:holder context:context error:NULL];
+		NSXMLElement *event = (NSXMLElement *)[holder childAtIndex:0];
+		[event detach];
+		[event setName:@"bpmn:event"];
+		[event removeAttributeForName:@"id"];
+		WFSet(event, @"id", WFXMLId(@"", complex.event.elementId));
+		[definition addChild:event];
+		[element addChild:definition];
 	}
 	if (loop.completionCondition != nil) {
 		[element addChild:WFFormalExpression(@"bpmn:completionCondition",
@@ -820,7 +855,7 @@ WFCaughtCode(NSString *code)
 		[element addChild:outgoing];
 	}
 	if (node.multiInstance != nil) {
-		[element addChild:[self loopFor:node.multiInstance]];
+		[element addChild:[self loopFor:node.multiInstance activity:node.elementId context:context]];
 	}
 	for (NSXMLElement *eventDefinition in eventDefinitions) {
 		[element addChild:eventDefinition];
@@ -2674,10 +2709,6 @@ WFIsExpressionText(NSString *text)
          context:(WFBpmnReadContext *)context
 {
 	NSUInteger reported = [context.problems count];
-	if ([self child:loop named:@"complexBehaviorDefinition"] != nil) {
-		[self fail:context error:WFBpmnError(@"%@: complexBehaviorDefinition is not supported", elementId)];
-		return NO;
-	}
 	/* BPMN's own form of the collection and the element variable, and the
 	 * only form of the output: loopDataInputRef names the collection, and
 	 * the data items name what an instance sees and gives. */
@@ -2736,6 +2767,113 @@ WFIsExpressionText(NSString *text)
 		      asyncAfter:[[self attr:@"asyncAfter" namespace:WFCamundaNamespace of:loop] isEqualToString:@"true"]
 		       exclusive:exclusive == nil || [exclusive isEqualToString:@"true"]]
 	               forElement:elementId];
+	return [self readBehaviorOf:loop id:elementId into:builder context:context];
+}
+
+/* The element with that id in the document, if there is one. */
++ (NSXMLElement *)elementWithId:(NSString *)elementId under:(NSXMLElement *)element
+{
+	if ([[self attr:@"id" of:element] isEqualToString:elementId]) {
+		return element;
+	}
+	for (NSXMLNode *child in [element children]) {
+		if ([child kind] == NSXMLElementKind) {
+			NSXMLElement *found = [self elementWithId:elementId under:(NSXMLElement *)child];
+			if (found != nil) {
+				return found;
+			}
+		}
+	}
+	return nil;
+}
+
+/* An implicit throw event -- a complex behavior's event, or a throw event
+ * made of the none or one behavior's event definition -- read as a throw
+ * event of that id. */
++ (BOOL)readImplicitEvent:(NSXMLElement *)event
+                       id:(NSString *)eventId
+                 activity:(NSString *)elementId
+                     into:(WFDefinitionBuilder *)builder
+                  context:(WFBpmnReadContext *)context
+{
+	NSArray *definitions = [self eventDefinitionsOf:event];
+	NSString *kind = [[definitions firstObject] localName];
+	if ([definitions count] != 1 || !([kind isEqualToString:@"signalEventDefinition"]
+	                                  || [kind isEqualToString:@"messageEventDefinition"]
+	                                  || [kind isEqualToString:@"escalationEventDefinition"])) {
+		[self fail:context error:WFBpmnError(
+			@"%@: a multi-instance activity's behavior throws a signal, message or escalation", elementId)];
+		return NO;
+	}
+	return [self readNode:event name:@"intermediateThrowEvent" id:eventId into:builder context:context];
+}
+
+/* behavior, its event, and the complex behavior definitions. */
++ (BOOL)readBehaviorOf:(NSXMLElement *)loop
+                    id:(NSString *)elementId
+                  into:(WFDefinitionBuilder *)builder
+               context:(WFBpmnReadContext *)context
+{
+	NSString *text = [self attr:@"behavior" of:loop] ?: @"All";
+	NSArray *names = @[ @"All", @"None", @"One", @"Complex" ];
+	NSUInteger index = [names indexOfObject:text];
+	if (index == NSNotFound) {
+		[self fail:context error:WFBpmnError(@"%@: behavior \"%@\" is not All, None, One or Complex", elementId, text)];
+		return NO;
+	}
+	WFMultiInstanceBehavior behavior = (WFMultiInstanceBehavior)index;
+	NSString *eventId = nil;
+	NSString *ref = behavior == WFMultiInstanceBehaviorNone ? [self attr:@"noneBehaviorEventRef" of:loop]
+		: behavior == WFMultiInstanceBehaviorOne ? [self attr:@"oneBehaviorEventRef" of:loop] : nil;
+	if (ref != nil) {
+		NSRange colon = [ref rangeOfString:@":"];
+		NSString *localRef = colon.location == NSNotFound ? ref : [ref substringFromIndex:NSMaxRange(colon)];
+		NSXMLElement *definition = [self elementWithId:localRef under:[[loop rootDocument] rootElement]];
+		if (definition == nil || ![[definition localName] hasSuffix:@"EventDefinition"]) {
+			[self fail:context error:WFBpmnError(@"%@: behavior event %@ is not an event definition", elementId, ref)];
+			return NO;
+		}
+		NSXMLElement *event = [NSXMLElement elementWithName:@"bpmn:intermediateThrowEvent" URI:WFBpmnNamespace];
+		[event addChild:[definition copy]];
+		eventId = [NSString stringWithFormat:@"%@#behavior", elementId];
+		if (![self readImplicitEvent:event id:eventId activity:elementId into:builder context:context]) {
+			return NO;
+		}
+	}
+	[builder setMultiInstanceBehavior:behavior event:eventId forElement:elementId];
+	NSUInteger i = 0;
+	for (NSXMLElement *complex in [self children:loop of:WFBpmnNamespace]) {
+		if (![[complex localName] isEqualToString:@"complexBehaviorDefinition"]) {
+			continue;
+		}
+		if (behavior != WFMultiInstanceBehaviorComplex) {
+			[self fail:context error:WFBpmnError(
+				@"%@: complexBehaviorDefinition is for behavior=\"Complex\"", elementId)];
+			return NO;
+		}
+		NSXMLElement *conditionElement = [self child:complex named:@"condition"];
+		NSXMLElement *event = [self child:complex named:@"event"];
+		if (conditionElement == nil || event == nil) {
+			[self fail:context error:WFBpmnError(
+				@"%@: a complexBehaviorDefinition has a condition and an event", elementId)];
+			return NO;
+		}
+		WFFeelExpression *condition = [self expressionFrom:[conditionElement stringValue]
+		                                          language:[self attr:@"language" of:conditionElement]
+		                                              what:[NSString stringWithFormat:@"%@: complex behavior condition",
+		                                                       elementId]
+		                                           context:context];
+		if (condition == nil) {
+			return NO;
+		}
+		NSString *complexId = [self attr:@"id" of:event]
+			?: [NSString stringWithFormat:@"%@#complexBehavior%lu", elementId, (unsigned long)i];
+		if (![self readImplicitEvent:event id:complexId activity:elementId into:builder context:context]) {
+			return NO;
+		}
+		[builder addComplexBehavior:condition event:complexId forElement:elementId];
+		i++;
+	}
 	return YES;
 }
 

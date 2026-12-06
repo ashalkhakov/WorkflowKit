@@ -332,7 +332,16 @@ WFLoopDocument(NSString *loop)
 
 	NSDictionary *refused = @{
 		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>3</bpmn:loopCardinality>"
-		 @"<bpmn:complexBehaviorDefinition/></bpmn:multiInstanceLoopCharacteristics>": @"complexBehaviorDefinition",
+		 @"<bpmn:complexBehaviorDefinition/></bpmn:multiInstanceLoopCharacteristics>": @"is for behavior=\"Complex\"",
+		@"<bpmn:multiInstanceLoopCharacteristics behavior=\"Some\"><bpmn:loopCardinality>3</bpmn:loopCardinality>"
+		 @"</bpmn:multiInstanceLoopCharacteristics>": @"not All, None, One or Complex",
+		@"<bpmn:multiInstanceLoopCharacteristics behavior=\"Complex\"><bpmn:loopCardinality>3</bpmn:loopCardinality>"
+		 @"<bpmn:complexBehaviorDefinition><bpmn:condition>true</bpmn:condition>"
+		 @"<bpmn:event><bpmn:timerEventDefinition/></bpmn:event></bpmn:complexBehaviorDefinition>"
+		 @"</bpmn:multiInstanceLoopCharacteristics>": @"throws a signal, message or escalation",
+		@"<bpmn:multiInstanceLoopCharacteristics behavior=\"One\" oneBehaviorEventRef=\"nowhere\">"
+		 @"<bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>":
+			@"is not an event definition",
 		@"<bpmn:multiInstanceLoopCharacteristics camunda:collection=\"a\">"
 		 @"<bpmn:loopDataInputRef>b</bpmn:loopDataInputRef></bpmn:multiInstanceLoopCharacteristics>": @"not both",
 		@"<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>3</bpmn:loopCardinality>"
@@ -571,5 +580,136 @@ WFFeel(NSString *text)
 		XCTAssertTrue(loop.isTestBefore);
 		XCTAssertEqualObjects(loop.loopMaximum, @10);
 		XCTAssertEqualObjects([loop.loopCondition expressionString], @"not(approved)", @"%@", written);
+	}
+}
+
+/* A review in three parallel instances of an external task: its
+ * behavior's escalation half, caught by a boundary event on the activity
+ * that goes to notice without interrupting it or to early interrupting
+ * it, and its message done. loop and boundary are put in. */
+static NSString *
+WFBehaviorDocument(NSString *loop, NSString *interrupting)
+{
+	return [NSString stringWithFormat:
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
+		 @"xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\" id=\"d\">"
+		 @"<bpmn:escalation id=\"E\" escalationCode=\"half\"/><bpmn:message id=\"M\" name=\"done\"/>"
+		 @"<bpmn:escalationEventDefinition id=\"ED_half\" escalationRef=\"E\"/>"
+		 @"<bpmn:process id=\"review\" isExecutable=\"true\">"
+		 @"<bpmn:startEvent id=\"s\"/>"
+		 @"<bpmn:serviceTask id=\"work\" camunda:type=\"external\" camunda:topic=\"work\">%@</bpmn:serviceTask>"
+		 @"<bpmn:boundaryEvent id=\"b\" attachedToRef=\"work\" cancelActivity=\"%@\">"
+		 @"<bpmn:escalationEventDefinition escalationRef=\"E\"/></bpmn:boundaryEvent>"
+		 @"<bpmn:userTask id=\"notice\" camunda:assignee=\"ann\"/>"
+		 @"<bpmn:userTask id=\"after\" camunda:assignee=\"ann\"/><bpmn:endEvent id=\"e\"/>"
+		 @"<bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"work\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"work\" targetRef=\"after\"/>"
+		 @"<bpmn:sequenceFlow id=\"f3\" sourceRef=\"after\" targetRef=\"e\"/>"
+		 @"<bpmn:sequenceFlow id=\"f4\" sourceRef=\"b\" targetRef=\"notice\"/>"
+		 @"<bpmn:endEvent id=\"e2\"/><bpmn:sequenceFlow id=\"f5\" sourceRef=\"notice\" targetRef=\"e2\"/>"
+		 @"</bpmn:process></bpmn:definitions>", loop, interrupting];
+}
+
+static NSString * const WFComplexLoop =
+	@"<bpmn:multiInstanceLoopCharacteristics behavior=\"Complex\">"
+	 @"<bpmn:loopCardinality>3</bpmn:loopCardinality>"
+	 @"<bpmn:complexBehaviorDefinition id=\"CB_half\">"
+	 @"<bpmn:condition>nrOfCompletedInstances = 2</bpmn:condition>"
+	 @"<bpmn:event id=\"half\"><bpmn:escalationEventDefinition escalationRef=\"E\"/></bpmn:event>"
+	 @"</bpmn:complexBehaviorDefinition>"
+	 @"<bpmn:complexBehaviorDefinition id=\"CB_done\">"
+	 @"<bpmn:condition>true</bpmn:condition>"
+	 @"<bpmn:event id=\"done\"><bpmn:messageEventDefinition messageRef=\"M\"/></bpmn:event>"
+	 @"</bpmn:complexBehaviorDefinition></bpmn:multiInstanceLoopCharacteristics>";
+
+- (WFProcessEngine *)deployBehavior:(NSString *)xml recorder:(WFMessageRecorder *)recorder
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.delegate = recorder;
+	XCTAssertTrue([engine openWithError:&error], @"%@", error);
+	XCTAssertNotNil([engine.repositoryService
+		deployResources:@{ @"review.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] }
+		           name:@"review" filterDuplicates:NO error:&error], @"%@", error);
+	return engine;
+}
+
+/* Each time an instance completes, the complex behaviors whose
+ * conditions hold throw their events: the message every time, carrying
+ * the counts, the escalation at the second, which the activity's
+ * non-interrupting boundary event catches. */
+- (void)testAComplexBehaviorThrowsItsEventsAsInstancesComplete
+{
+	NSError *error = nil;
+	WFMessageRecorder *recorder = [[WFMessageRecorder alloc] init];
+	WFProcessEngine *engine = [self deployBehavior:WFBehaviorDocument(WFComplexLoop, @"false") recorder:recorder];
+	WFProcessInstance *instance = [engine.runtimeService startProcessInstanceByKey:@"review" variables:@{}
+	                                                                          error:&error];
+	XCTAssertNotNil(instance, @"%@", error);
+	NSString *pid = instance.processInstanceId;
+	NSArray *tasks = [self fetch:@"work" engine:engine];
+	XCTAssertEqual([tasks count], (NSUInteger)3);
+	[self finish:[tasks objectAtIndex:0] engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"work" ]);
+	[self finish:[tasks objectAtIndex:2] engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], (@[ @"notice", @"work" ]));
+	[self finish:[tasks objectAtIndex:1] engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], (@[ @"after", @"notice" ]));
+
+	XCTAssertEqualObjects([recorder messages], (@[ @"done", @"done", @"done" ]));
+	NSDictionary *second = [[recorder variables] objectAtIndex:1];
+	XCTAssertEqualObjects(second, (@{ @"nrOfInstances": @3, @"nrOfActiveInstances": @1,
+		@"nrOfCompletedInstances": @2, @"loopCounter": @2 }));
+}
+
+/* The one behavior's event goes with the first instance to complete:
+ * an interrupting boundary event catches it, and the others are
+ * canceled. */
+- (void)testTheOneBehaviorThrowsOnceAndMayInterrupt
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self deployBehavior:WFBehaviorDocument(
+		@"<bpmn:multiInstanceLoopCharacteristics behavior=\"One\" oneBehaviorEventRef=\"ED_half\">"
+		 @"<bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>", @"true")
+		recorder:nil];
+	WFProcessInstance *instance = [engine.runtimeService startProcessInstanceByKey:@"review" variables:@{}
+	                                                                          error:&error];
+	XCTAssertNotNil(instance, @"%@", error);
+	NSArray *tasks = [self fetch:@"work" engine:engine];
+	XCTAssertEqual([tasks count], (NSUInteger)3);
+	[self finish:[tasks objectAtIndex:1] engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:instance.processInstanceId engine:engine], @[ @"notice" ]);
+	XCTAssertEqual([[self fetch:@"work" engine:engine] count], (NSUInteger)0);
+}
+
+- (void)testReadsAndWritesBehaviors
+{
+	NSError *error = nil;
+	NSString *one = @"<bpmn:multiInstanceLoopCharacteristics behavior=\"None\" noneBehaviorEventRef=\"bpmn:ED_half\">"
+		@"<bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>";
+	for (NSString *loopXML in @[ WFComplexLoop, one ]) {
+		WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:WFBehaviorDocument(loopXML, @"false")
+		                                                                  error:&error];
+		XCTAssertNotNil(definition, @"%@", error);
+		NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+		XCTAssertNotNil(written, @"%@", error);
+		WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+		XCTAssertNotNil(again, @"%@\n%@", error, written);
+		for (WFProcessDefinition *each in @[ definition, again ]) {
+			WFMultiInstance *loop = [[each nodeWithId:@"work"] multiInstance];
+			XCTAssertNil([each nodeWithId:@"half"], @"not a node of its own");
+			if (loopXML == one) {
+				XCTAssertEqual(loop.behavior, WFMultiInstanceBehaviorNone, @"%@", written);
+				XCTAssertEqual(loop.behaviorEvent.trigger, WFEventTriggerEscalation);
+				XCTAssertEqualObjects(loop.behaviorEvent.escalationCode, @"half");
+				continue;
+			}
+			XCTAssertEqual(loop.behavior, WFMultiInstanceBehaviorComplex, @"%@", written);
+			XCTAssertEqual([loop.complexBehaviors count], (NSUInteger)2, @"%@", written);
+			WFComplexBehavior *half = [loop.complexBehaviors firstObject];
+			XCTAssertEqualObjects([half.condition expressionString], @"nrOfCompletedInstances = 2");
+			XCTAssertEqualObjects(half.event.escalationCode, @"half");
+			XCTAssertEqualObjects([[loop.complexBehaviors lastObject] event].messageName, @"done");
+		}
 	}
 }

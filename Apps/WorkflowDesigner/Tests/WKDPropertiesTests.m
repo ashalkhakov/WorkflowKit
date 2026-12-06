@@ -316,6 +316,14 @@
 	XCTAssertFalse(loop.isExclusive);
 	[self set:@"Output element" of:@"review" to:@"" in:editor];
 	XCTAssertNil(WKDChild(characteristics, WKDBpmnNamespace, @"outputDataItem"));
+	[self set:@"Output collection" of:@"review" to:@"" in:editor];
+	XCTAssertEqualObjects([self get:@"Behavior" of:@"review" in:editor], @"All");
+	[self set:@"Behavior" of:@"review" to:@"Complex" in:editor];
+	XCTAssertEqualObjects(WKDAttribute(characteristics, @"behavior"), @"Complex");
+	XCTAssertEqual([[[self engineRead:editor] nodeWithId:@"review"] multiInstance].behavior,
+	               WFMultiInstanceBehaviorComplex);
+	[self set:@"Behavior" of:@"review" to:@"All" in:editor];
+	XCTAssertNil(WKDAttribute(characteristics, @"behavior"));
 	[self set:@"Loop" of:@"review" to:@"" in:editor];
 	XCTAssertNil(WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
 }

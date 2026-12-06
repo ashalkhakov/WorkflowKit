@@ -664,11 +664,23 @@ WKDLoopProperties(NSXMLElement *activity)
 		WKDSetAttribute(WKDEnsureChild(document, characteristics, WKDBpmnNamespace, @"outputDataItem"), @"name", value);
 	}));
 	output.placeholder = @"verdict";
+	/* Which events the body throws as instances complete; their events
+	 * and complex behavior definitions are edited in the text. */
+	WKDProperty *behavior = WKDMake(@"Behavior", WKDPropertyChoice, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDAttribute(WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"), @"behavior")
+			?: @"All";
+	}, WKDEditing(@"Behavior", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetAttribute(WKDEnsureChild(document, element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"),
+		                @"behavior", [value isEqualToString:@"All"] ? nil : value);
+	}));
+	behavior.values = @[ @"All", @"None", @"One", @"Complex" ];
+	behavior.titles = @[ @"All: no events", @"None: an event each time", @"One: an event the first time",
+	                     @"Complex: by condition" ];
 	return @[ loop, collection,
 	          WKDNestedCamunda(@"Element variable", @"multiInstanceLoopCharacteristics", @"elementVariable"),
 	          WKDNestedExpression(@"Cardinality", @"multiInstanceLoopCharacteristics", @"loopCardinality", YES),
 	          WKDNestedExpression(@"Completion", @"multiInstanceLoopCharacteristics", @"completionCondition", YES),
-	          outputs, output,
+	          outputs, output, behavior,
 	          WKDNestedFlag(@"Body asynchronous before", @"multiInstanceLoopCharacteristics", @"asyncBefore", NO),
 	          WKDNestedFlag(@"Body asynchronous after", @"multiInstanceLoopCharacteristics", @"asyncAfter", NO),
 	          WKDNestedFlag(@"Body exclusive", @"multiInstanceLoopCharacteristics", @"exclusive", YES) ];

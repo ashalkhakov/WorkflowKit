@@ -306,6 +306,17 @@
 /* Makes an activity already added -- a task, subprocess or call activity
  * -- multi-instance. */
 - (instancetype)setMultiInstance:(WFMultiInstance *)multiInstance forElement:(NSString *)elementId;
+/* A multi-instance activity's behavior, and the none or one behavior's
+ * event: a throw event already added (nil for none), which becomes the
+ * behavior's and is no longer a node of its own. */
+- (instancetype)setMultiInstanceBehavior:(WFMultiInstanceBehavior)behavior
+                                   event:(NSString *)eventId
+                              forElement:(NSString *)elementId;
+/* A complex behavior: when the condition holds, the throw event, already
+ * added and then the behavior's alone, is thrown. */
+- (instancetype)addComplexBehavior:(WFFeelExpression *)condition
+                             event:(NSString *)eventId
+                        forElement:(NSString *)elementId;
 /* The same from FEEL text: cardinality or collection (the other nil),
  * and optionally the element variable and completion condition. Text
  * that is not FEEL fails -build:. */

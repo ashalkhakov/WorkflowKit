@@ -2722,6 +2722,7 @@ static NSString * const WFLoopCounter = @"loopCounter";
 			[self setLocal:output value:slots on:body];
 		}
 	}
+	id loopCounter = [[instance localVariableNamed:WFLoopCounter] wf_value];
 	[self remove:instance];
 	/* Two instances finishing at once both update the body's counts, so
 	 * their commands conflict rather than each missing the other. */
@@ -2731,6 +2732,9 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	NSInteger total = [self count:WFNrOfInstances of:body];
 	[self setCount:WFNrOfCompletedInstances to:completed on:body];
 	[self setCount:WFNrOfActiveInstances to:active on:body];
+	if (![self throwBehaviorOf:node body:body loopCounter:loopCounter first:completed == 1]) {
+		return;
+	}
 	if ([node.multiInstance isKindOfClass:[WFStandardLoop class]]) {
 		[self loop:node body:body runs:completed test:YES];
 		return;
@@ -2772,6 +2776,79 @@ static NSString * const WFLoopCounter = @"loopCounter";
 	if (active <= 0) {
 		[self completeBody:body node:node];
 	}
+}
+
+/* An instance has completed: the events the activity's behavior says
+ * are thrown from its body. NO when that failed or a boundary event
+ * caught one and interrupted the activity. */
+- (BOOL)throwBehaviorOf:(WFFlowNode *)node
+                   body:(WFExecutionEntity *)body
+            loopCounter:(id)loopCounter
+                  first:(BOOL)first
+{
+	WFMultiInstance *loop = node.multiInstance;
+	if (loop.behavior == WFMultiInstanceBehaviorAll) {
+		return YES;
+	}
+	NSMutableDictionary *variables = [[self visibleVariables:body] mutableCopy];
+	[variables setObject:loopCounter ?: [NSNull null] forKey:WFLoopCounter];
+	NSMutableArray *events = [NSMutableArray array];
+	if (loop.behaviorEvent != nil && (loop.behavior == WFMultiInstanceBehaviorNone
+	                                  || (loop.behavior == WFMultiInstanceBehaviorOne && first))) {
+		[events addObject:loop.behaviorEvent];
+	}
+	if (loop.behavior == WFMultiInstanceBehaviorComplex) {
+		for (WFComplexBehavior *complex in loop.complexBehaviors) {
+			NSError *error = nil;
+			BOOL holds = [complex.condition evaluateWithVariables:variables error:&error];
+			if (error != nil) {
+				[self fail:error];
+				return NO;
+			}
+			if (holds) {
+				[events addObject:complex.event];
+			}
+		}
+	}
+	for (WFEvent *event in events) {
+		/* What a signal or message carries: the event's inputs, else the
+		 * body's counts and the instance's loop counter. */
+		NSDictionary *payload = @{
+			WFNrOfInstances: [variables objectForKey:WFNrOfInstances] ?: [NSNull null],
+			WFNrOfActiveInstances: [variables objectForKey:WFNrOfActiveInstances] ?: [NSNull null],
+			WFNrOfCompletedInstances: [variables objectForKey:WFNrOfCompletedInstances] ?: [NSNull null],
+			WFLoopCounter: loopCounter ?: [NSNull null],
+		};
+		if ([event.inputParameters count] > 0) {
+			NSMutableDictionary *seen = [[self variablesOf:event seenFrom:body] mutableCopy];
+			[seen setObject:loopCounter ?: [NSNull null] forKey:WFLoopCounter];
+			NSMutableDictionary *inputs = [NSMutableDictionary dictionary];
+			for (WFParameter *parameter in event.inputParameters) {
+				[inputs setObject:parameter.expression != nil ? [parameter.expression valueWithVariables:seen]
+					: [NSNull null] forKey:parameter.name];
+			}
+			payload = inputs;
+		}
+		if (event.trigger == WFEventTriggerSignal) {
+			[self broadcastSignal:event.signalName variables:payload processInstanceId:nil];
+		} else if (event.trigger == WFEventTriggerMessage) {
+			[self throwMessage:event payload:payload execution:body];
+		} else if (event.trigger == WFEventTriggerEscalation) {
+			/* Caught by the activity's boundary event, else further up. */
+			WFProcessDefinition *definition = [self definitionForExecution:body];
+			WFEvent *catcher = [self catcherOn:node scope:[definition scopeOfFlowNode:node.elementId]
+			                           trigger:WFEventTriggerEscalation code:event.escalationCode];
+			if (catcher == nil) {
+				[self propagate:WFEventTriggerEscalation code:event.escalationCode from:body.parent];
+			} else if ([self caught:event.escalationCode by:catcher on:body]) {
+				[self boundary:catcher firedOn:body subscription:nil];
+			}
+		}
+		if (_failure != nil || WFGone(body)) {
+			return NO;
+		}
+	}
+	return YES;
 }
 
 /* A standard loop has run runs times: it runs again unless that is its

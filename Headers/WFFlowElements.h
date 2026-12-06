@@ -3,6 +3,7 @@
 #import "WFForm.h"
 
 @class WFFeelExpression;
+@class WFEvent;
 @class WFMultiInstance;
 @class WFParameter;
 
@@ -75,7 +76,34 @@
  * The completion condition is evaluated each time an instance finishes;
  * when it holds, the instances still running are canceled and the
  * activity is left. Boundary events on the activity are on the body.
+ *
+ * Its behavior says which events the body throws as an instance
+ * completes, before the completion condition is asked: none, the
+ * behavior event each time; one, the behavior event the first time;
+ * complex, the event of each complex behavior whose condition holds
+ * there; all (the default), none. An event is a signal, broadcast, a
+ * message, thrown as a message throw event's, or an escalation, which
+ * the activity's boundary events catch first. A signal or message
+ * carries the event's inputs, else nrOfInstances, nrOfActiveInstances,
+ * nrOfCompletedInstances and the completed instance's loopCounter.
  */
+typedef NS_ENUM(NSInteger, WFMultiInstanceBehavior) {
+	WFMultiInstanceBehaviorAll,
+	WFMultiInstanceBehaviorNone,
+	WFMultiInstanceBehaviorOne,
+	WFMultiInstanceBehaviorComplex
+};
+
+/* complexBehaviorDefinition: the condition, over the body's variables
+ * and the completed instance's loopCounter, and the event thrown when it
+ * holds. */
+@interface WFComplexBehavior : NSObject
+@property (nonatomic, readonly, strong) WFFeelExpression *condition;
+@property (nonatomic, readonly, strong) WFEvent *event;
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithCondition:(WFFeelExpression *)condition event:(WFEvent *)event NS_DESIGNATED_INITIALIZER;
+@end
+
 @interface WFMultiInstance : NSObject
 @property (nonatomic, readonly, getter=isSequential) BOOL sequential;
 /* A whole number of instances; nil over a collection. */
@@ -97,6 +125,11 @@
 @property (nonatomic, readonly, getter=isAsyncBefore) BOOL asyncBefore;
 @property (nonatomic, readonly, getter=isAsyncAfter) BOOL asyncAfter;
 @property (nonatomic, readonly, getter=isExclusive) BOOL exclusive;
+@property (nonatomic, readonly) WFMultiInstanceBehavior behavior;
+/* The none or one behavior's event (noneBehaviorEventRef or
+ * oneBehaviorEventRef); nil for none. */
+@property (nonatomic, readonly, strong) WFEvent *behaviorEvent;
+@property (nonatomic, readonly, copy) NSArray<WFComplexBehavior *> *complexBehaviors;
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initSequential:(BOOL)sequential
                loopCardinality:(WFFeelExpression *)loopCardinality

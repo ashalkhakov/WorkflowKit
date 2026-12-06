@@ -23,6 +23,11 @@
 - (void)addExecutionListener:(WFListener *)listener;
 @end
 
+@interface WFMultiInstance (WFBuilderAccess)
+- (void)setBehavior:(WFMultiInstanceBehavior)behavior event:(WFEvent *)event;
+- (void)addComplexBehavior:(WFComplexBehavior *)complexBehavior;
+@end
+
 @interface WFSequenceFlow (WFBuilderAccess)
 - (void)addListener:(WFListener *)listener;
 - (void)setName:(NSString *)name;
@@ -1152,6 +1157,37 @@
 	return self;
 }
 
+/* The throw event, taken out of the nodes. */
+- (WFEvent *)takeEvent:(NSString *)eventId
+{
+	WFFlowNode *event = eventId != nil ? [self.nodes objectForKey:eventId] : nil;
+	if (![event isKindOfClass:[WFEvent class]]) {
+		return nil;
+	}
+	[self.nodes removeObjectForKey:eventId];
+	return (WFEvent *)event;
+}
+
+- (instancetype)setMultiInstanceBehavior:(WFMultiInstanceBehavior)behavior
+                                   event:(NSString *)eventId
+                              forElement:(NSString *)elementId
+{
+	[[[self.nodes objectForKey:elementId] multiInstance] setBehavior:behavior event:[self takeEvent:eventId]];
+	return self;
+}
+
+- (instancetype)addComplexBehavior:(WFFeelExpression *)condition
+                             event:(NSString *)eventId
+                        forElement:(NSString *)elementId
+{
+	WFMultiInstance *loop = [[self.nodes objectForKey:elementId] multiInstance];
+	WFEvent *event = [self takeEvent:eventId];
+	if (loop != nil && condition != nil && event != nil) {
+		[loop addComplexBehavior:[[WFComplexBehavior alloc] initWithCondition:condition event:event]];
+	}
+	return self;
+}
+
 /* FEEL text as an expression, or nil with the builder's first error set. */
 - (WFFeelExpression *)feel:(NSString *)text
 {
@@ -1509,6 +1545,27 @@
 	if ((loop.outputCollection == nil) != (loop.outputElement == nil)) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: an output collection and an output element go together", node.elementId]];
+	}
+	if (loop.behaviorEvent != nil && loop.behavior != WFMultiInstanceBehaviorNone
+	    && loop.behavior != WFMultiInstanceBehaviorOne) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a behavior event is the none or one behavior's", node.elementId]];
+	}
+	if ([loop.complexBehaviors count] > 0 && loop.behavior != WFMultiInstanceBehaviorComplex) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: complex behavior definitions are the complex behavior's", node.elementId]];
+	}
+	NSMutableArray *events = [NSMutableArray arrayWithArray:[loop.complexBehaviors valueForKey:@"event"]];
+	if (loop.behaviorEvent != nil) {
+		[events addObject:loop.behaviorEvent];
+	}
+	for (WFEvent *event in events) {
+		if (event.kind != WFEventKindIntermediateThrow
+		    || (event.trigger != WFEventTriggerSignal && event.trigger != WFEventTriggerMessage
+		        && event.trigger != WFEventTriggerEscalation)) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a multi-instance activity's behavior throws a signal, message or escalation", node.elementId]];
+		}
 	}
 	return YES;
 }

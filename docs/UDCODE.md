@@ -200,7 +200,8 @@ the element is:
   multiple); the inspector edits its first definition.
 - **Activity:** Loop: multi-instance (parallel or sequential, collection,
   element variable, cardinality, completion condition, output collection,
-  the body's continuation) or a standard loop (condition, test before,
+  behavior, the body's continuation; the behavior's events and complex
+  behavior definitions are edited in the text) or a standard loop (condition, test before,
   maximum); the section shows the fields of the loop the activity has.
 - **Every node:** Continuation (asynchronous before and after, exclusive,
   and for activities the retry cycle).
