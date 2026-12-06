@@ -26,8 +26,9 @@ objects carry out.
   `WFFlowNode (WFStructure)`). The definition answers its own scopes,
   containers and reach; an execution answers its own subtree and ancestry.
 - **What a kind of node does with a path** is its behaviour object's:
-  one class per kind, chosen once from the node (`WFGatewayBehaviour`).
-  The command never switches on a gateway's kind.
+  one class per kind, chosen once from the node (`WFGatewayBehaviour`,
+  `WFTaskBehaviour`, `WFCallActivityBehaviour`). The command never
+  switches on a gateway's or a task's kind.
 - **Making, finding and removing** is the class's, or the owning
   structure's: a definition is built by `WFDefinitionBuilder` and read by
   `WFBpmnReader`; rows are made and fetched through the command's context.
@@ -73,13 +74,13 @@ objects carry out.
   the definitions it has loaded, the failure, the variable changes not yet
   dispatched.
 - **Decides:** nothing about BPMN that a node's behaviour can decide; it
-  still holds the behaviour of events, tasks, call activities,
-  multi-instance bodies, subprocesses and compensation, which are to move to
-  behaviour objects as gateways have.
+  still holds the behaviour of events, multi-instance bodies, subprocesses
+  and compensation, which are to move to behaviour objects as gateways,
+  tasks and call activities have.
 - **Does:** runs the body and the agenda, then saves or rolls back; makes,
   fetches and removes rows; offers the runtime operations behaviours use.
 - **Collaborates with:** `WFProcessEngine`, `WFHistoryRecorder`,
-  `WFGatewayBehaviour`, `WFStore`, the definitions.
+  the node behaviours, `WFStore`, the definitions.
 
 ### WFHistoryRecorder — service provider
 
@@ -104,6 +105,28 @@ event-based.
   gateway, schedules a job for asyncAfter.
 - **Collaborates with:** `WFCommandContext` (through its runtime
   operations), `WFProcessDefinition` (reach, flow order).
+
+### WFTaskBehaviour — controller
+
+One subclass per way a task works: plain (manual and none), receive,
+decision (business rule), delegate, user, external.
+
+- **Knows:** its task, the command.
+- **Decides:** what entering the task does: complete at once, wait for a
+  message, evaluate the decision and keep its result, run the delegate (or
+  throw its BPMN error), make a user task, or make an external task.
+- **Collaborates with:** `WFCommandContext`, `WFHistoryRecorder`,
+  `WFDecisionResult` (its mapping).
+
+### WFCallActivityBehaviour — controller
+
+- **Knows:** its call activity, the command.
+- **Decides:** what to call, with what inputs, and what comes back.
+- **Does:** starts the called process (a case through the case commands),
+  passes the outputs back when it ends, and calls the variable mapping
+  delegate.
+- **Collaborates with:** `WFCommandContext`, `WFCallActivity` (its
+  mappings, `WFMapping`).
 
 ### WFMigration — service provider
 
@@ -145,7 +168,8 @@ event-based.
 `WFStandardLoop`, `WFParameter`, `WFListener`.
 
 - **Know:** what the BPMN says of them.
-- **Decide:** (`WFStructure`) whether two nodes are of the same kind.
+- **Decide:** (`WFStructure`) whether two nodes are of the same kind; a
+  call activity (`WFMapping`) what its inputs and outputs pass.
 
 ### WFDefinitionBuilder — service provider
 
@@ -179,7 +203,8 @@ event-based.
 ### WFDecisionDefinition — information holder, service provider
 
 - **Knows:** its table or literal expression, the decisions it requires.
-- **Does:** evaluates itself over variables.
+- **Does:** evaluates itself over variables. Its result maps itself as a
+  business rule task asks (`WFDecisionResult (WFMapping)`).
 
 ### WFCaseDefinition and the case commands — information holder, controller
 
