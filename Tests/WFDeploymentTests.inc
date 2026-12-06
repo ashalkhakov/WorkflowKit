@@ -36,7 +36,7 @@
 	NSString *xml =
 		@"<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">"
 		 @"<process id=\"calls\" isExecutable=\"true\">"
-		 @"<startEvent id=\"s\"/><complexGateway id=\"other\"/><endEvent id=\"e\"/>"
+		 @"<startEvent id=\"s\"/><adHocSubProcess id=\"other\"/><endEvent id=\"e\"/>"
 		 @"<sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"other\"/>"
 		 @"<sequenceFlow id=\"f2\" sourceRef=\"other\" targetRef=\"e\"/>"
 		 @"</process></definitions>";
@@ -45,7 +45,7 @@
 		           name:@"calls"
 		filterDuplicates:YES
 		          error:&error]);
-	XCTAssertTrue([[error localizedDescription] rangeOfString:@"complexGateway"].location
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"adHocSubProcess"].location
 		!= NSNotFound, @"%@", error);
 	XCTAssertNil([engine.repositoryService latestDefinitionForKey:@"calls" error:NULL]);
 }

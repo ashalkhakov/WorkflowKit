@@ -57,6 +57,7 @@ This is not Camunda coverage. V2 is the set of constructs the engine will load, 
 | Exclusive split/merge | `exclusiveGateway` | First true condition in document order, else default; no match fails the command. Merge is pass-through. |
 | Parallel split/join | `parallelGateway` | Split makes concurrent executions. Join fires when as many executions wait at it as it has incoming flows. Conditions ignored. |
 | Inclusive split/join | `inclusiveGateway` | All true conditions (else default). Join fires when no other execution in the scope can still reach it. |
+| Complex split/join | `complexGateway`, `activationCondition` | BPMN 2.0.2's two phases. Waiting for start, it activates when its `activationCondition` holds over `activationCount` (the tokens waiting) and `activationCounts` (per incoming flow's id); it consumes one token per flow that has one and takes every flow whose condition holds (a flow without one too), else the default; none fails the command. Then, waiting for reset, it consumes the tokens of the other flows as they arrive, and resets once no other execution in the scope can still reach a flow that has not delivered, taking the flows whose condition holds with `waitingForStart` false (else the default; none is allowed). The condition is evaluated as an execution arrives or ends. Joining two or more flows needs an `activationCondition`; no `asyncAfter`. |
 | Event-based | `eventBasedGateway` | The execution waits at the gateway with a subscription or timer per following catch event; the first to fire wins, the rest are cancelled. |
 
 ### Events
@@ -137,7 +138,6 @@ Refused: `PRIORITY` and `OUTPUT ORDER`, business knowledge models, decision serv
 | Family | Examples |
 |---|---|
 | Collaboration | messageFlow between pools, conversation, choreography; a collaboration's executable processes are read, each its own definition, and their pools and lanes ignored |
-| Gateways | complex |
 | Activities | ad-hoc, compensation |
 | Events | multiple and parallel multiple start events, and multiple events of other definitions than message, signal and timer; compensation event subprocesses at a process's level, `waitForCompletion="false"` |
 | Data | data stores, data associations on events |

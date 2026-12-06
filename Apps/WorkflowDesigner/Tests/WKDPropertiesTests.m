@@ -119,6 +119,27 @@
 	XCTAssertEqualObjects(((WFGateway *)[definition nodeWithId:@"ok"]).defaultFlowId, @"f3");
 }
 
+/* A complex gateway keeps its default, and its activation condition is a
+ * formal expression the engine reads. */
+- (void)testAComplexGatewaysActivationCondition
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	NSString *reason = nil;
+	XCTAssertTrue([editor changeType:@"ok" to:[WKDNodeType type:@"complexGateway" eventDefinition:nil title:nil]
+	                           error:&reason], @"%@", reason);
+	WKDProperty *activation = [self property:@"Activation condition" of:@"ok" in:editor];
+	XCTAssertTrue(activation.holdsExpression);
+	XCTAssertEqual(activation.place, WFExpressionPlaceExpression);
+	[self set:@"Activation condition" of:@"ok" to:@"=activationCount >= 1" in:editor];
+	NSXMLElement *condition = WKDChild([editor elementWithId:@"ok"], WKDBpmnNamespace, @"activationCondition");
+	XCTAssertEqualObjects([condition stringValue], @"=activationCount >= 1");
+	XCTAssertEqualObjects(WKDAttribute(condition, @"xsi:type"), @"bpmn:tFormalExpression");
+	WFGateway *gateway = (WFGateway *)[[self engineRead:editor] nodeWithId:@"ok"];
+	XCTAssertEqual(gateway.kind, WFGatewayKindComplex);
+	XCTAssertEqualObjects([gateway.activationCondition expressionString], @"activationCount >= 1");
+	XCTAssertEqualObjects(gateway.defaultFlowId, @"f4", @"the default stays");
+}
+
 /* Where the engine reads an expression, the inspector colours and checks
  * one, as the engine reads it there; and what the empty fields suggest is
  * something it reads. */

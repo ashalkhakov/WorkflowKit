@@ -331,6 +331,23 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @interface WFGateway : WFFlowNode
 @property (nonatomic, readonly) WFGatewayKind kind;
 @property (nonatomic, readonly, copy) NSString *defaultFlowId;
+/*
+ * A complex gateway's activationCondition, as BPMN gives it. Waiting for
+ * start, the gateway evaluates it as a token arrives, seeing
+ * activationCount, the tokens waiting on its incoming flows, and
+ * activationCounts, how many on each, by flow id; when it holds, the
+ * gateway takes one token from each incoming flow that has one and sends
+ * tokens out as an inclusive gateway does -- every flow whose condition
+ * holds, else the default, else the command fails. It then waits to
+ * reset: for a token on each flow that gave none, unless, as for an
+ * inclusive join, none can come. Resetting, it takes those tokens and
+ * evaluates the conditions again; none holding and no default, it sends
+ * nothing. Conditions see waitingForStart, true as it activates and
+ * false as it resets; a flow without one is taken as it activates only.
+ * nil for a gateway with one incoming flow, which activates on each
+ * token.
+ */
+@property (nonatomic, readonly, strong) WFFeelExpression *activationCondition;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                              kind:(WFGatewayKind)kind

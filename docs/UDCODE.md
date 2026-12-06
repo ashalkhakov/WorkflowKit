@@ -190,6 +190,8 @@ the element is:
 - **Receive task:** Message (the message, and whether it starts the
   process).
 - **Call activity:** Called Process (process key, binding, version).
+- **Complex gateway:** Activation (its activation condition, over
+  `activationCount` and `activationCounts`).
 - **Event:** its definition's details: a timer's kind and value; a message
   or signal by name; an error or escalation by its code; a condition. A
   boundary event can also be made non-interrupting. A multiple event shows

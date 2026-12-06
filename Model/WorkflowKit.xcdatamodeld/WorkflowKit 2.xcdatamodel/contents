@@ -109,6 +109,11 @@
                 <entry key="OData.property" value="ProcessInstanceId"/>
             </userInfo>
         </attribute>
+        <attribute name="hasJoined" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES">
+            <userInfo>
+                <entry key="OData.served" value="NO"/>
+            </userInfo>
+        </attribute>
         <attribute name="isActive" attributeType="Boolean" defaultValueString="YES" usesScalarValueType="YES">
             <userInfo>
                 <entry key="OData.served" value="NO"/>
@@ -146,6 +151,11 @@
         </attribute>
         <attribute name="superProcessInstanceId" optional="YES" attributeType="String"/>
         <attribute name="suspended" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
+        <attribute name="transitionId" optional="YES" attributeType="String">
+            <userInfo>
+                <entry key="OData.served" value="NO"/>
+            </userInfo>
+        </attribute>
         <relationship name="children" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="WFExecution" inverseName="parent" inverseEntity="WFExecution">
             <userInfo>
                 <entry key="OData.served" value="NO"/>

@@ -59,6 +59,7 @@ WFActivityType(WFFlowNode *node)
 		case WFGatewayKindParallel: return @"parallelGateway";
 		case WFGatewayKindInclusive: return @"inclusiveGateway";
 		case WFGatewayKindEventBased: return @"eventBasedGateway";
+		case WFGatewayKindComplex: return @"complexGateway";
 		}
 	}
 	if ([node isKindOfClass:[WFCallActivity class]]) {
@@ -4088,6 +4089,10 @@ WFJSONValue(id value)
 		WFSequenceFlow *flow = [flows objectAtIndex:i];
 		WFFlowNode *target = [scope nodeWithId:flow.targetId];
 		WFExecutionEntity *path = [paths objectAtIndex:i];
+		if ([target isKindOfClass:[WFGateway class]] && [(WFGateway *)target kind] == WFGatewayKindComplex) {
+			/* Its gateway counts tokens by the flow they came by. */
+			path.transitionId = flow.elementId;
+		}
 		if (![self fire:flow.listeners event:WFListenerEventTake on:path activity:flow.elementId canceled:NO]) {
 			return;
 		}
@@ -4112,7 +4117,7 @@ WFJSONValue(id value)
 		[self scopeEnded:level];
 		return;
 	}
-	if ([paths count] == 1) {
+	if ([paths count] == 1 && ![[paths objectAtIndex:0] hasJoined]) {
 		[self compact:level into:[paths objectAtIndex:0]];
 	}
 	/* A path fewer may be what an inclusive join was waiting for. */
@@ -4125,6 +4130,7 @@ WFJSONValue(id value)
 	level.activityId = path.activityId;
 	level.activityInstanceId = path.activityInstanceId;
 	level.isActive = path.isActive;
+	level.transitionId = path.transitionId;
 	for (WFExecutionEntity *child in [path.children allObjects]) {
 		child.parent = level;
 	}
@@ -4325,6 +4331,13 @@ WFJSONValue(id value)
 			[self depart:gateway scope:scope execution:execution];
 		}
 		return;
+	case WFGatewayKindComplex: {
+		execution.isActive = NO;
+		WFExecutionEntity *level = [self levelOf:execution];
+		[self arriveAtJoin:level];
+		[self tryComplex:gateway scope:scope level:level];
+		return;
+	}
 	case WFGatewayKindEventBased:
 		for (WFSequenceFlow *flow in outgoing) {
 			WFFlowNode *target = [scope nodeWithId:flow.targetId];
@@ -4400,6 +4413,8 @@ WFJSONValue(id value)
 		return;
 	}
 	case WFGatewayKindEventBased:
+	case WFGatewayKindComplex:
+		/* A complex gateway chooses its flows as it activates or resets. */
 		return;
 	}
 }
@@ -4537,8 +4552,9 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 {
 	for (WFFlowNode *node in [definition.nodes allValues]) {
 		if ([node isKindOfClass:[WFGateway class]]
-		    && [(WFGateway *)node kind] == WFGatewayKindInclusive
-		    && [[definition incomingFlowsTo:node.elementId] count] > 1) {
+		    && (([(WFGateway *)node kind] == WFGatewayKindInclusive
+		         && [[definition incomingFlowsTo:node.elementId] count] > 1)
+		        || [(WFGateway *)node kind] == WFGatewayKindComplex)) {
 			return YES;
 		}
 		if ([node isKindOfClass:[WFSubProcess class]]
@@ -4566,7 +4582,8 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 		}
 		WFFlowNode *node = [self node:path.activityId of:path];
 		if ([node isKindOfClass:[WFGateway class]]
-		    && [(WFGateway *)node kind] == WFGatewayKindInclusive) {
+		    && ([(WFGateway *)node kind] == WFGatewayKindInclusive
+		        || [(WFGateway *)node kind] == WFGatewayKindComplex)) {
 			[gateways addObject:node.elementId];
 		}
 	}
@@ -4574,11 +4591,275 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 		WFGateway *gateway = (WFGateway *)[self node:gatewayId of:level];
 		WFProcessDefinition *scope = [self scopeOf:gatewayId execution:level];
 		[self schedule:^{
-			if (!WFGone(level)) {
+			if (WFGone(level)) {
+				return;
+			}
+			if (gateway.kind == WFGatewayKindComplex) {
+				[self tryComplex:gateway scope:scope level:level];
+			} else {
 				[self tryInclusiveJoin:gateway scope:scope level:level];
 			}
 		}];
 	}
+}
+
+#pragma mark - Complex gateways
+
+/* The incoming flows of the gateway a path at from could still take,
+ * without passing the gateway: the inclusive join's reach, flow by flow. */
+- (NSSet<NSString *> *)flowsInto:(WFGateway *)gateway from:(NSString *)from scope:(WFProcessDefinition *)scope
+{
+	NSMutableSet *found = [NSMutableSet set];
+	if (from == nil || [from isEqualToString:gateway.elementId]) {
+		return found;
+	}
+	NSMutableSet *seen = [NSMutableSet setWithObject:from];
+	NSMutableArray *queue = [NSMutableArray arrayWithObject:from];
+	while ([queue count] > 0) {
+		NSString *current = [queue objectAtIndex:0];
+		[queue removeObjectAtIndex:0];
+		NSMutableArray *sources = [NSMutableArray arrayWithObject:current];
+		for (WFEvent *boundary in [scope boundaryEventsAttachedTo:current]) {
+			[sources addObject:boundary.elementId];
+		}
+		for (NSString *source in sources) {
+			for (WFSequenceFlow *flow in [scope outgoingFlowsFrom:source]) {
+				if ([flow.targetId isEqualToString:gateway.elementId]) {
+					[found addObject:flow.elementId];
+				} else if (![seen containsObject:flow.targetId]) {
+					[seen addObject:flow.targetId];
+					[queue addObject:flow.targetId];
+				}
+			}
+		}
+	}
+	return found;
+}
+
+/* The flows a complex gateway sends tokens on: every one whose condition
+ * holds, seeing waitingForStart; a flow without one only as it activates;
+ * else the default. nil, the command failed, when it activates and none
+ * is taken. */
+- (NSArray<WFSequenceFlow *> *)chooseComplex:(WFGateway *)gateway
+                                       scope:(WFProcessDefinition *)scope
+                                   execution:(WFExecutionEntity *)execution
+                                    starting:(BOOL)starting
+{
+	NSMutableDictionary *variables = [[self visibleVariables:execution] mutableCopy];
+	[variables setObject:starting ? @YES : @NO forKey:@"waitingForStart"];
+	NSMutableArray *taken = [NSMutableArray array];
+	WFSequenceFlow *fallback = nil;
+	for (WFSequenceFlow *flow in [self ordered:[scope outgoingFlowsFrom:gateway.elementId] scope:scope]) {
+		if (flow.isDefaultFlow || [flow.elementId isEqualToString:gateway.defaultFlowId]) {
+			fallback = flow;
+			continue;
+		}
+		BOOL holds = starting;
+		if (flow.condition != nil) {
+			NSError *error = nil;
+			holds = [flow.condition evaluateWithVariables:variables error:&error];
+			if (error != nil) {
+				[self fail:error];
+				return nil;
+			}
+		}
+		if (holds) {
+			[taken addObject:flow];
+		}
+	}
+	if ([taken count] == 0 && fallback != nil) {
+		[taken addObject:fallback];
+	}
+	if ([taken count] == 0 && starting) {
+		[self fail:WFCommandError(WFErrorNoPath,
+			[NSString stringWithFormat:@"complex gateway %@ matched no outgoing flow", gateway.elementId])];
+		return nil;
+	}
+	return taken;
+}
+
+/* A path arrived at the complex gateway, or one fewer may now come: it
+ * activates, while waiting for start, or resets. */
+- (void)tryComplex:(WFGateway *)gateway scope:(WFProcessDefinition *)scope level:(WFExecutionEntity *)level
+{
+	NSMutableArray *tokens = [NSMutableArray array];
+	NSMutableArray *record = [NSMutableArray array];
+	for (WFExecutionEntity *path in [self waitingAt:gateway level:level]) {
+		[path.hasJoined ? record : tokens addObject:path];
+	}
+	if ([record count] == 0) {
+		[self activateComplex:gateway scope:scope level:level tokens:tokens];
+	} else {
+		[self resetComplex:gateway scope:scope level:level tokens:tokens record:record];
+	}
+}
+
+- (void)activateComplex:(WFGateway *)gateway
+                  scope:(WFProcessDefinition *)scope
+                  level:(WFExecutionEntity *)level
+                 tokens:(NSArray<WFExecutionEntity *> *)tokens
+{
+	if ([tokens count] == 0) {
+		return;
+	}
+	/* One token from each flow that has one, the first to arrive. */
+	NSMutableDictionary *counts = [NSMutableDictionary dictionary];
+	for (WFSequenceFlow *flow in [scope incomingFlowsTo:gateway.elementId]) {
+		[counts setObject:@0 forKey:flow.elementId];
+	}
+	NSMutableDictionary *firsts = [NSMutableDictionary dictionary];
+	for (WFExecutionEntity *token in tokens) {
+		NSString *flowId = token.transitionId ?: @"";
+		[counts setObject:@([[counts objectForKey:flowId] integerValue] + 1) forKey:flowId];
+		if ([firsts objectForKey:flowId] == nil) {
+			[firsts setObject:token forKey:flowId];
+		}
+	}
+	if (gateway.activationCondition != nil) {
+		NSMutableDictionary *variables = [[self visibleVariables:level] mutableCopy];
+		[variables setObject:@([tokens count]) forKey:@"activationCount"];
+		[variables setObject:counts forKey:@"activationCounts"];
+		NSError *error = nil;
+		BOOL holds = [gateway.activationCondition evaluateWithVariables:variables error:&error];
+		if (error != nil) {
+			[self fail:WFCommandError(WFErrorInvalidState, [NSString stringWithFormat:@"%@: %@", gateway.elementId,
+				[error localizedDescription]])];
+			return;
+		}
+		if (!holds) {
+			return;
+		}
+	}
+	NSArray *taken = [[firsts allValues] sortedArrayUsingComparator:^NSComparisonResult(WFExecutionEntity *a,
+	                                                                                    WFExecutionEntity *b) {
+		return [a.transitionId ?: @"" compare:b.transitionId ?: @""];
+	}];
+	WFExecutionEntity *leaving = [taken firstObject];
+	NSArray *flows = [self chooseComplex:gateway scope:scope execution:leaving starting:YES];
+	if (flows == nil) {
+		return;
+	}
+	if (!leaving.isConcurrent) {
+		/* The scope's one path: it steps back for two, the one that leaves
+		 * and the gateway's record of the flow it came by. */
+		WFExecutionEntity *path = [self newChildOf:level concurrent:YES];
+		path.activityId = level.activityId;
+		path.activityInstanceId = level.activityInstanceId;
+		path.transitionId = level.transitionId;
+		level.isActive = NO;
+		level.activityId = nil;
+		level.activityInstanceId = nil;
+		level.transitionId = nil;
+		leaving = path;
+	}
+	/* The gateway remembers the flows it took tokens from. */
+	WFExecutionEntity *kept = [self newChildOf:level concurrent:YES];
+	kept.activityId = gateway.elementId;
+	kept.transitionId = leaving.transitionId;
+	kept.isActive = NO;
+	kept.hasJoined = YES;
+	for (WFExecutionEntity *token in taken) {
+		if (token != [taken firstObject]) {
+			[self activityEnded:token.activityInstanceId canceled:NO];
+			token.activityInstanceId = nil;
+			token.hasJoined = YES;
+		}
+	}
+	leaving.isActive = YES;
+	leaving.transitionId = nil;
+	[self leaveComplex:gateway flows:flows scope:scope execution:leaving];
+	/* Every flow may have given its token: then it resets at once. */
+	[self schedule:^{
+		if (!WFGone(level)) {
+			[self tryComplex:gateway scope:scope level:level];
+		}
+	}];
+}
+
+- (void)resetComplex:(WFGateway *)gateway
+               scope:(WFProcessDefinition *)scope
+               level:(WFExecutionEntity *)level
+              tokens:(NSArray<WFExecutionEntity *> *)tokens
+              record:(NSArray<WFExecutionEntity *> *)record
+{
+	NSMutableSet *given = [NSMutableSet set];
+	for (WFExecutionEntity *kept in record) {
+		[given addObject:kept.transitionId ?: @""];
+	}
+	NSMutableSet *arrived = [NSMutableSet set];
+	for (WFExecutionEntity *token in tokens) {
+		[arrived addObject:token.transitionId ?: @""];
+	}
+	NSMutableSet *pending = [NSMutableSet set];
+	for (WFSequenceFlow *flow in [scope incomingFlowsTo:gateway.elementId]) {
+		if (![given containsObject:flow.elementId] && ![arrived containsObject:flow.elementId]) {
+			[pending addObject:flow.elementId];
+		}
+	}
+	if ([pending count] > 0) {
+		/* It waits for a path that can still bring a token on a pending
+		 * flow, unless that path could as well arrive by another. */
+		NSMutableSet *done = [given mutableCopy];
+		[done unionSet:arrived];
+		for (WFExecutionEntity *path in [self pathsAt:level]) {
+			if ([tokens containsObject:path] || [record containsObject:path]) {
+				continue;
+			}
+			NSSet *reach = [self flowsInto:gateway from:path.activityId scope:scope];
+			if ([reach intersectsSet:pending] && ![reach intersectsSet:done]) {
+				return;
+			}
+		}
+	}
+	/* It resets: one token from each flow that had given none. */
+	NSMutableSet *consumed = [NSMutableSet set];
+	for (WFExecutionEntity *token in tokens) {
+		NSString *flowId = token.transitionId ?: @"";
+		if (![given containsObject:flowId] && ![consumed containsObject:flowId]) {
+			[consumed addObject:flowId];
+			[self activityEnded:token.activityInstanceId canceled:NO];
+			[self remove:token];
+		}
+	}
+	WFExecutionEntity *leaving = [record firstObject];
+	for (WFExecutionEntity *kept in record) {
+		if (kept != leaving) {
+			[self remove:kept];
+		}
+	}
+	leaving.hasJoined = NO;
+	leaving.transitionId = nil;
+	leaving.isActive = YES;
+	NSArray *flows = [self chooseComplex:gateway scope:scope execution:leaving starting:NO];
+	if (flows == nil) {
+		return;
+	}
+	if ([flows count] == 0) {
+		/* Nothing to send: the record goes, as a path that ends. */
+		[self endPath:leaving];
+	} else {
+		leaving.activityInstanceId = [WFCommandContext newId];
+		[self activityStarted:gateway execution:leaving];
+		[self leaveComplex:gateway flows:flows scope:scope execution:leaving];
+	}
+	/* Tokens on flows that had given one wait for its next activation. */
+	[self schedule:^{
+		if (!WFGone(level)) {
+			[self tryComplex:gateway scope:scope level:level];
+		}
+	}];
+}
+
+- (void)leaveComplex:(WFGateway *)gateway
+               flows:(NSArray<WFSequenceFlow *> *)flows
+               scope:(WFProcessDefinition *)scope
+           execution:(WFExecutionEntity *)execution
+{
+	if (![self fire:gateway.executionListeners event:WFListenerEventEnd on:execution activity:gateway.elementId
+	      canceled:NO]) {
+		return;
+	}
+	[self take:flows scope:scope execution:execution];
 }
 
 #pragma mark - History

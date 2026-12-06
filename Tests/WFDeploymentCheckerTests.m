@@ -39,7 +39,7 @@ WFIds(NSArray<WFProblem *> *problems)
 	NSString *xml = WFProcess(
 		@"    <startEvent id=\"start\"/>\n"
 		@"    <sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"odd\"/>\n"
-		@"    <complexGateway id=\"odd\"/>\n"
+		@"    <adHocSubProcess id=\"odd\"/>\n"
 		@"    <sequenceFlow id=\"f2\" sourceRef=\"odd\" targetRef=\"wait\"/>\n"
 		@"    <receiveTask id=\"wait\"/>\n"
 		@"    <sequenceFlow id=\"f3\" sourceRef=\"wait\" targetRef=\"end\"/>\n"

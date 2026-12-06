@@ -429,6 +429,11 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	return self;
 }
 
+- (void)wf_setActivationCondition:(WFFeelExpression *)condition
+{
+	_activationCondition = condition;
+}
+
 @end
 
 @implementation WFSubProcess

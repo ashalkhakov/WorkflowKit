@@ -117,7 +117,7 @@ Issues navigator shows, as you edit, everything the engine would refuse
   transaction subprocesses; call activities (bound by key, version or
   version tag, with expressions and variable mappings); multi-instance,
   parallel or sequential; `asyncBefore`/`asyncAfter`.
-- **Gateways**: exclusive, parallel, inclusive and event-based.
+- **Gateways**: exclusive, parallel, inclusive, event-based and complex.
 - **Events**: timers (dates, durations, cycles), messages, signals,
   conditions, errors, escalations, compensation, cancel and terminate, as
   start, intermediate, boundary and end events, interrupting or not.
@@ -147,7 +147,7 @@ The full list, construct by construct, is the
   reads its extensions, but it is a separate engine. It has no Java
   delegates, no scripts (JavaScript, Groovy), no JUEL beyond the
   compatibility subset, and no REST API compatible with Camunda's.
-- **Refused on import**: complex gateways, ad-hoc subprocesses, multiple
+- **Refused on import**: ad-hoc subprocesses, multiple
   start events, data stores, message flows between pools (each pool's
   process is read on its own), tenants and CMMN. The reader names what it refuses rather than dropping
   it.

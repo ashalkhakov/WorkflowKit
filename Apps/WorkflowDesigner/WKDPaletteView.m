@@ -39,6 +39,7 @@ WKDTools(void)
 		@[ @"Parallel Gateway", @"parallelGateway", @"" ],
 		@[ @"Inclusive Gateway", @"inclusiveGateway", @"" ],
 		@[ @"Event-based Gateway", @"eventBasedGateway", @"" ],
+		@[ @"Complex Gateway", @"complexGateway", @"" ],
 	];
 }
 

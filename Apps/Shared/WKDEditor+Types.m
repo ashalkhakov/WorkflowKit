@@ -73,7 +73,8 @@ WKDGateways(void)
 	for (NSArray *gateway in @[ @[ @"exclusiveGateway", @"Exclusive Gateway" ],
 	                            @[ @"parallelGateway", @"Parallel Gateway" ],
 	                            @[ @"inclusiveGateway", @"Inclusive Gateway" ],
-	                            @[ @"eventBasedGateway", @"Event-based Gateway" ] ]) {
+	                            @[ @"eventBasedGateway", @"Event-based Gateway" ],
+	                            @[ @"complexGateway", @"Complex Gateway" ] ]) {
 		[types addObject:[WKDNodeType type:gateway[0] eventDefinition:nil title:gateway[1]]];
 	}
 	return types;
@@ -105,6 +106,7 @@ WKDOwnAttributes(void)
 		@"startEvent": @[ @"camunda:formKey", @"camunda:formHandlerClass", @"camunda:initiator", @"isInterrupting" ],
 		@"exclusiveGateway": @[ @"default" ],
 		@"inclusiveGateway": @[ @"default" ],
+		@"complexGateway": @[ @"default" ],
 	};
 }
 

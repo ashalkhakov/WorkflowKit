@@ -76,7 +76,10 @@ typedef NS_ENUM(NSInteger, WFGatewayKind) {
 	WFGatewayKindExclusive = 0,
 	WFGatewayKindParallel,
 	WFGatewayKindInclusive,
-	WFGatewayKindEventBased
+	WFGatewayKindEventBased,
+	/* Activates when its activation condition holds over the tokens
+	 * waiting, then waits to reset: see WFGateway.activationCondition. */
+	WFGatewayKindComplex
 };
 
 typedef NS_ENUM(NSInteger, WFTokenState) {

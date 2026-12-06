@@ -16,6 +16,10 @@
  * scope execution where the subprocess's compensation waits
  * (eventScopeParent), and goes with it.
  * lockRevision is bumped to make concurrent commands on a scope conflict.
+ * A path waiting at a complex gateway has the flow it came by,
+ * transitionId; the paths the gateway took when it activated stay there,
+ * inactive and hasJoined, as its record of the flows that gave a token,
+ * until it resets.
  */
 @interface WFExecutionEntity : NSManagedObject
 - (BOOL)isProcessInstance;

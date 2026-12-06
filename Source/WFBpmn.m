@@ -673,6 +673,7 @@ WFCaughtCode(NSString *code)
 		case WFGatewayKindInclusive: tag = @"bpmn:inclusiveGateway"; break;
 		case WFGatewayKindParallel: tag = @"bpmn:parallelGateway"; break;
 		case WFGatewayKindEventBased: tag = @"bpmn:eventBasedGateway"; break;
+		case WFGatewayKindComplex: tag = @"bpmn:complexGateway"; break;
 		}
 		[attributes addObject:@[ @"default", gateway.defaultFlowId ?: @"" ]];
 	} else if ([node isKindOfClass:[WFCallActivity class]]) {
@@ -794,6 +795,11 @@ WFCaughtCode(NSString *code)
 	}
 	for (NSXMLElement *eventDefinition in eventDefinitions) {
 		[element addChild:eventDefinition];
+	}
+	WFFeelExpression *activation = [node isKindOfClass:[WFGateway class]]
+		? [(WFGateway *)node activationCondition] : nil;
+	if (activation != nil) {
+		[element addChild:WFFormalExpression(@"bpmn:activationCondition", [activation expressionString])];
 	}
 	[parent addChild:element];
 	if (scope != nil && ![self appendScope:scope to:element context:context error:error]) {
@@ -2492,6 +2498,18 @@ WFIsExpressionText(NSString *text)
 		[builder addParallel:elementId];
 	} else if ([name isEqualToString:@"eventBasedGateway"]) {
 		[builder addEventBased:elementId];
+	} else if ([name isEqualToString:@"complexGateway"]) {
+		NSXMLElement *activation = [self child:element named:@"activationCondition"];
+		WFFeelExpression *condition = nil;
+		if (activation != nil && [[self trimmed:[activation stringValue]] length] > 0) {
+			condition = [self expressionFrom:[activation stringValue] language:[self attr:@"language" of:activation]
+			                            what:[NSString stringWithFormat:@"%@: activation condition", elementId]
+			                         context:context];
+			if (condition == nil) {
+				return NO;
+			}
+		}
+		[builder addComplex:elementId activationCondition:condition defaultFlow:[self attr:@"default" of:element]];
 	} else if ([name isEqualToString:@"callActivity"]) {
 		return [self readCall:element id:elementId into:builder context:context];
 	} else if ([name isEqualToString:@"subProcess"] || [name isEqualToString:@"transaction"]) {

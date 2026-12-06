@@ -177,6 +177,10 @@
 - (instancetype)addInclusive:(NSString *)elementId
                  defaultFlow:(NSString *)defaultFlowId;
 - (instancetype)addEventBased:(NSString *)elementId;
+/* A complex gateway: see WFGateway.activationCondition. */
+- (instancetype)addComplex:(NSString *)elementId
+       activationCondition:(WFFeelExpression *)activationCondition
+               defaultFlow:(NSString *)defaultFlowId;
 - (instancetype)addSubProcess:(NSString *)elementId
                          name:(NSString *)name
                         inner:(WFProcessDefinition *)inner;

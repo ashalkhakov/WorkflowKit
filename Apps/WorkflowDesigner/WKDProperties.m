@@ -381,6 +381,22 @@ WKDFlowSections(void)
 	return @[ WKDMakeSection(@"Flow", @[ condition, isDefault ]) ];
 }
 
+#pragma mark Gateways
+
+/* A complex gateway's activationCondition, which sees the tokens waiting
+ * at it as activationCount and activationCounts. */
+static WKDProperty *
+WKDActivationCondition(void)
+{
+	WKDProperty *condition = WKDMake(@"Activation condition", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
+		return WKDChildText(element, WKDBpmnNamespace, @"activationCondition");
+	}, WKDEditing(@"Activation condition", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
+		WKDSetExpression(document, element, @"activationCondition", value);
+	}));
+	condition.placeholder = @"activationCount >= 2";
+	return WKDHoldingExpression(condition, WFExpressionPlaceExpression);
+}
+
 #pragma mark Activities
 
 static NSArray *
@@ -1405,6 +1421,8 @@ WKDSectionsFor(WKDEditor *editor, NSString *elementId)
 		[sections addObject:WKDMakeSection(@"Message", @[ WKDReference(@"Message", nil, @"messageRef", @"message",
 		                                                                @"name"),
 		                                                  WKDFlag(@"Starts the process", nil, @"instantiate", NO) ])];
+	} else if ([type isEqualToString:@"complexGateway"]) {
+		[sections addObject:WKDMakeSection(@"Activation", @[ WKDActivationCondition() ])];
 	} else if (WKDIsContainerType(type)) {
 		[sections addObject:WKDMakeSection(@"Subprocess", @[ WKDFlag(@"Event subprocess", nil, @"triggeredByEvent", NO) ])];
 	}

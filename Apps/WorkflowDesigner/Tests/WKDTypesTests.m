@@ -26,7 +26,8 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	XCTAssertTrue([WKDTitles([editor typesFor:@"review"]) containsObject:@"Service Task"]);
 	XCTAssertEqualObjects([editor typesFor:@"ship"], @[], @"a subprocess stays one");
 	XCTAssertEqualObjects(WKDTitles([editor typesFor:@"ok"]),
-	                      (@[ @"Exclusive Gateway", @"Parallel Gateway", @"Inclusive Gateway", @"Event-based Gateway" ]));
+	                      (@[ @"Exclusive Gateway", @"Parallel Gateway", @"Inclusive Gateway", @"Event-based Gateway",
+	                         @"Complex Gateway" ]));
 	NSArray *refused = WKDTitles([editor typesFor:@"refused"]);
 	XCTAssertTrue([refused containsObject:@"Terminate End Event"]);
 	XCTAssertTrue([refused containsObject:@"Timer Catch Event"]);

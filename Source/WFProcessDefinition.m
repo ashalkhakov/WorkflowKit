@@ -57,6 +57,10 @@
 - (void)wf_setCondition:(WFEventCondition *)condition;
 @end
 
+@interface WFGateway (WFBuilderAccess)
+- (void)wf_setActivationCondition:(WFFeelExpression *)condition;
+@end
+
 @interface WFSubProcess (WFBuilderAccess)
 - (void)setTriggeredByEvent:(BOOL)triggeredByEvent;
 - (void)setTransaction:(BOOL)transaction;
@@ -748,6 +752,18 @@
 	                                                kind:WFGatewayKindInclusive
 	                                       defaultFlowId:defaultFlowId];
 	return [self addNode:gw];
+}
+
+- (instancetype)addComplex:(NSString *)elementId
+       activationCondition:(WFFeelExpression *)activationCondition
+               defaultFlow:(NSString *)defaultFlowId
+{
+	WFGateway *gateway = [[WFGateway alloc] initWithElementId:elementId
+	                                                     name:elementId
+	                                                     kind:WFGatewayKindComplex
+	                                            defaultFlowId:defaultFlowId];
+	[gateway wf_setActivationCondition:activationCondition];
+	return [self addNode:gateway];
 }
 
 - (instancetype)addEventBased:(NSString *)elementId
@@ -1653,6 +1669,17 @@
 	BOOL isBoundary = [node isKindOfClass:[WFEvent class]]
 		&& [(WFEvent *)node kind] == WFEventKindBoundary;
 
+	if ([node isKindOfClass:[WFGateway class]] && [(WFGateway *)node kind] == WFGatewayKindComplex) {
+		if (node.isAsyncAfter) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a complex gateway chooses its flows as it activates or resets; asyncAfter cannot defer that",
+				node.elementId]];
+		}
+		if ([node.incomingFlowIds count] > 1 && [(WFGateway *)node activationCondition] == nil) {
+			return [self fail:error message:[NSString stringWithFormat:
+				@"%@: a complex gateway joining flows needs its activation condition", node.elementId]];
+		}
+	}
 	if ([node isKindOfClass:[WFGateway class]] && node.isAsyncAfter
 	    && [(WFGateway *)node kind] == WFGatewayKindEventBased) {
 		return [self fail:error
