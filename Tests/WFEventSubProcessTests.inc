@@ -322,7 +322,7 @@ WFEventSubProcessDocument(NSString *inside)
 	NSDictionary *refused = @{
 		@"<bpmn:subProcess id=\"x\" triggeredByEvent=\"true\"><bpmn:startEvent id=\"xs\"/>"
 		 @"<bpmn:endEvent id=\"xe\"/><bpmn:sequenceFlow id=\"x1\" sourceRef=\"xs\" targetRef=\"xe\"/>"
-		 @"</bpmn:subProcess>": @"message, timer, signal, error, escalation, conditional or compensation start",
+		 @"</bpmn:subProcess>": @"message, timer, signal, error, escalation, conditional, compensation or multiple start",
 		@"<bpmn:subProcess id=\"x\" triggeredByEvent=\"true\">"
 		 @"<bpmn:startEvent id=\"xs\"><bpmn:messageEventDefinition messageRef=\"Message_1\"/></bpmn:startEvent>"
 		 @"<bpmn:endEvent id=\"xe\"/><bpmn:sequenceFlow id=\"x1\" sourceRef=\"xs\" targetRef=\"xe\"/>"
@@ -342,5 +342,37 @@ WFEventSubProcessDocument(NSString *inside)
 			@"%@", inside);
 		XCTAssertTrue([[error localizedDescription] rangeOfString:[refused objectForKey:inside]].location
 			!= NSNotFound, @"%@: %@", [refused objectForKey:inside], error);
+	}
+}
+
+/* A multiple start: any part starts the event subprocess -- here it
+ * interrupts; a parallel multiple one starts with the last part, and
+ * when it does not interrupt, waits for every part again. */
+- (void)testMultipleAndParallelMultipleStarts
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self process:[self handler:@"handler" start:^(WFDefinitionBuilder *b) {
+		[[b addMessageStart:@"handlerStart.1" message:@"cancel"] addSignalStart:@"handlerStart.2" signal:@"halt"];
+		[b combineEvents:@[ @"handlerStart.1", @"handlerStart.2" ] asEvent:@"handlerStart" parallel:NO];
+	} task:@"undo"]] engine:engine variables:nil];
+	NSError *error = nil;
+	XCTAssertTrue([engine.runtimeService signal:@"halt" variables:nil error:&error], @"%@", error);
+	[engine waitUntilSettled:pid timeout:10.0];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"undo" ]);
+	XCTAssertEqual([[self rows:@"WFEventSubscription" engine:engine] count], (NSUInteger)0,
+		@"interrupting: nothing waits for the message now");
+
+	pid = [self run:[self process:[self handler:@"handler" start:^(WFDefinitionBuilder *b) {
+		[[b addMessageStart:@"handlerStart.1" message:@"ping"] addSignalStart:@"handlerStart.2" signal:@"pong"];
+		[b combineEvents:@[ @"handlerStart.1", @"handlerStart.2" ] asEvent:@"handlerStart" parallel:YES];
+		[b setInterrupting:NO forElement:@"handlerStart"];
+	} task:@"look"]] engine:engine variables:nil];
+	for (int round = 1; round <= 2; round++) {
+		[self correlate:@"ping" to:pid engine:engine];
+		XCTAssertEqual([[engine.taskService tasksForProcessInstance:pid] count], (NSUInteger)round,
+			@"round %d: waiting for pong", round);
+		XCTAssertTrue([engine.runtimeService signal:@"pong" processInstanceId:pid variables:nil error:&error], @"%@", error);
+		[engine waitUntilSettled:pid timeout:10.0];
+		XCTAssertEqual([[engine.taskService tasksForProcessInstance:pid] count], (NSUInteger)(1 + round), @"round %d", round);
 	}
 }

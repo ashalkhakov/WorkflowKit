@@ -25,14 +25,13 @@
 @property (nonatomic, copy) NSString *deploymentId;
 @property (nonatomic, copy) NSString *resourceName;
 @property (nonatomic) BOOL suspended;
-/* The message a message start event starts this definition on, if any. */
-@property (nonatomic, copy) NSString *messageStartName;
-/* The signal a signal start event starts this definition on, if any. */
-@property (nonatomic, copy) NSString *signalStartName;
+/* The messages its start event starts this definition on: a message start
+ * event's, or each of a multiple one's. */
+@property (nonatomic, copy) NSArray<NSString *> *messageStartNames;
+/* The signals it starts on, the same way. */
+@property (nonatomic, copy) NSArray<NSString *> *signalStartNames;
 /* Whether a conditional start event starts this definition. */
 @property (nonatomic) BOOL conditionalStart;
-/* A timer start event, if any: its id, when it first fires, what of its
- * cycle repeats after that, and the attempts its job gets. */
 @property (nonatomic, strong) NSNumber *historyTimeToLive;
 /* The forms of its user tasks and start event, by activity id, stored
  * beside it for what serves them; the start event's id. */
@@ -43,9 +42,12 @@
 /* Who may start it, stored as starter links of its record. */
 @property (nonatomic, copy) NSArray<NSString *> *candidateStarterUsers;
 @property (nonatomic, copy) NSArray<NSString *> *candidateStarterGroups;
+/* A timer start event, if any: its id, and the attempts its jobs get. */
 @property (nonatomic, copy) NSString *timerStartActivityId;
-@property (nonatomic, copy) NSDate *timerStartDue;
-@property (nonatomic, copy) NSString *timerStartRepeat;
+/* Each timer's first firing, a dictionary of @"due" (an NSDate) and
+ * @"repeat" (what of its cycle repeats, if any): one for a timer start
+ * event, one per timer of a multiple one. */
+@property (nonatomic, copy) NSArray<NSDictionary *> *timerStarts;
 @property (nonatomic) NSInteger timerStartAttempts;
 @end
 

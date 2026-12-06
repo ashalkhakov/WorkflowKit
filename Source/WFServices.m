@@ -682,6 +682,22 @@ WFServiceError(WFErrorCode code, NSString *message)
 			[recipients addObject:subscription];
 		}
 	}
+	/* An instance waiting at its parallel multiple start for the message
+	 * gets it; the start does not start another. */
+	NSMutableSet *waiting = [NSMutableSet set];
+	for (WFEventSubscriptionEntity *subscription in recipients) {
+		NSString *key = [command processWaitingToStartOn:subscription];
+		if (key != nil) {
+			[waiting addObject:key];
+		}
+	}
+	if ([waiting count] > 0) {
+		[recipients filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(WFEventSubscriptionEntity *subscription,
+		                                                                       NSDictionary *bindings) {
+			(void)bindings;
+			return subscription.execution != nil || ![waiting containsObject:subscription.activityId];
+		}]];
+	}
 	return recipients;
 }
 
@@ -726,7 +742,8 @@ WFServiceError(WFErrorCode code, NSString *message)
 			}
 			WFExecutionEntity *root = [command startProcessInstance:definition
 			                                            businessKey:businessKey
-			                                     onMessageVariables:variables];
+			                                              onMessage:messageName
+			                                              variables:variables];
 			if (root == nil) {
 				return NO;
 			}

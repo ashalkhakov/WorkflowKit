@@ -1068,6 +1068,10 @@
 	WFFlowNode *node = [self.nodes objectForKey:elementId];
 	if ([node isKindOfClass:[WFEvent class]]) {
 		[(WFEvent *)node setInterrupting:interrupting];
+		/* A multiple event's parts with it. */
+		for (WFEvent *part in [(WFEvent *)node parts]) {
+			[part setInterrupting:interrupting];
+		}
 	}
 	return self;
 }
@@ -1426,9 +1430,9 @@
 	if (start.trigger != WFEventTriggerMessage && start.trigger != WFEventTriggerTimer
 	    && start.trigger != WFEventTriggerSignal && start.trigger != WFEventTriggerError
 	    && start.trigger != WFEventTriggerEscalation && start.trigger != WFEventTriggerConditional
-	    && start.trigger != WFEventTriggerCompensation) {
+	    && start.trigger != WFEventTriggerCompensation && start.trigger != WFEventTriggerMultiple) {
 		return [self fail:error message:[NSString stringWithFormat:
-			@"%@: an event subprocess starts from a message, timer, signal, error, escalation, conditional or compensation start event",
+			@"%@: an event subprocess starts from a message, timer, signal, error, escalation, conditional, compensation or multiple start event",
 			node.elementId]];
 	}
 	if (start.trigger == WFEventTriggerCompensation && !start.isInterrupting) {
@@ -1573,17 +1577,14 @@
 	return valid;
 }
 
-/* A multiple event: catching, of message, signal and timer parts --
- * parallel ones on an intermediate catch or an interrupting boundary;
- * throwing, of message and signal parts. Start events are not. */
+/* A multiple event: catching or starting, of message, signal and timer
+ * parts -- parallel ones on a start, an intermediate catch or an
+ * interrupting boundary; throwing, of message and signal parts. */
 - (BOOL)validateMultiple:(WFEvent *)event error:(NSError **)error
 {
-	BOOL catching = event.kind == WFEventKindIntermediateCatch || event.kind == WFEventKindBoundary;
+	BOOL catching = event.kind == WFEventKindIntermediateCatch || event.kind == WFEventKindBoundary
+		|| event.kind == WFEventKindStart;
 	BOOL throwing = event.kind == WFEventKindIntermediateThrow || event.kind == WFEventKindEnd;
-	if (!catching && !throwing) {
-		return [self fail:error message:[NSString stringWithFormat:
-			@"%@: multiple start events are not supported", event.elementId]];
-	}
 	if ([event.parts count] < 2) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a multiple event has two event definitions or more", event.elementId]];
@@ -1601,6 +1602,22 @@
 			return [self fail:error message:[NSString stringWithFormat:
 				@"%@: a multiple event %@ messages, signals%@", event.elementId,
 				catching ? @"catches" : @"throws", catching ? @" and timers" : @""]];
+		}
+	}
+	if (event.kind == WFEventKindStart && event.isParallelMultiple) {
+		/* Which part has come is told by its name: one timer, and no
+		 * message or signal twice. */
+		NSMutableSet *seen = [NSMutableSet set];
+		for (WFEvent *part in event.parts) {
+			NSString *what = part.trigger == WFEventTriggerTimer ? @"timer"
+				: [NSString stringWithFormat:@"%@ %@", part.trigger == WFEventTriggerMessage ? @"message" : @"signal",
+					part.trigger == WFEventTriggerMessage ? part.messageName : part.signalName];
+			if ([seen containsObject:what]) {
+				return [self fail:error message:[NSString stringWithFormat:
+					@"%@: a parallel multiple start event has one timer at most, and each message and signal once",
+					event.elementId]];
+			}
+			[seen addObject:what];
 		}
 	}
 	return YES;

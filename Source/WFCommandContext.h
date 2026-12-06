@@ -53,11 +53,16 @@
 - (WFProcessDefinition *)definitionForExecution:(WFExecutionEntity *)execution;
 
 /* The runtime operations commands are made of. */
-/* An instance a message starts: at its message start event, or with its
- * instantiating receive task done. */
+/* An instance the message starts: at its message start event, or a
+ * multiple one, or with its instantiating receive task done. */
 - (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
                                 businessKey:(NSString *)businessKey
-                         onMessageVariables:(NSDictionary *)variables;
+                                  onMessage:(NSString *)messageName
+                                  variables:(NSDictionary *)variables;
+/* The process key of the instance the subscription is on, when it waits
+ * there at its parallel multiple start event for that part; else nil. A
+ * part an instance waits for goes to it, not to a new instance. */
+- (NSString *)processWaitingToStartOn:(WFEventSubscriptionEntity *)subscription;
 - (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
                                 businessKey:(NSString *)businessKey
                                   variables:(NSDictionary *)variables

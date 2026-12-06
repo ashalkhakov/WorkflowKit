@@ -67,6 +67,9 @@ extern NSString * const WFIdentityLinkStarter;
 
 extern NSString * const WFEventTypeMessage;
 extern NSString * const WFEventTypeSignal;
+/* An instance waiting at its parallel multiple start event for the
+ * definition's timer start: named for the start event. */
+extern NSString * const WFEventTypeTimerStart;
 /* A conditional event waiting for its condition to hold; without an
  * execution, a process's conditional start event. */
 extern NSString * const WFEventTypeConditional;

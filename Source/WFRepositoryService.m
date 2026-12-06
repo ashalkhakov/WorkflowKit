@@ -462,29 +462,39 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 		}
 		record.formDocuments = documents;
 		WFEvent *start = [definition startEvent];
-		if (start == nil) {
-			record.messageStartName = [[definition instantiatingTask] messageName];
-		} else if (start.trigger == WFEventTriggerMessage) {
-			record.messageStartName = start.messageName;
-		} else if (start.trigger == WFEventTriggerSignal) {
-			record.signalStartName = start.signalName;
-		} else if (start.trigger == WFEventTriggerConditional) {
-			record.conditionalStart = YES;
-		} else if (start.trigger == WFEventTriggerTimer) {
-			NSInteger attempts = WF_DEFAULT_ATTEMPTS;
-			NSArray *delays = nil;
-			WFParseRetryCycle(start.retryTimeCycle, &attempts, &delays);
-			/* Evaluated at deployment, where there are no variables. */
-			NSDate *due = nil;
-			NSString *repeat = nil;
-			NSError *timerError = nil;
-			/* Refused above when it cannot be scheduled. */
-			WFTimerSchedule(start.timer, @{}, [NSDate date], &due, &repeat, &timerError);
-			record.timerStartActivityId = start.elementId;
-			record.timerStartDue = due;
-			record.timerStartRepeat = repeat;
-			record.timerStartAttempts = attempts;
+		NSMutableArray *messages = [NSMutableArray array];
+		NSMutableArray *signals = [NSMutableArray array];
+		NSMutableArray *timers = [NSMutableArray array];
+		if (start == nil && [[definition instantiatingTask] messageName] != nil) {
+			[messages addObject:[[definition instantiatingTask] messageName]];
 		}
+		/* A multiple start event starts on each of its parts. */
+		NSArray *parts = start.trigger == WFEventTriggerMultiple ? start.parts : (start != nil ? @[ start ] : @[]);
+		for (WFEvent *part in parts) {
+			if (part.trigger == WFEventTriggerMessage) {
+				[messages addObject:part.messageName];
+			} else if (part.trigger == WFEventTriggerSignal) {
+				[signals addObject:part.signalName];
+			} else if (part.trigger == WFEventTriggerConditional) {
+				record.conditionalStart = YES;
+			} else if (part.trigger == WFEventTriggerTimer) {
+				NSInteger attempts = WF_DEFAULT_ATTEMPTS;
+				NSArray *delays = nil;
+				WFParseRetryCycle(part.retryTimeCycle, &attempts, &delays);
+				/* Evaluated at deployment, where there are no variables. */
+				NSDate *due = nil;
+				NSString *repeat = nil;
+				NSError *timerError = nil;
+				/* Refused above when it cannot be scheduled. */
+				WFTimerSchedule(part.timer, @{}, [NSDate date], &due, &repeat, &timerError);
+				record.timerStartActivityId = start.elementId;
+				record.timerStartAttempts = attempts;
+				[timers addObject:repeat != nil ? @{ @"due": due, @"repeat": repeat } : @{ @"due": due }];
+			}
+		}
+		record.messageStartNames = messages;
+		record.signalStartNames = signals;
+		record.timerStarts = timers;
 		[records addObject:record];
 	}
 	NSArray *stored = [_store insertDeployment:deploymentRecord

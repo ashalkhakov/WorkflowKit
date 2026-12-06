@@ -398,11 +398,11 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 		 * other, not both from the stored latest. */
 		NSMutableDictionary *next = [NSMutableDictionary dictionary];
 		for (WFDefinitionRecord *definition in definitions) {
-			if (definition.messageStartName != nil) {
+			for (NSString *message in definition.messageStartNames) {
 				for (WFEventSubscriptionEntity *start in [self fetch:WFSubscriptionEntityName
 				         predicate:[NSPredicate predicateWithFormat:
 				             @"execution == nil AND eventType == %@ AND eventName == %@",
-				             WFEventTypeMessage, definition.messageStartName]
+				             WFEventTypeMessage, message]
 				              sort:nil
 				             limit:0]) {
 					if (![start.activityId isEqualToString:definition.key]
@@ -412,7 +412,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 						                             userInfo:@{ NSLocalizedDescriptionKey:
 							[NSString stringWithFormat:
 								@"message %@ already starts process %@",
-								definition.messageStartName, start.activityId] }];
+								message, start.activityId] }];
 					}
 				}
 			}
@@ -495,7 +495,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 					[self->_context deleteObject:old];
 				}
 			}
-			if (definition.timerStartActivityId != nil) {
+			for (NSDictionary *timer in definition.timerStarts) {
 				WFJobEntity *job = [NSEntityDescription
 					insertNewObjectForEntityForName:WFJobEntityName
 					         inManagedObjectContext:self->_context];
@@ -504,18 +504,18 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 				job.activityId = definition.timerStartActivityId;
 				job.definitionId = record.definitionId;
 				job.createdAt = deployment.deployedAt;
-				job.dueDate = definition.timerStartDue;
-				job.repeat = definition.timerStartRepeat;
+				job.dueDate = [timer objectForKey:@"due"];
+				job.repeat = [timer objectForKey:@"repeat"];
 				job.retries = (int32_t)definition.timerStartAttempts;
 				job.exclusive = YES;
 			}
-			if (definition.signalStartName != nil) {
+			for (NSString *signal in definition.signalStartNames) {
 				WFEventSubscriptionEntity *start = [NSEntityDescription
 					insertNewObjectForEntityForName:WFSubscriptionEntityName
 					         inManagedObjectContext:self->_context];
 				start.subscriptionId = [[NSUUID UUID] UUIDString];
 				start.eventType = WFEventTypeSignal;
-				start.eventName = definition.signalStartName;
+				start.eventName = signal;
 				start.activityId = definition.key;
 				start.definitionId = record.definitionId;
 				start.createdAt = deployment.deployedAt;
@@ -531,13 +531,13 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 				start.definitionId = record.definitionId;
 				start.createdAt = deployment.deployedAt;
 			}
-			if (definition.messageStartName != nil) {
+			for (NSString *message in definition.messageStartNames) {
 				WFEventSubscriptionEntity *start = [NSEntityDescription
 					insertNewObjectForEntityForName:WFSubscriptionEntityName
 					         inManagedObjectContext:self->_context];
 				start.subscriptionId = [[NSUUID UUID] UUIDString];
 				start.eventType = WFEventTypeMessage;
-				start.eventName = definition.messageStartName;
+				start.eventName = message;
 				/* A start subscription names the process key it starts. */
 				start.activityId = definition.key;
 				start.definitionId = record.definitionId;

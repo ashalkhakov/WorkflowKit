@@ -482,6 +482,22 @@ WFGone(NSManagedObject *object)
                                  startEvent:(WFEvent *)startEvent
                              superExecution:(WFExecutionEntity *)superExecution
 {
+	return [self startProcessInstance:definition businessKey:businessKey variables:variables
+	                       startEvent:startEvent part:nil superExecution:superExecution];
+}
+
+/* part is the part of a multiple start event that started the instance.
+ * Started by one part of a parallel multiple start, the instance waits at
+ * the start for the others: BPMN 2.0.2 13.2 has the later triggers go to
+ * the instance the first one created. Started any other way -- by the
+ * API, or a call activity -- it passes the start, as from any. */
+- (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
+                                businessKey:(NSString *)businessKey
+                                  variables:(NSDictionary *)variables
+                                 startEvent:(WFEvent *)startEvent
+                                       part:(WFEvent *)part
+                             superExecution:(WFExecutionEntity *)superExecution
+{
 	WFFlowNode *start = startEvent ?: [definition startEvent] ?: [definition instantiatingTask];
 	if (start == nil) {
 		[self fail:WFCommandError(WFErrorInvalidDefinition,
@@ -525,6 +541,13 @@ WFGone(NSManagedObject *object)
 		return nil;
 	}
 	[self beginScope:definition on:root];
+	if (part != nil && [start isKindOfClass:[WFEvent class]] && [(WFEvent *)start isParallelMultiple]) {
+		for (WFEvent *other in [(WFEvent *)start parts]) {
+			if (other != part) {
+				[self armStartPart:other on:root];
+			}
+		}
+	}
 	[self schedule:^{
 		if (!WFGone(root)) {
 			[self enter:start execution:root];
@@ -533,12 +556,60 @@ WFGone(NSManagedObject *object)
 	return root;
 }
 
+/* An instance waits for a part of its parallel multiple start: a message
+ * or signal as any catch event does, the definition's timer start as a
+ * subscription that names the start event. */
+- (void)armStartPart:(WFEvent *)part on:(WFExecutionEntity *)root
+{
+	if (part.trigger == WFEventTriggerTimer) {
+		[self subscribe:root type:WFEventTypeTimerStart name:part.elementId activity:part.elementId];
+	} else {
+		[self arm:part on:root];
+	}
+}
+
+/* The part of a multiple start event with that trigger and name: what
+ * started the instance. nil for any other start event. */
+- (WFEvent *)partOf:(WFEvent *)start trigger:(WFEventTrigger)trigger name:(NSString *)name
+{
+	if (start.trigger != WFEventTriggerMultiple) {
+		return nil;
+	}
+	for (WFEvent *part in start.parts) {
+		if (part.trigger == trigger && (trigger == WFEventTriggerTimer
+		    || [(trigger == WFEventTriggerMessage ? part.messageName : part.signalName) isEqualToString:name])) {
+			return part;
+		}
+	}
+	return nil;
+}
+
+- (NSString *)processWaitingToStartOn:(WFEventSubscriptionEntity *)subscription
+{
+	WFExecutionEntity *root = subscription.execution;
+	if (root == nil || root.parent != nil || [root isDeleted]) {
+		return nil;
+	}
+	WFProcessDefinition *definition = [self definitionForExecution:root];
+	WFEvent *start = [definition startEvent];
+	if (!start.isParallelMultiple || ![root.activityId isEqualToString:start.elementId]
+	    || ![subscription.activityId isEqualToString:start.elementId]) {
+		return nil;
+	}
+	return definition.processId;
+}
+
 - (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
                                 businessKey:(NSString *)businessKey
-                         onMessageVariables:(NSDictionary *)variables
+                                  onMessage:(NSString *)messageName
+                                  variables:(NSDictionary *)variables
 {
+	WFEvent *start = [definition startEvent];
 	WFExecutionEntity *root = [self startProcessInstance:definition businessKey:businessKey variables:variables
-	                                          startEvent:[definition startEvent]];
+	                                          startEvent:start
+	                                                part:[self partOf:start trigger:WFEventTriggerMessage
+	                                                             name:messageName]
+	                                      superExecution:nil];
 	if (root != nil && [definition startEvent] == nil) {
 		[_messageStarts addObject:root.processInstanceId];
 	}
@@ -744,7 +815,11 @@ WFGone(NSManagedObject *object)
 {
 	switch (event.kind) {
 	case WFEventKindStart:
-		/* However the instance was started, it has been. */
+		/* However the instance was started, it has been -- once every
+		 * part of a parallel multiple start that started it has come. */
+		if (event.isParallelMultiple && [self isArmed:event.elementId on:execution]) {
+			return;
+		}
 		[self leave:event execution:execution];
 		return;
 	case WFEventKindIntermediateThrow:
@@ -1215,7 +1290,8 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 		return NO;
 	}
 	WFEvent *event = (WFEvent *)node;
-	return !event.isInterrupting
+	/* A parallel multiple start waits for each part anew instead. */
+	return !event.isInterrupting && !event.isParallelMultiple
 		&& (event.kind == WFEventKindBoundary || event.kind == WFEventKindStart);
 }
 
@@ -1295,8 +1371,28 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 		if (repeat != nil) {
 			[self repeatTimerStart:start definition:definition after:last repeat:repeat];
 		}
-		[self startProcessInstance:definition businessKey:nil variables:nil
-		                startEvent:(WFEvent *)start];
+		if ([(WFEvent *)start isParallelMultiple]) {
+			/* The instances waiting at the start for its timer get it;
+			 * only with none waiting does it start another. */
+			NSUInteger delivered = 0;
+			for (WFEventSubscriptionEntity *subscription in [self fetch:WFSubscriptionName
+			         predicate:[NSPredicate predicateWithFormat:@"eventType == %@ AND eventName == %@",
+			             WFEventTypeTimerStart, start.elementId]
+			              sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"createdAt" ascending:YES] ]
+			             limit:0]) {
+				if (![subscription isDeleted] && !subscription.execution.suspended
+				    && [[self processWaitingToStartOn:subscription] isEqualToString:definition.processId]) {
+					[self deliverSubscription:subscription variables:nil];
+					delivered += 1;
+				}
+			}
+			if (delivered > 0) {
+				return;
+			}
+		}
+		[self startProcessInstance:definition businessKey:nil variables:nil startEvent:(WFEvent *)start
+		                      part:[self partOf:(WFEvent *)start trigger:WFEventTriggerTimer name:nil]
+		            superExecution:nil];
 		return;
 	}
 	WFExecutionEntity *execution = job.execution;
@@ -1420,7 +1516,39 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
  subscription:(WFEventSubscriptionEntity *)subscription
 {
 	WFEvent *event = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
+	if (event != nil && event.kind == WFEventKindStart && execution.parent == nil
+	    && [execution.activityId isEqualToString:event.elementId]) {
+		/* A part of the parallel multiple start the instance waits at. */
+		if (subscription != nil) {
+			[self remove:subscription];
+		}
+		if ([self isArmed:event.elementId on:execution]) {
+			return;
+		}
+		for (WFJobEntity *job in execution.jobs) {
+			if (![job isDeleted] && [job.jobType isEqualToString:WFJobTypeAsyncBefore]
+			    && [job.activityId isEqualToString:event.elementId]) {
+				/* Its job passes the start. */
+				return;
+			}
+		}
+		[self leave:event execution:execution];
+		return;
+	}
 	if (event != nil && event.kind == WFEventKindStart) {
+		if (event.isParallelMultiple) {
+			/* Each part once; the event subprocess starts with the last,
+			 * and a non-interrupting one waits for every part again. */
+			if (subscription != nil) {
+				[self remove:subscription];
+			}
+			if ([self isArmed:event.elementId on:execution]) {
+				return;
+			}
+			if (!event.isInterrupting) {
+				[self arm:event on:execution];
+			}
+		}
 		[self eventSubProcessStarted:event on:execution];
 		return;
 	}
@@ -2613,7 +2741,9 @@ static NSString * const WFLoopCounter = @"loopCounter";
 
 - (void)armEventSubProcessStart:(WFEvent *)start on:(WFExecutionEntity *)execution
 {
-	if (start.trigger == WFEventTriggerMessage) {
+	if (start.trigger == WFEventTriggerMultiple) {
+		[self arm:start on:execution];
+	} else if (start.trigger == WFEventTriggerMessage) {
 		[self subscribe:execution message:start.messageName activity:start.elementId];
 	} else if (start.trigger == WFEventTriggerSignal) {
 		[self subscribe:execution type:WFEventTypeSignal name:start.signalName activity:start.elementId];
@@ -3532,6 +3662,16 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 	                                sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"createdAt"
 	                                                                        ascending:YES] ]
 	                               limit:0];
+	/* Processes with an instance waiting at its parallel multiple start
+	 * for the signal: it goes there, and starts no other. */
+	NSMutableSet *waiting = [NSMutableSet set];
+	for (WFEventSubscriptionEntity *subscription in subscriptions) {
+		NSString *key = subscription.execution.suspended ? nil : [self processWaitingToStartOn:subscription];
+		if (key != nil && (processInstanceId == nil
+		                   || [subscription.processInstanceId isEqualToString:processInstanceId])) {
+			[waiting addObject:key];
+		}
+	}
 	NSUInteger delivered = 0;
 	for (WFEventSubscriptionEntity *subscription in subscriptions) {
 		if ([subscription isDeleted] || _failure != nil) {
@@ -3541,7 +3681,8 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 			continue;
 		}
 		if (subscription.execution == nil) {
-			if (processInstanceId != nil || [self isDefinitionSuspended:subscription.definitionId]) {
+			if (processInstanceId != nil || [self isDefinitionSuspended:subscription.definitionId]
+			    || [waiting containsObject:subscription.activityId]) {
 				continue;
 			}
 			NSError *error = nil;
@@ -3553,8 +3694,9 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 				[self fail:error];
 				return delivered;
 			}
-			[self startProcessInstance:definition businessKey:nil variables:variables
-			                startEvent:(WFEvent *)start];
+			[self startProcessInstance:definition businessKey:nil variables:variables startEvent:(WFEvent *)start
+			                      part:[self partOf:(WFEvent *)start trigger:WFEventTriggerSignal name:signalName]
+			            superExecution:nil];
 			delivered += 1;
 			continue;
 		}

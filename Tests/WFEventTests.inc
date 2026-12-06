@@ -488,6 +488,105 @@
 	XCTAssertEqual([[self rows:@"WFJob" engine:engine] count], (NSUInteger)0);
 }
 
+/* orders: a multiple start of the message order, the signal paid and an
+ * hour's timer -> handle (a user task) -> end. */
+- (WFProcessDefinition *)multipleStart:(BOOL)parallel
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"orders"];
+	[[[b addMessageStart:@"start.1" message:@"order"] addSignalStart:@"start.2" signal:@"paid"]
+		addTimerStart:@"start.3" duration:3600];
+	[b combineEvents:@[ @"start.1", @"start.2", @"start.3" ] asEvent:@"start" parallel:parallel];
+	[[b addUserTask:@"handle" name:@"Handle" assignee:@"ann"] addEnd:@"end"];
+	[[b connect:@"start" to:@"handle"] connect:@"handle" to:@"end"];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	return definition;
+}
+
+/* The process instances there are, running or not. */
+- (NSSet *)instances:(WFProcessEngine *)engine
+{
+	return [NSSet setWithArray:[[self rows:@"WFExecution" engine:engine] valueForKey:@"processInstanceId"]];
+}
+
+/* Any part of a multiple start event starts an instance. */
+- (void)testAMultipleStartStartsOnAnyPart
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	[self deploy:[self multipleStart:NO] engine:engine];
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"order" businessKey:@"o1" correlationKeys:nil
+	                                            variables:nil error:&error], @"%@", error);
+	XCTAssertTrue([engine.runtimeService signal:@"paid" variables:nil error:&error], @"%@", error);
+	NSString *definitionId = [engine.repositoryService latestDefinitionForKey:@"orders" error:&error].definitionId;
+	NSArray *jobs = [engine.managementService jobsForDefinition:definitionId];
+	XCTAssertEqual([jobs count], (NSUInteger)1);
+	XCTAssertTrue([engine.managementService executeJob:[[jobs firstObject] jobId] error:&error], @"%@", error);
+	XCTAssertEqual([[self instances:engine] count], (NSUInteger)3);
+	XCTAssertEqual([[engine.taskService tasksForAssignee:@"ann"] count], (NSUInteger)3, @"each passed the start");
+	XCTAssertEqual([[self rows:@"WFEventSubscription" engine:engine] count], (NSUInteger)2,
+		@"the message and the signal go on starting instances");
+}
+
+/* A parallel multiple start: the first part creates the instance, which
+ * waits at the start for the others; a part some instance waits for goes
+ * to it -- a message to the one it correlates with, a signal or the timer
+ * to each -- and only a part none waits for starts another. */
+- (void)testAParallelMultipleStartWaitsForEveryPart
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	[self deploy:[self multipleStart:YES] engine:engine];
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"order" businessKey:@"o1" correlationKeys:nil
+	                                            variables:@{ @"item": @"tea" } error:&error], @"%@", error);
+	NSString *first = [[self instances:engine] anyObject];
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"start" ], @"it waits at its start");
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"order" businessKey:@"o2" correlationKeys:nil
+	                                            variables:nil error:&error], @"%@", error);
+	XCTAssertEqual([[self instances:engine] count], (NSUInteger)2, @"the first does not wait for an order");
+	XCTAssertTrue([engine.runtimeService signal:@"paid" variables:@{ @"paidBy": @"card" } error:&error], @"%@", error);
+	XCTAssertEqual([[self instances:engine] count], (NSUInteger)2, @"both waited for the signal");
+	XCTAssertEqual([[engine.taskService tasksForAssignee:@"ann"] count], (NSUInteger)0, @"and still for the timer");
+
+	NSString *definitionId = [engine.repositoryService latestDefinitionForKey:@"orders" error:&error].definitionId;
+	NSArray *jobs = [engine.managementService jobsForDefinition:definitionId];
+	XCTAssertEqual([jobs count], (NSUInteger)1);
+	XCTAssertTrue([engine.managementService executeJob:[[jobs firstObject] jobId] error:&error], @"%@", error);
+	XCTAssertEqual([[self instances:engine] count], (NSUInteger)2, @"the timer went to both");
+	XCTAssertEqual([[engine.taskService tasksForAssignee:@"ann"] count], (NSUInteger)2);
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"handle" ]);
+	NSDictionary *variables = [engine.runtimeService variablesForProcessInstance:first error:&error];
+	XCTAssertEqualObjects([variables objectForKey:@"item"], @"tea");
+	XCTAssertEqualObjects([variables objectForKey:@"paidBy"], @"card");
+
+	/* Now none waits: the signal starts an instance, which the order
+	 * then reaches. */
+	XCTAssertTrue([engine.runtimeService signal:@"paid" variables:nil error:&error], @"%@", error);
+	XCTAssertEqual([[self instances:engine] count], (NSUInteger)3);
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"order" businessKey:nil correlationKeys:nil
+	                                            variables:nil error:&error], @"%@", error);
+	XCTAssertEqual([[self instances:engine] count], (NSUInteger)3, @"exactly one recipient: the waiting instance");
+	NSMutableSet *third = [[self instances:engine] mutableCopy];
+	[third minusSet:[NSSet setWithArray:[[engine.taskService tasksForAssignee:@"ann"] valueForKey:@"processInstanceId"]]];
+	XCTAssertEqual([third count], (NSUInteger)1);
+	XCTAssertEqualObjects([self active:[third anyObject] engine:engine], @[ @"start" ], @"waiting for the timer");
+}
+
+/* Started by the API, an instance passes a parallel multiple start as any. */
+- (void)testAParallelMultipleStartPassedWhenStartedByKey
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	[self deploy:[self multipleStart:YES] engine:engine];
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"orders" variables:nil
+	                                                           error:&error].processInstanceId;
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"handle" ]);
+}
+
 - (void)testReadsAndWritesMultipleEvents
 {
 	NSError *error = nil;
@@ -521,11 +620,29 @@
 		XCTAssertFalse(end.isParallelMultiple);
 		XCTAssertNil([each nodeWithId:@"wait#0"], @"the parts are not nodes");
 	}
+	NSString *starting = [xml stringByReplacingOccurrencesOfString:@"<bpmn:startEvent id=\"s\"/>"
+		withString:@"<bpmn:startEvent id=\"s\" parallelMultiple=\"true\"><bpmn:messageEventDefinition messageRef=\"M\"/>"
+		           @"<bpmn:signalEventDefinition signalRef=\"S\"/></bpmn:startEvent>"];
+	definition = [WFBpmnReader definitionFromXMLString:starting error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	for (WFProcessDefinition *each in @[ definition, again ]) {
+		WFEvent *start = [each startEvent];
+		XCTAssertEqualObjects(start.elementId, @"s", @"%@", written);
+		XCTAssertEqual(start.trigger, WFEventTriggerMultiple);
+		XCTAssertTrue(start.isParallelMultiple);
+		XCTAssertEqualObjects([[start.parts objectAtIndex:0] messageName], @"paid");
+		XCTAssertEqualObjects([[start.parts objectAtIndex:1] signalName], @"shipped");
+	}
 
 	NSDictionary *refused = @{
 		[xml stringByReplacingOccurrencesOfString:@"<bpmn:startEvent id=\"s\"/>"
-			withString:@"<bpmn:startEvent id=\"s\"><bpmn:messageEventDefinition messageRef=\"M\"/>"
-			           @"<bpmn:signalEventDefinition signalRef=\"S\"/></bpmn:startEvent>"]: @"multiple start events",
+			withString:@"<bpmn:startEvent id=\"s\" parallelMultiple=\"true\">"
+			           @"<bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition>"
+			           @"<bpmn:timerEventDefinition><bpmn:timeDuration>PT2H</bpmn:timeDuration></bpmn:timerEventDefinition>"
+			           @"</bpmn:startEvent>"]: @"one timer at most",
 		[xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"e\">"
 			withString:@"<bpmn:endEvent id=\"e\" parallelMultiple=\"true\">"]: @"parallel multiple is for a catch",
 		[xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent id=\"e\"><bpmn:messageEventDefinition messageRef=\"M\"/>"

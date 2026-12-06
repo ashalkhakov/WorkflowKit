@@ -1819,12 +1819,8 @@ WFIsExpressionText(NSString *text)
                 into:(WFDefinitionBuilder *)builder
              context:(WFBpmnReadContext *)context
 {
-	BOOL catching = [name isEqualToString:@"intermediateCatchEvent"] || [name isEqualToString:@"boundaryEvent"];
-	BOOL throwing = [name isEqualToString:@"intermediateThrowEvent"] || [name isEqualToString:@"endEvent"];
-	if (!catching && !throwing) {
-		[self fail:context error:WFBpmnError(@"%@: multiple start events are not supported", elementId)];
-		return NO;
-	}
+	BOOL catching = [name isEqualToString:@"intermediateCatchEvent"] || [name isEqualToString:@"boundaryEvent"]
+		|| [name isEqualToString:@"startEvent"];
 	NSArray *allowed = catching ? @[ @"messageEventDefinition", @"signalEventDefinition", @"timerEventDefinition" ]
 		: @[ @"messageEventDefinition", @"signalEventDefinition" ];
 	NSArray *definitions = [self eventDefinitionsOf:element];

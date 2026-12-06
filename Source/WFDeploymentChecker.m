@@ -60,12 +60,16 @@ WFDeploymentRefusals(WFProcessDefinition *definition, NSDictionary<NSString *, N
 		}
 	}
 	WFEvent *start = [definition startEvent];
-	if (start.trigger == WFEventTriggerTimer) {
+	/* A timer start event's timer, or each of a multiple one's. */
+	for (WFEvent *part in start.trigger == WFEventTriggerMultiple ? start.parts : (start != nil ? @[ start ] : @[])) {
+		if (part.trigger != WFEventTriggerTimer) {
+			continue;
+		}
 		/* Evaluated at deployment, where there are no variables. */
 		NSDate *due = nil;
 		NSString *repeat = nil;
 		NSError *timerError = nil;
-		if (!WFTimerSchedule(start.timer, @{}, [NSDate date], &due, &repeat, &timerError)) {
+		if (!WFTimerSchedule(part.timer, @{}, [NSDate date], &due, &repeat, &timerError)) {
 			[refusals addObject:WFDeploymentError(start.elementId, [NSString stringWithFormat:@"%@: %@", start.elementId,
 				[timerError localizedDescription]])];
 		}

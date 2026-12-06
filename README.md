@@ -120,7 +120,8 @@ Issues navigator shows, as you edit, everything the engine would refuse
 - **Gateways**: exclusive, parallel, inclusive, event-based and complex.
 - **Events**: timers (dates, durations, cycles), messages, signals,
   conditions, errors, escalations, compensation, cancel and terminate, as
-  start, intermediate, boundary and end events, interrupting or not.
+  start, intermediate, boundary and end events, interrupting or not; and
+  multiple and parallel multiple events of messages, signals and timers.
 - **Expressions**: FEEL, DMN's expression language, parsed into a tree.
   The engine also takes Camunda 8's `=` and a subset of Camunda 7's
   `${…}`.
@@ -147,8 +148,7 @@ The full list, construct by construct, is the
   reads its extensions, but it is a separate engine. It has no Java
   delegates, no scripts (JavaScript, Groovy), no JUEL beyond the
   compatibility subset, and no REST API compatible with Camunda's.
-- **Refused on import**: ad-hoc subprocesses, multiple
-  start events, data stores, message flows between pools (each pool's
+- **Refused on import**: ad-hoc subprocesses, data stores, message flows between pools (each pool's
   process is read on its own), tenants and CMMN. The reader names what it refuses rather than dropping
   it.
 - **DMN**: no `PRIORITY` or `OUTPUT ORDER`, business knowledge models or
