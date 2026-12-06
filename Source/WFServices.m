@@ -34,6 +34,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSString *businessKey;
 @property (nonatomic, readwrite, copy) NSString *definitionId;
 @property (nonatomic, readwrite, copy) NSString *definitionKey;
+@property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSString *superProcessInstanceId;
 @property (nonatomic, readwrite, getter=isEnded) BOOL ended;
 @property (nonatomic, readwrite, getter=isSuspended) BOOL suspended;
@@ -50,6 +51,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	instance.businessKey = root.businessKey;
 	instance.definitionId = root.definitionId;
 	instance.definitionKey = definition.processId;
+	instance.tenantId = root.tenantId;
 	instance.superProcessInstanceId = root.superProcessInstanceId;
 	instance.suspended = root.suspended;
 	instance.ended = ended;
@@ -65,6 +67,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	instance.businessKey = businessKey;
 	instance.definitionId = definition.definitionId;
 	instance.definitionKey = definition.processId;
+	instance.tenantId = definition.tenantId;
 	instance.ended = YES;
 	return instance;
 }
@@ -76,6 +79,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	instance.businessKey = history.businessKey;
 	instance.definitionId = history.definitionId;
 	instance.definitionKey = history.definitionKey;
+	instance.tenantId = history.tenantId;
 	instance.superProcessInstanceId = history.superProcessInstanceId;
 	instance.ended = history.endTime != nil;
 	return instance;
@@ -96,6 +100,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSString *assignee;
 @property (nonatomic, readwrite, copy) NSString *processInstanceId;
 @property (nonatomic, readwrite, copy) NSString *definitionId;
+@property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSDate *createdAt;
 @property (nonatomic, readwrite, copy) NSDate *dueDate;
 @property (nonatomic, readwrite) NSInteger priority;
@@ -116,6 +121,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	task.assignee = entity.assignee;
 	task.processInstanceId = entity.processInstanceId;
 	task.definitionId = entity.definitionId;
+	task.tenantId = entity.tenantId;
 	task.createdAt = entity.createdAt;
 	task.dueDate = entity.dueDate;
 	task.priority = entity.priority;
@@ -154,6 +160,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSString *businessKey;
 @property (nonatomic, readwrite, copy) NSString *definitionId;
 @property (nonatomic, readwrite, copy) NSString *definitionKey;
+@property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSDate *startTime;
 @property (nonatomic, readwrite, copy) NSDate *endTime;
 @property (nonatomic, readwrite, copy) NSString *state;
@@ -170,6 +177,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	instance.businessKey = entity.businessKey;
 	instance.definitionId = entity.definitionId;
 	instance.definitionKey = entity.definitionKey;
+	instance.tenantId = entity.tenantId;
 	instance.startTime = entity.startTime;
 	instance.endTime = entity.endTime;
 	instance.state = entity.state;
@@ -236,15 +244,46 @@ WFServiceError(WFErrorCode code, NSString *message)
                                        variables:(NSDictionary *)variables
                                            error:(NSError **)error
 {
+	return [self startByKey:key tenants:nil businessKey:businessKey variables:variables method:_cmd error:error];
+}
+
+- (WFProcessInstance *)startProcessInstanceByKey:(NSString *)key
+                                        tenantId:(NSString *)tenantId
+                                     businessKey:(NSString *)businessKey
+                                       variables:(NSDictionary *)variables
+                                           error:(NSError **)error
+{
+	return [self startByKey:key tenants:WFTenantSelection(tenantId) businessKey:businessKey variables:variables
+	                 method:_cmd error:error];
+}
+
+- (WFProcessInstance *)wf_startProcessInstanceByKey:(NSString *)key
+                                            tenants:(NSArray *)tenants
+                                        businessKey:(NSString *)businessKey
+                                          variables:(NSDictionary *)variables
+                                              error:(NSError **)error
+{
+	return [self startByKey:key tenants:tenants businessKey:businessKey variables:variables
+	                 method:@selector(startProcessInstanceByKey:tenantId:businessKey:variables:error:) error:error];
+}
+
+/* The span of its command is named for method. */
+- (WFProcessInstance *)startByKey:(NSString *)key
+                          tenants:(NSArray *)tenants
+                      businessKey:(NSString *)businessKey
+                        variables:(NSDictionary *)variables
+                           method:(SEL)method
+                            error:(NSError **)error
+{
 	WFProcessEngine *engine = _engine;
 	WFProcessDefinition *definition =
-		[engine.repositoryService latestDefinitionForKey:key error:error];
+		[engine.repositoryService wf_definitionForKey:key version:0 versionTag:nil tenants:tenants error:error];
 	if (definition == nil
 	    || ![WFCommandContext areStorableVariables:variables error:error]) {
 		return nil;
 	}
 	__block NSString *processInstanceId = nil;
-	BOOL ok = [engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
+	BOOL ok = [engine wf_runCommand:method of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
 		WFExecutionEntity *root = [command startProcessInstance:definition
 		                                            businessKey:businessKey
@@ -490,6 +529,16 @@ WFServiceError(WFErrorCode code, NSString *message)
 	if (target == nil) {
 		return nil;
 	}
+	/* An instance stays with its tenant. */
+	if (target.tenantId != source.tenantId && ![target.tenantId isEqualToString:source.tenantId]) {
+		if (error != NULL) {
+			*error = WFServiceError(WFErrorInvalidState, [NSString stringWithFormat:
+				@"%@ is %@'s and %@ is %@'s: instances do not move between tenants",
+				source.definitionId, source.tenantId ?: @"no tenant", target.definitionId,
+				target.tenantId ?: @"no tenant"]);
+		}
+		return nil;
+	}
 	NSDictionary *mappings = [command migrationFrom:source to:target mappings:plan.mappings
 	                                        mapEqual:plan.mapsEqualActivities];
 	return mappings != nil ? @[ source, target, mappings ] : nil;
@@ -634,11 +683,18 @@ WFServiceError(WFErrorCode code, NSString *message)
 
 - (id)valueOfDataStore:(NSString *)name error:(NSError **)error
 {
+	return [self valueOfDataStore:name tenantId:nil error:error];
+}
+
+- (id)valueOfDataStore:(NSString *)name tenantId:(NSString *)tenantId error:(NSError **)error
+{
 	__block id value = nil;
 	[_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
 		WFDataStoreEntity *store = [[command fetch:@"WFDataStore"
-		                                 predicate:[NSPredicate predicateWithFormat:@"name == %@", name ?: @""]
+		                                 predicate:[NSCompoundPredicate andPredicateWithSubpredicates:@[
+		                                     [NSPredicate predicateWithFormat:@"name == %@", name ?: @""],
+		                                     WFTenantPredicate(@"tenantId", WFTenantSelection(tenantId)) ]]
 		                                      sort:nil
 		                                     limit:1] lastObject];
 		value = store != nil ? ([store wf_value] ?: [NSNull null]) : nil;
@@ -692,13 +748,16 @@ WFServiceError(WFErrorCode code, NSString *message)
               businessKey:(NSString *)businessKey
           correlationKeys:(NSDictionary *)correlationKeys
         processInstanceId:(NSString *)processInstanceId
+                  tenants:(NSArray *)tenants
                   command:(WFCommandContext *)command
 {
 	NSMutableArray *recipients = [NSMutableArray array];
+	NSPredicate *named = [NSPredicate predicateWithFormat:@"eventType == %@ AND eventName == %@",
+		WFEventTypeMessage, messageName];
+	NSPredicate *tenant = WFTenantPredicate(@"tenantId", tenants);
 	NSArray *subscriptions = [command fetch:@"WFEventSubscription"
-	                              predicate:[NSPredicate predicateWithFormat:
-	                                  @"eventType == %@ AND eventName == %@",
-	                                  WFEventTypeMessage, messageName]
+	                              predicate:tenant != nil
+	                                  ? [NSCompoundPredicate andPredicateWithSubpredicates:@[ named, tenant ]] : named
 	                                   sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"createdAt"
 	                                                                           ascending:YES] ]
 	                                  limit:0];
@@ -757,6 +816,7 @@ WFServiceError(WFErrorCode code, NSString *message)
                        businessKey:(NSString *)businessKey
                    correlationKeys:(NSDictionary *)correlationKeys
                  processInstanceId:(NSString *)processInstanceId
+                           tenants:(NSArray *)tenants
                          variables:(NSDictionary *)variables
                         exactlyOne:(BOOL)exactlyOne
                              error:(NSError **)error
@@ -771,6 +831,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 		                             businessKey:businessKey
 		                         correlationKeys:correlationKeys
 		                       processInstanceId:processInstanceId
+		                                 tenants:tenants
 		                                 command:command];
 		if ([recipients count] == 0 || (exactlyOne && [recipients count] > 1)) {
 			if (commandError != NULL) {
@@ -816,6 +877,40 @@ WFServiceError(WFErrorCode code, NSString *message)
 	           businessKey:businessKey
 	       correlationKeys:correlationKeys
 	     processInstanceId:nil
+	               tenants:nil
+	             variables:variables
+	            exactlyOne:YES
+	                 error:error] != nil;
+}
+
+- (BOOL)correlateMessage:(NSString *)messageName
+                tenantId:(NSString *)tenantId
+             businessKey:(NSString *)businessKey
+         correlationKeys:(NSDictionary *)correlationKeys
+               variables:(NSDictionary *)variables
+                   error:(NSError **)error
+{
+	return [self correlate:messageName
+	           businessKey:businessKey
+	       correlationKeys:correlationKeys
+	     processInstanceId:nil
+	               tenants:WFTenantSelection(tenantId)
+	             variables:variables
+	            exactlyOne:YES
+	                 error:error] != nil;
+}
+
+- (BOOL)wf_correlateMessage:(NSString *)messageName
+                    tenants:(NSArray *)tenants
+                businessKey:(NSString *)businessKey
+                  variables:(NSDictionary *)variables
+                      error:(NSError **)error
+{
+	return [self correlate:messageName
+	           businessKey:businessKey
+	       correlationKeys:nil
+	     processInstanceId:nil
+	               tenants:tenants
 	             variables:variables
 	            exactlyOne:YES
 	                 error:error] != nil;
@@ -831,6 +926,24 @@ WFServiceError(WFErrorCode code, NSString *message)
 	           businessKey:businessKey
 	       correlationKeys:correlationKeys
 	     processInstanceId:nil
+	               tenants:nil
+	             variables:variables
+	            exactlyOne:NO
+	                 error:error];
+}
+
+- (NSArray<NSString *> *)correlateMessageToAll:(NSString *)messageName
+                                      tenantId:(NSString *)tenantId
+                                   businessKey:(NSString *)businessKey
+                               correlationKeys:(NSDictionary *)correlationKeys
+                                     variables:(NSDictionary *)variables
+                                         error:(NSError **)error
+{
+	return [self correlate:messageName
+	           businessKey:businessKey
+	       correlationKeys:correlationKeys
+	     processInstanceId:nil
+	               tenants:WFTenantSelection(tenantId)
 	             variables:variables
 	            exactlyOne:NO
 	                 error:error];
@@ -844,6 +957,22 @@ WFServiceError(WFErrorCode code, NSString *message)
 }
 
 - (BOOL)signal:(NSString *)signalName
+      tenantId:(NSString *)tenantId
+     variables:(NSDictionary *)variables
+         error:(NSError **)error
+{
+	if (![WFCommandContext areStorableVariables:variables error:error]) {
+		return NO;
+	}
+	return [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
+		(void)commandError;
+		[command broadcastSignal:signalName variables:variables processInstanceId:nil
+		                 tenants:WFTenantSelection(tenantId)];
+		return YES;
+	} error:error];
+}
+
+- (BOOL)signal:(NSString *)signalName
 processInstanceId:(NSString *)processInstanceId
      variables:(NSDictionary *)variables
          error:(NSError **)error
@@ -853,7 +982,7 @@ processInstanceId:(NSString *)processInstanceId
 	}
 	return [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
-		[command broadcastSignal:signalName variables:variables processInstanceId:processInstanceId];
+		[command broadcastSignal:signalName variables:variables processInstanceId:processInstanceId tenants:nil];
 		return YES;
 	} error:error];
 }
@@ -867,6 +996,7 @@ processInstanceId:(NSString *)processInstanceId
 	           businessKey:nil
 	       correlationKeys:nil
 	     processInstanceId:processInstanceId
+	               tenants:nil
 	             variables:variables
 	            exactlyOne:YES
 	                 error:error] != nil;
@@ -1656,6 +1786,17 @@ processInstanceId:(NSString *)processInstanceId
                                       error:(NSError **)error
 {
 	return [self evaluate:[_engine.repositoryService decisionForKey:key version:version error:error]
+	            variables:variables error:error];
+}
+
+- (WFDecisionResult *)evaluateDecisionByKey:(NSString *)key
+                                    version:(NSInteger)version
+                                   tenantId:(NSString *)tenantId
+                                  variables:(NSDictionary *)variables
+                                      error:(NSError **)error
+{
+	return [self evaluate:[_engine.repositoryService decisionForKey:key version:version tenantId:tenantId
+	                                                         error:error]
 	            variables:variables error:error];
 }
 

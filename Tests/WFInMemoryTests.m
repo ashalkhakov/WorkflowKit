@@ -145,6 +145,13 @@
 #include "WFAdHocTests.inc"
 @end
 
+@interface WFTenantInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFTenantInMemoryTests
+#include "WFTenantTests.inc"
+@end
+
 @interface WFTransactionInMemoryTests : WFInMemoryTestCase
 @end
 

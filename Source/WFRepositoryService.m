@@ -18,10 +18,52 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 	                       userInfo:@{ NSLocalizedDescriptionKey: message }];
 }
 
+NSArray *
+WFTenantSelection(NSString *tenantId)
+{
+	return @[ tenantId ?: (id)[NSNull null] ];
+}
+
+/*
+ * The one of the latest records, one per tenant, a lookup among the
+ * tenants picks: a tenant's own before a shared one, when tenants are
+ * named. Several tenants' are an error, as none is.
+ */
+static id
+WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error)
+{
+	if (tenants != nil && [records count] > 1) {
+		NSMutableArray *own = [NSMutableArray array];
+		for (id record in records) {
+			if ([(WFDefinitionRecord *)record tenantId] != nil) {
+				[own addObject:record];
+			}
+		}
+		records = own;
+	}
+	if ([records count] == 1) {
+		return [records firstObject];
+	}
+	if (error != NULL) {
+		/* "review tagged 1.0" is missing as "no version of review tagged 1.0". */
+		NSRange tagged = [what rangeOfString:@" tagged "];
+		*error = [records count] == 0
+			? WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:@"%@ is %@deployed%@",
+				tagged.location != NSNotFound ? [@"no version of " stringByAppendingString:what] : what,
+				tagged.location != NSNotFound ? @"" : @"not ",
+				[tenants count] == 1 && [tenants firstObject] != [NSNull null]
+					? [NSString stringWithFormat:@" for tenant %@", [tenants firstObject]] : @""])
+			: WFRepositoryError(WFErrorConflict, [NSString stringWithFormat:
+				@"%@ is deployed for several tenants: name the tenant", what]);
+	}
+	return nil;
+}
+
 @interface WFDeployment ()
 @property (nonatomic, readwrite, copy) NSString *deploymentId;
 @property (nonatomic, readwrite, copy) NSString *name;
 @property (nonatomic, readwrite, copy) NSDate *deployedAt;
+@property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSArray<WFProcessDefinition *> *definitions;
 @property (nonatomic, readwrite, copy) NSArray<WFDecisionDefinition *> *decisions;
 @end
@@ -182,7 +224,8 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 	WFDecisionDefinition *decision = [parsed wf_deployedCopyWithVersion:record.version
 	                                                        definitionId:record.definitionId
 	                                                        deploymentId:record.deploymentId
-	                                                        resourceName:record.resourceName];
+	                                                        resourceName:record.resourceName
+	                                                            tenantId:record.tenantId];
 	@synchronized (_decisions) {
 		[_decisions setObject:decision forKey:decision.definitionId];
 	}
@@ -215,38 +258,61 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 
 - (WFDecisionDefinition *)latestDecisionForKey:(NSString *)key error:(NSError **)error
 {
-	return [self decisionForKey:key version:0 error:error];
+	return [self wf_decisionForKey:key version:0 versionTag:nil tenants:nil error:error];
 }
 
 - (WFDecisionDefinition *)decisionForKey:(NSString *)key
                                  version:(NSInteger)version
                                    error:(NSError **)error
 {
-	WFDecisionRecord *record = [_store decisionRecordForKey:key version:version];
-	if (record == nil) {
-		if (error != NULL) {
-			*error = WFRepositoryError(WFErrorInvalidDefinition, version > 0
-				? [NSString stringWithFormat:@"decision %@ version %ld is not deployed", key, (long)version]
-				: [NSString stringWithFormat:@"decision %@ is not deployed", key]);
-		}
-		return nil;
-	}
-	return [self decisionForRecord:record error:error];
+	return [self wf_decisionForKey:key version:version versionTag:nil tenants:nil error:error];
 }
 
 - (WFDecisionDefinition *)decisionForKey:(NSString *)key
                               versionTag:(NSString *)versionTag
                                    error:(NSError **)error
 {
-	WFDecisionRecord *record = [_store decisionRecordForKey:key versionTag:versionTag];
-	if (record == nil) {
-		if (error != NULL) {
-			*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
-				@"no version of decision %@ tagged %@ is deployed", key, versionTag]);
-		}
-		return nil;
-	}
-	return [self decisionForRecord:record error:error];
+	return [self wf_decisionForKey:key version:0 versionTag:versionTag ?: @"" tenants:nil error:error];
+}
+
+- (WFDecisionDefinition *)latestDecisionForKey:(NSString *)key
+                                      tenantId:(NSString *)tenantId
+                                         error:(NSError **)error
+{
+	return [self wf_decisionForKey:key version:0 versionTag:nil tenants:WFTenantSelection(tenantId) error:error];
+}
+
+- (WFDecisionDefinition *)decisionForKey:(NSString *)key
+                                 version:(NSInteger)version
+                                tenantId:(NSString *)tenantId
+                                   error:(NSError **)error
+{
+	return [self wf_decisionForKey:key version:version versionTag:nil tenants:WFTenantSelection(tenantId)
+	                         error:error];
+}
+
+- (WFDecisionDefinition *)decisionForKey:(NSString *)key
+                              versionTag:(NSString *)versionTag
+                                tenantId:(NSString *)tenantId
+                                   error:(NSError **)error
+{
+	return [self wf_decisionForKey:key version:0 versionTag:versionTag ?: @"" tenants:WFTenantSelection(tenantId)
+	                         error:error];
+}
+
+- (WFDecisionDefinition *)wf_decisionForKey:(NSString *)key
+                                    version:(NSInteger)version
+                                 versionTag:(NSString *)versionTag
+                                    tenants:(NSArray *)tenants
+                                      error:(NSError **)error
+{
+	NSString *what = [NSString stringWithFormat:@"decision %@%@", key,
+		versionTag != nil ? [NSString stringWithFormat:@" tagged %@", versionTag]
+		: version > 0 ? [NSString stringWithFormat:@" version %ld", (long)version] : @""];
+	WFDecisionRecord *record = WFPickTenant([_store decisionRecordsForKey:key version:version
+	                                                           versionTag:versionTag tenants:tenants],
+	                                        tenants, what, error);
+	return record != nil ? [self decisionForRecord:record error:error] : nil;
 }
 
 - (WFDecisionDefinition *)decisionWithId:(NSString *)definitionId error:(NSError **)error
@@ -305,7 +371,8 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 		[parsed wf_deployedCopyWithVersion:record.version
 		                      definitionId:record.definitionId
 		                      deploymentId:record.deploymentId
-		                      resourceName:record.resourceName];
+		                      resourceName:record.resourceName
+		                          tenantId:record.tenantId];
 	[self cache:definition];
 	return definition;
 }
@@ -366,6 +433,7 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 	deployment.deploymentId = record.deploymentId;
 	deployment.name = record.name;
 	deployment.deployedAt = record.deployedAt;
+	deployment.tenantId = record.tenantId;
 	deployment.definitions = definitions;
 	deployment.decisions = decisions;
 	return deployment;
@@ -373,6 +441,15 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 
 - (WFDeployment *)deployResources:(NSDictionary<NSString *, NSData *> *)resources
                              name:(NSString *)name
+                 filterDuplicates:(BOOL)filterDuplicates
+                            error:(NSError **)error
+{
+	return [self deployResources:resources name:name tenantId:nil filterDuplicates:filterDuplicates error:error];
+}
+
+- (WFDeployment *)deployResources:(NSDictionary<NSString *, NSData *> *)resources
+                             name:(NSString *)name
+                         tenantId:(NSString *)tenantId
                  filterDuplicates:(BOOL)filterDuplicates
                             error:(NSError **)error
 {
@@ -384,7 +461,7 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 		return nil;
 	}
 	if (filterDuplicates) {
-		WFDeploymentRecord *previous = [_store latestDeploymentNamed:name];
+		WFDeploymentRecord *previous = [_store latestDeploymentNamed:name tenantId:tenantId];
 		if (previous != nil && [previous.resources isEqualToDictionary:resources]) {
 			return [self deploymentFromRecord:previous error:error];
 		}
@@ -422,6 +499,7 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 	deploymentRecord.deploymentId = [[NSUUID UUID] UUIDString];
 	deploymentRecord.name = name;
 	deploymentRecord.deployedAt = [NSDate date];
+	deploymentRecord.tenantId = tenantId;
 	deploymentRecord.resources = resources;
 	NSMutableArray *records = [NSMutableArray array];
 	for (NSArray *pair in parsed) {
@@ -534,6 +612,7 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 	deployment.deploymentId = deploymentRecord.deploymentId;
 	deployment.name = name;
 	deployment.deployedAt = deploymentRecord.deployedAt;
+	deployment.tenantId = tenantId;
 	deployment.definitions = definitions;
 	deployment.decisions = decisions;
 	return deployment;
@@ -568,39 +647,60 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 
 - (WFProcessDefinition *)latestDefinitionForKey:(NSString *)key error:(NSError **)error
 {
-	return [self definitionForKey:key version:0 error:error];
+	return [self wf_definitionForKey:key version:0 versionTag:nil tenants:nil error:error];
 }
 
 - (WFProcessDefinition *)definitionForKey:(NSString *)key
                                   version:(NSInteger)version
                                     error:(NSError **)error
 {
-	WFDefinitionRecord *record = [_store definitionRecordForKey:key version:version];
-	if (record == nil) {
-		if (error != NULL) {
-			*error = WFRepositoryError(WFErrorInvalidDefinition, version > 0
-				? [NSString stringWithFormat:@"%@ version %ld is not deployed",
-					key, (long)version]
-				: [NSString stringWithFormat:@"%@ is not deployed", key]);
-		}
-		return nil;
-	}
-	return [self definitionForRecord:record error:error];
+	return [self wf_definitionForKey:key version:version versionTag:nil tenants:nil error:error];
 }
 
 - (WFProcessDefinition *)definitionForKey:(NSString *)key
                                versionTag:(NSString *)versionTag
                                     error:(NSError **)error
 {
-	WFDefinitionRecord *record = [_store definitionRecordForKey:key versionTag:versionTag];
-	if (record == nil) {
-		if (error != NULL) {
-			*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
-				@"no version of %@ tagged %@ is deployed", key, versionTag]);
-		}
-		return nil;
-	}
-	return [self definitionForRecord:record error:error];
+	return [self wf_definitionForKey:key version:0 versionTag:versionTag ?: @"" tenants:nil error:error];
+}
+
+- (WFProcessDefinition *)latestDefinitionForKey:(NSString *)key
+                                       tenantId:(NSString *)tenantId
+                                          error:(NSError **)error
+{
+	return [self wf_definitionForKey:key version:0 versionTag:nil tenants:WFTenantSelection(tenantId) error:error];
+}
+
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                                  version:(NSInteger)version
+                                 tenantId:(NSString *)tenantId
+                                    error:(NSError **)error
+{
+	return [self wf_definitionForKey:key version:version versionTag:nil tenants:WFTenantSelection(tenantId)
+	                           error:error];
+}
+
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                               versionTag:(NSString *)versionTag
+                                 tenantId:(NSString *)tenantId
+                                    error:(NSError **)error
+{
+	return [self wf_definitionForKey:key version:0 versionTag:versionTag ?: @"" tenants:WFTenantSelection(tenantId)
+	                           error:error];
+}
+
+- (WFProcessDefinition *)wf_definitionForKey:(NSString *)key
+                                     version:(NSInteger)version
+                                  versionTag:(NSString *)versionTag
+                                     tenants:(NSArray *)tenants
+                                       error:(NSError **)error
+{
+	NSString *what = versionTag != nil ? [NSString stringWithFormat:@"%@ tagged %@", key, versionTag]
+		: version > 0 ? [NSString stringWithFormat:@"%@ version %ld", key, (long)version] : key;
+	WFDefinitionRecord *record = WFPickTenant([_store definitionRecordsForKey:key version:version
+	                                                               versionTag:versionTag tenants:tenants],
+	                                          tenants, what, error);
+	return record != nil ? [self definitionForRecord:record error:error] : nil;
 }
 
 - (WFProcessDefinition *)definitionWithId:(NSString *)definitionId error:(NSError **)error

@@ -191,6 +191,7 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 @property (nonatomic, readwrite, copy) NSString *definitionId;
 @property (nonatomic, readwrite, copy) NSString *deploymentId;
 @property (nonatomic, readwrite, copy) NSString *resourceName;
+@property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, strong) WFDecisionTable *table;
 @property (nonatomic, readwrite, strong) WFFeelExpression *literalExpression;
 @property (nonatomic, readwrite, copy) NSString *literalVariable;
@@ -212,6 +213,7 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
                                         definitionId:(NSString *)definitionId
                                         deploymentId:(NSString *)deploymentId
                                         resourceName:(NSString *)resourceName
+                                            tenantId:(NSString *)tenantId
 {
 	WFDecisionDefinition *copy = [[WFDecisionDefinition alloc] initEmpty];
 	copy.key = self.key;
@@ -227,6 +229,7 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 	copy.definitionId = definitionId;
 	copy.deploymentId = deploymentId;
 	copy.resourceName = resourceName;
+	copy.tenantId = tenantId;
 	return copy;
 }
 

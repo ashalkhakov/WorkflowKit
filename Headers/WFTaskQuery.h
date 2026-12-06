@@ -45,6 +45,9 @@ typedef NS_ENUM(NSInteger, WFTaskOrder) {
 - (instancetype)processDefinitionKey:(NSString *)key;
 /* The user task's id in the BPMN. */
 - (instancetype)taskDefinitionKey:(NSString *)key;
+/* Of instances of one of the tenants; NSNull among them for instances of
+ * no tenant. */
+- (instancetype)tenantIdIn:(NSArray *)tenants;
 - (instancetype)nameLike:(NSString *)pattern;
 
 - (instancetype)assignee:(NSString *)userId;

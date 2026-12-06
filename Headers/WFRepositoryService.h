@@ -8,6 +8,8 @@
 @property (nonatomic, readonly, copy) NSString *deploymentId;
 @property (nonatomic, readonly, copy) NSString *name;
 @property (nonatomic, readonly, copy) NSDate *deployedAt;
+/* The tenant it was deployed for; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
 @property (nonatomic, readonly, copy) NSArray<WFProcessDefinition *> *definitions;
 @property (nonatomic, readonly, copy) NSArray<WFDecisionDefinition *> *decisions;
 @end
@@ -25,6 +27,14 @@
  *
  * Definitions are read back from the stored BPMN when first needed, so an
  * engine opened on an existing store needs nothing deployed again.
+ *
+ * A deployment may be for a tenant. Its definitions and decisions are the
+ * tenant's, versioned apart from other tenants' of the same key, and so
+ * are the instances started from them and everything those make. One for
+ * no tenant is shared by every tenant. The methods that name no tenant
+ * look among every tenant's: a key two tenants deploy is an error there,
+ * and the methods that take a tenant id (nil: no tenant) pick between
+ * them.
  */
 @interface WFRepositoryService : NSObject
 
@@ -36,6 +46,13 @@
  * that deployment is answered instead. */
 - (WFDeployment *)deployResources:(NSDictionary<NSString *, NSData *> *)resources
                              name:(NSString *)name
+                 filterDuplicates:(BOOL)filterDuplicates
+                            error:(NSError **)error;
+/* For the tenant; nil for none. Duplicates are those of the tenant's
+ * latest deployment of the name. */
+- (WFDeployment *)deployResources:(NSDictionary<NSString *, NSData *> *)resources
+                             name:(NSString *)name
+                         tenantId:(NSString *)tenantId
                  filterDuplicates:(BOOL)filterDuplicates
                             error:(NSError **)error;
 
@@ -55,6 +72,18 @@
                                versionTag:(NSString *)versionTag
                                     error:(NSError **)error;
 - (WFProcessDefinition *)definitionWithId:(NSString *)definitionId error:(NSError **)error;
+/* The same, among the tenant's definitions; nil, those of no tenant. */
+- (WFProcessDefinition *)latestDefinitionForKey:(NSString *)key
+                                       tenantId:(NSString *)tenantId
+                                          error:(NSError **)error;
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                                  version:(NSInteger)version
+                                 tenantId:(NSString *)tenantId
+                                    error:(NSError **)error;
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                               versionTag:(NSString *)versionTag
+                                 tenantId:(NSString *)tenantId
+                                    error:(NSError **)error;
 
 - (WFDecisionDefinition *)latestDecisionForKey:(NSString *)key error:(NSError **)error;
 /* version 0 means the latest. */
@@ -70,6 +99,18 @@
                               versionTag:(NSString *)versionTag
                                    error:(NSError **)error;
 - (WFDecisionDefinition *)decisionWithId:(NSString *)definitionId error:(NSError **)error;
+/* The same, among the tenant's decisions; nil, those of no tenant. */
+- (WFDecisionDefinition *)latestDecisionForKey:(NSString *)key
+                                      tenantId:(NSString *)tenantId
+                                         error:(NSError **)error;
+- (WFDecisionDefinition *)decisionForKey:(NSString *)key
+                                 version:(NSInteger)version
+                                tenantId:(NSString *)tenantId
+                                   error:(NSError **)error;
+- (WFDecisionDefinition *)decisionForKey:(NSString *)key
+                              versionTag:(NSString *)versionTag
+                                tenantId:(NSString *)tenantId
+                                   error:(NSError **)error;
 
 /* A suspended definition starts no instances -- by the API, a message, a
  * signal, its timer or a call activity. With includeInstances its running

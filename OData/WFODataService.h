@@ -35,15 +35,15 @@
  * the XHTML+XForms text (none for a form key the application resolves);
  * a definition's are ProcessDefinitions(id)/Forms, the start event's
  * IsStartForm. The instance a form opens with, as its handler gives it,
- * is Tasks(id)/WorkflowKit.FormInstance() or StartFormInstance(Key), XML
+ * is Tasks(id)/WorkflowKit.FormInstance() or StartFormInstance(Key, TenantId), XML
  * text; submitting one hands it to the handler (WFFormHandler), whose
  * variables complete the task or start the process.
  *
  * The service reads the store and never writes it: every change is an
  * action that calls the engine.
  *
- *   StartProcessInstance(Key, BusinessKey, Variables)
- *   CorrelateMessage(Name, BusinessKey, ProcessInstanceId, Variables)
+ *   StartProcessInstance(Key, BusinessKey, Variables, TenantId)
+ *   CorrelateMessage(Name, BusinessKey, ProcessInstanceId, Variables, TenantId)
  *   Tasks(id)/WorkflowKit.Complete(Variables), .Claim(UserId),
  *       .Unclaim, .Assign(UserId)
  *   ProcessInstances(id)/WorkflowKit.Suspend, .Activate, .Cancel(Reason),
@@ -54,7 +54,8 @@
  *       activity instance, whose EnabledActivities(ActivityInstanceId)
  *       say what can start
  *   Tasks(id)/WorkflowKit.SubmitForm(Instance)
- *   SubmitStartForm(Key, BusinessKey, Instance)
+ *   SubmitStartForm(Key, BusinessKey, Instance, TenantId)
+ *   Deploy(Name, Resources, TenantId)
  *
  * External tasks are worked through it as through WFExternalTaskService,
  * by workers anywhere:
@@ -62,7 +63,7 @@
  *   FetchAndLock(WorkerId, MaxTasks, Topics)
  *       Topics a JSON object of topic to lock duration in seconds; the
  *       tasks locked, a JSON array: each task's ExternalTaskId, Topic,
- *       ProcessInstanceId, ProcessDefinitionId, BusinessKey, ActivityId,
+ *       ProcessInstanceId, ProcessDefinitionId, TenantId, BusinessKey, ActivityId,
  *       Retries, ErrorMessage, Priority, LockExpiration and Variables,
  *       those visible at the task (a date as ISO 8601 text, bytes as
  *       base64)
@@ -100,6 +101,17 @@
  * and a scope of the principal's lifts each limit, for whoever operates
  * the engine: WFODataScopeReadAllTasks, WFODataScopeAssignTasks,
  * WFODataScopeReadAllDefinitions, WFODataScopeStartAny.
+ *
+ * Every row has the TenantId of its deployment (WFRepositoryService.h);
+ * null for none. A principal with a tenants claim works for those tenants
+ * alone: it sees their rows and those of no tenant in every set, acts on
+ * those alone, fetches their external tasks, and names one of them, or
+ * none, as an action's TenantId (another is answered 403). Naming none, a
+ * key is looked up among its tenants' and the shared definitions, its own
+ * picked first; Deploy deploys for its only tenant, and needs TenantId
+ * when it has several. A principal without the claim is not limited: a
+ * TenantId it names is looked in alone, and naming none, a key any one
+ * tenant deployed is found.
  *
  * What a caller may do at all is the scopes its identity provider grants
  * it, each naming what it allows, as $metadata says (Capabilities
@@ -141,5 +153,11 @@ WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeStartAny;            /* Pro
 + (ODataService *)serviceForEngine:(WFProcessEngine *)engine
                        serviceRoot:(NSURL *)serviceRoot
                        groupsClaim:(NSString *)groupsClaim;
+/* The same, a principal's tenants in the claim of this name ("tenants"
+ * in the others). */
++ (ODataService *)serviceForEngine:(WFProcessEngine *)engine
+                       serviceRoot:(NSURL *)serviceRoot
+                       groupsClaim:(NSString *)groupsClaim
+                      tenantsClaim:(NSString *)tenantsClaim;
 
 @end

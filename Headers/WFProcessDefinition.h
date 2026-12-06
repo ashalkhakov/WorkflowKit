@@ -14,6 +14,8 @@
 @property (nonatomic, readonly, copy) NSString *definitionId;
 @property (nonatomic, readonly, copy) NSString *deploymentId;
 @property (nonatomic, readonly, copy) NSString *resourceName;
+/* Its deployment's tenant; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
 /* camunda:taskPriority on the process: the external tasks' priority where
  * a task sets none. nil when not set; 0 then. */
 @property (nonatomic, readonly, strong) NSNumber *defaultTaskPriority;
@@ -224,6 +226,13 @@
 - (instancetype)setVersionTag:(NSString *)versionTag forElement:(NSString *)elementId;
 - (instancetype)addInput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
 - (instancetype)addOutput:(WFVariableMapping *)mapping forElement:(NSString *)elementId;
+/* The tenant a call activity's process, or a business rule task's
+ * decision, is looked up in: the literal tenant id, or the expression's
+ * value, a tenant id or null for none. Both nil: the calling process's
+ * tenant, then the shared definitions. */
+- (instancetype)setTenantId:(NSString *)tenantId
+                 expression:(WFFeelExpression *)expression
+                 forElement:(NSString *)elementId;
 /* A WFVariableMappingDelegate for the call activity (WFDelegation.h). */
 - (instancetype)setVariableMapping:(WFDelegateReference *)delegate forElement:(NSString *)elementId;
 /* An event subprocess: inner's start event is its trigger. It takes no

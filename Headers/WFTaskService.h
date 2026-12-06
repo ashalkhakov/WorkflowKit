@@ -10,6 +10,8 @@
 @property (nonatomic, readonly, copy) NSString *assignee;
 @property (nonatomic, readonly, copy) NSString *processInstanceId;
 @property (nonatomic, readonly, copy) NSString *definitionId;
+/* The tenant of its definition; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
 @property (nonatomic, readonly, copy) NSDate *createdAt;
 @property (nonatomic, readonly, copy) NSDate *dueDate;
 @property (nonatomic, readonly, copy) NSDate *followUpDate;

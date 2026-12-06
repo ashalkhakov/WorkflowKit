@@ -4,12 +4,19 @@
 @class NSManagedObjectContext;
 @class NSPersistentStoreCoordinator;
 @class WFFormDefinition;
+@class NSPredicate;
+
+/* Rows whose tenant, at keyPath, is one of tenants: tenant ids, NSNull
+ * among them for rows of no tenant. nil tenants: nil, every row. */
+WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *tenants);
 
 /* A deployment: a named set of BPMN and DMN resources. */
 @interface WFDeploymentRecord : NSObject
 @property (nonatomic, copy) NSString *deploymentId;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSDate *deployedAt;
+/* The tenant it was deployed for; nil for none, shared by every tenant. */
+@property (nonatomic, copy) NSString *tenantId;
 /* Resource name to bytes. */
 @property (nonatomic, copy) NSDictionary<NSString *, NSData *> *resources;
 @end
@@ -24,6 +31,8 @@
 @property (nonatomic, copy) NSString *versionTag;
 @property (nonatomic, copy) NSString *deploymentId;
 @property (nonatomic, copy) NSString *resourceName;
+/* Its deployment's. */
+@property (nonatomic, copy) NSString *tenantId;
 @property (nonatomic) BOOL suspended;
 /* The messages its start event starts this definition on: a message start
  * event's, or each of a multiple one's. */
@@ -72,6 +81,7 @@
 @property (nonatomic, copy) NSString *versionTag;
 @property (nonatomic, copy) NSString *deploymentId;
 @property (nonatomic, copy) NSString *resourceName;
+@property (nonatomic, copy) NSString *tenantId;
 @end
 
 @interface WFStore : NSObject
@@ -107,31 +117,40 @@
 - (NSManagedObjectContext *)newCommandContext;
 
 /* Stores a deployment, its resources and its definitions in one save.
- * Each definition gets the next version of its key and a fresh id; the
- * records answered carry them. A definition with a message start event
- * gets a start subscription for it, replacing the previous version's; a
- * message name another process key already starts on is an error. A timer
- * start event gets a job, replacing the previous version's. Decisions
- * are versioned per decision key as definitions are; their records are
- * given their version and id in place. */
+ * Each definition gets the next version of its key, counted per key and
+ * the deployment's tenant, and a fresh id; the records answered carry
+ * them. A definition with a message start event gets a start subscription
+ * for it, replacing the previous version's; a message name another process
+ * key of the tenant already starts on is an error. A timer start event
+ * gets a job, replacing the previous version's. Decisions are versioned
+ * per decision key and tenant as definitions are; their records are given
+ * their version and id in place. */
 - (NSArray<WFDefinitionRecord *> *)insertDeployment:(WFDeploymentRecord *)deployment
                                         definitions:(NSArray<WFDefinitionRecord *> *)definitions
                                           decisions:(NSArray<WFDecisionRecord *> *)decisions
                                               error:(NSError **)error;
-/* The most recent deployment of that name, resources included. */
-- (WFDeploymentRecord *)latestDeploymentNamed:(NSString *)name;
+/* The most recent deployment of that name for the tenant (nil: for none),
+ * resources included. */
+- (WFDeploymentRecord *)latestDeploymentNamed:(NSString *)name tenantId:(NSString *)tenantId;
 - (WFDeploymentRecord *)deploymentWithId:(NSString *)deploymentId;
 - (NSArray<WFDefinitionRecord *> *)definitionRecordsInDeployment:(NSString *)deploymentId;
-/* version 0 means the latest. */
-- (WFDefinitionRecord *)definitionRecordForKey:(NSString *)key version:(NSInteger)version;
-/* The latest version of the key carrying the tag. */
-- (WFDefinitionRecord *)definitionRecordForKey:(NSString *)key versionTag:(NSString *)versionTag;
+/*
+ * The latest version of the key -- version 0 any, else that one; a
+ * versionTag nil any, else carrying it -- of each tenant selected that
+ * has one. tenants nil selects every tenant; else it lists tenant ids,
+ * NSNull standing for the definitions deployed for none.
+ */
+- (NSArray<WFDefinitionRecord *> *)definitionRecordsForKey:(NSString *)key
+                                                   version:(NSInteger)version
+                                                versionTag:(NSString *)versionTag
+                                                   tenants:(NSArray *)tenants;
 - (WFDefinitionRecord *)definitionRecordWithId:(NSString *)definitionId;
 - (NSArray<WFDecisionRecord *> *)decisionRecordsInDeployment:(NSString *)deploymentId;
-/* version 0 means the latest. */
-- (WFDecisionRecord *)decisionRecordForKey:(NSString *)key version:(NSInteger)version;
-/* The latest version of the key carrying the tag. */
-- (WFDecisionRecord *)decisionRecordForKey:(NSString *)key versionTag:(NSString *)versionTag;
+/* The same for decisions. */
+- (NSArray<WFDecisionRecord *> *)decisionRecordsForKey:(NSString *)key
+                                               version:(NSInteger)version
+                                            versionTag:(NSString *)versionTag
+                                               tenants:(NSArray *)tenants;
 - (WFDecisionRecord *)decisionRecordWithId:(NSString *)definitionId;
 
 @end

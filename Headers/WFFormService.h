@@ -71,6 +71,8 @@
 - (WFFormData *)formDataForTask:(NSString *)taskId error:(NSError **)error;
 /* The start form of the latest version of the process. */
 - (WFFormData *)startFormDataForKey:(NSString *)definitionKey error:(NSError **)error;
+/* The tenant's latest; nil, the latest of no tenant. */
+- (WFFormData *)startFormDataForKey:(NSString *)definitionKey tenantId:(NSString *)tenantId error:(NSError **)error;
 
 /* The handler's variables complete the task. NO, with its error, when it
  * refuses the instance, or with WFErrorHandler when the form has none;
@@ -79,6 +81,12 @@
 /* The handler's variables start the latest version of the process, under
  * the business key given, else the one the handler sets. */
 - (WFProcessInstance *)submitStartFormForKey:(NSString *)definitionKey
+                                 businessKey:(NSString *)businessKey
+                                    instance:(NSXMLDocument *)instance
+                                       error:(NSError **)error;
+/* The tenant's latest; nil, the latest of no tenant. */
+- (WFProcessInstance *)submitStartFormForKey:(NSString *)definitionKey
+                                    tenantId:(NSString *)tenantId
                                  businessKey:(NSString *)businessKey
                                     instance:(NSXMLDocument *)instance
                                        error:(NSError **)error;

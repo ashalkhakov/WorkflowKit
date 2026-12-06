@@ -1,6 +1,7 @@
 #import "WFTaskQuery+Internal.h"
 #import "WFEntities.h"
 #import "WFIdentity+Internal.h"
+#import "WFStore.h"
 
 static NSError *
 WFQueryError(NSString *message)
@@ -224,6 +225,11 @@ WFVariablePredicate(NSString *variablesKeyPath, NSString *name, WFQueryOperator 
 	}
 	_definitionKey = [key copy];
 	return self;
+}
+
+- (instancetype)tenantIdIn:(NSArray *)tenants
+{
+	return [self where:WFTenantPredicate(@"tenantId", tenants ?: @[])];
 }
 
 - (instancetype)taskDefinitionKey:(NSString *)key

@@ -325,6 +325,10 @@ WFRefuses(WFDelegateExecution *execution, NSError **error)
 	if ([department length] > 0) {
 		[claims setObject:department forKey:@"department"];
 	}
+	NSString *tenants = [request valueForHeader:@"X-Tenants"];
+	if (tenants != nil) {
+		[claims setObject:[tenants length] > 0 ? [tenants componentsSeparatedByString:@","] : @[] forKey:@"tenants"];
+	}
 	[claims setObject:[request valueForHeader:@"X-Scopes"] ?: @"" forKey:@"scope"];
 	[reply finishWithPrincipal:[[HSPrincipal alloc] initWithSubject:user claims:claims]];
 }

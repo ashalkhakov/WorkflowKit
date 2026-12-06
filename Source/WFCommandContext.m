@@ -406,6 +406,27 @@ WFGone(NSManagedObject *object)
 	                                     inManagedObjectContext:_context];
 }
 
+/* The tenant of a process instance, running or in history. */
+- (NSString *)tenantOfInstance:(NSString *)processInstanceId
+{
+	if (processInstanceId == nil) {
+		return nil;
+	}
+	WFExecutionEntity *root = [[self fetch:WFExecutionName
+	                             predicate:[NSPredicate predicateWithFormat:@"executionId == %@", processInstanceId]
+	                                  sort:nil
+	                                 limit:1] lastObject];
+	if (root != nil) {
+		return root.tenantId;
+	}
+	WFHistoricProcessInstanceEntity *history = [[self fetch:WFHistoricInstanceName
+	                                              predicate:[NSPredicate predicateWithFormat:@"processInstanceId == %@",
+	                                                  processInstanceId]
+	                                                   sort:nil
+	                                                  limit:1] lastObject];
+	return history.tenantId;
+}
+
 - (void)remove:(NSManagedObject *)object
 {
 	[_context deleteObject:object];
@@ -448,6 +469,7 @@ WFGone(NSManagedObject *object)
 	child.executionId = [WFCommandContext newId];
 	child.processInstanceId = parent.processInstanceId;
 	child.definitionId = parent.definitionId;
+	child.tenantId = parent.tenantId;
 	child.isConcurrent = concurrent;
 	child.isScope = !concurrent;
 	child.isActive = YES;
@@ -520,6 +542,7 @@ WFGone(NSManagedObject *object)
 	root.executionId = [WFCommandContext newId];
 	root.processInstanceId = root.executionId;
 	root.definitionId = definition.definitionId;
+	root.tenantId = definition.tenantId;
 	root.businessKey = businessKey;
 	root.isScope = YES;
 	root.isActive = YES;
@@ -536,6 +559,7 @@ WFGone(NSManagedObject *object)
 	history.businessKey = businessKey;
 	history.definitionId = definition.definitionId;
 	history.definitionKey = definition.processId;
+	history.tenantId = definition.tenantId;
 	history.startTime = [NSDate date];
 	history.state = WFHistoricStateActive;
 	history.superProcessInstanceId = root.superProcessInstanceId;
@@ -837,7 +861,8 @@ WFGone(NSManagedObject *object)
 		if (part.trigger == WFEventTriggerMessage) {
 			[self throwMessage:part payload:inputs ?: [self visibleVariables:execution] execution:execution];
 		} else if (part.trigger == WFEventTriggerSignal) {
-			[self broadcastSignal:part.signalName variables:inputs processInstanceId:nil];
+			[self broadcastSignal:part.signalName variables:inputs processInstanceId:nil
+			              tenants:[self tenantsReachedFrom:execution]];
 		}
 	}
 }
@@ -1312,6 +1337,7 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	subscription.eventName = eventName;
 	subscription.activityId = activityId;
 	subscription.processInstanceId = execution.processInstanceId;
+	subscription.tenantId = execution.tenantId;
 	subscription.createdAt = [NSDate date];
 	subscription.sequence = [self.engine wf_nextSequence];
 	subscription.execution = execution;
@@ -1371,6 +1397,7 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	job.jobType = type;
 	job.activityId = node.elementId;
 	job.processInstanceId = execution.processInstanceId;
+	job.tenantId = execution.tenantId;
 	job.dueDate = due;
 	job.createdAt = [NSDate date];
 	job.retries = (int32_t)attempts;
@@ -1507,6 +1534,7 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	job.jobType = WFJobTypeTimerStart;
 	job.activityId = start.elementId;
 	job.definitionId = definition.definitionId;
+	job.tenantId = definition.tenantId;
 	job.dueDate = due;
 	job.createdAt = [NSDate date];
 	job.retries = (int32_t)attempts;
@@ -1534,6 +1562,7 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	incident.message = message;
 	incident.activityId = activityId;
 	incident.processInstanceId = processInstanceId;
+	incident.tenantId = execution != nil ? execution.tenantId : [self tenantOfInstance:processInstanceId];
 	incident.createdAt = [NSDate date];
 	incident.execution = execution;
 	if ([self records:WFHistoryLevelFull]) {
@@ -1544,6 +1573,7 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 		row.message = message;
 		row.activityId = activityId;
 		row.processInstanceId = processInstanceId;
+		row.tenantId = incident.tenantId;
 		row.createdAt = incident.createdAt;
 		row.state = WFIncidentStateOpen;
 	}
@@ -2407,6 +2437,35 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	return nil;
 }
 
+/* The tenants a call activity's process or a business rule task's
+ * decision is looked up among: the one the attribute names, literally or
+ * as an expression's value (null: none); without one, the path's own and
+ * then the shared ones. nil, with the command failed, when the value is
+ * no tenant id. */
+- (NSArray *)tenantsFrom:(NSString *)literal
+              expression:(WFFeelExpression *)expression
+                      of:(NSString *)activityId
+               execution:(WFExecutionEntity *)execution
+{
+	if (literal != nil) {
+		return WFTenantSelection(literal);
+	}
+	if (expression == nil) {
+		NSString *own = execution.tenantId;
+		return own != nil ? @[ own, [NSNull null] ] : WFTenantSelection(nil);
+	}
+	id value = [expression valueWithVariables:[self visibleVariables:execution]];
+	if (value == nil || value == [NSNull null]) {
+		return WFTenantSelection(nil);
+	}
+	if ([value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0) {
+		return WFTenantSelection(value);
+	}
+	[self fail:WFCommandError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+		@"%@: %@ is %@, not a tenant id", activityId, [expression expressionString], value])];
+	return nil;
+}
+
 /* The version of the called process the activity's binding picks. */
 - (WFProcessDefinition *)calledDefinition:(WFCallActivity *)call
                                 execution:(WFExecutionEntity *)execution
@@ -2414,20 +2473,25 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	WFRepositoryService *repository = self.engine.repositoryService;
 	NSString *key = [self keyFrom:call.calledElement expression:call.calledElementExpression
 	                           of:call.elementId what:@"process" execution:execution];
-	if (key == nil) {
+	NSArray *tenants = key != nil ? [self tenantsFrom:call.calledElementTenantId
+	                                       expression:call.calledElementTenantIdExpression
+	                                               of:call.elementId execution:execution] : nil;
+	if (tenants == nil) {
 		return nil;
 	}
 	NSError *error = nil;
 	WFProcessDefinition *called = nil;
 	switch (call.binding) {
 	case WFCalledElementBindingVersionTag:
-		called = [repository definitionForKey:key versionTag:call.calledElementVersionTag error:&error];
+		called = [repository wf_definitionForKey:key version:0 versionTag:call.calledElementVersionTag ?: @""
+		                                 tenants:tenants error:&error];
 		break;
 	case WFCalledElementBindingLatest:
-		called = [repository latestDefinitionForKey:key error:&error];
+		called = [repository wf_definitionForKey:key version:0 versionTag:nil tenants:tenants error:&error];
 		break;
 	case WFCalledElementBindingVersion:
-		called = [repository definitionForKey:key version:call.calledElementVersion error:&error];
+		called = [repository wf_definitionForKey:key version:call.calledElementVersion versionTag:nil
+		                                 tenants:tenants error:&error];
 		break;
 	case WFCalledElementBindingDeployment: {
 		WFProcessDefinition *caller = [self definitionForExecution:execution];
@@ -2870,7 +2934,8 @@ static NSString * const WFLoopCounter = @"loopCounter";
 			payload = inputs;
 		}
 		if (event.trigger == WFEventTriggerSignal) {
-			[self broadcastSignal:event.signalName variables:payload processInstanceId:nil];
+			[self broadcastSignal:event.signalName variables:payload processInstanceId:nil
+			              tenants:[self tenantsReachedFrom:body]];
 		} else if (event.trigger == WFEventTriggerMessage) {
 			[self throwMessage:event payload:payload execution:body];
 		} else if (event.trigger == WFEventTriggerEscalation) {
@@ -3953,16 +4018,25 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 
 #pragma mark - Signals and terminate
 
+- (NSArray *)tenantsReachedFrom:(WFExecutionEntity *)execution
+{
+	NSString *tenantId = execution.tenantId;
+	return tenantId != nil ? @[ tenantId, [NSNull null] ] : nil;
+}
+
 - (NSUInteger)broadcastSignal:(NSString *)signalName
                     variables:(NSDictionary *)variables
             processInstanceId:(NSString *)processInstanceId
+                      tenants:(NSArray *)tenants
 {
 	/* Everyone waiting now, as the signal is thrown: a path that comes to
 	 * wait for the same signal while it is delivered does not get it. */
+	NSPredicate *named = [NSPredicate predicateWithFormat:@"eventType == %@ AND eventName == %@",
+		WFEventTypeSignal, signalName];
+	NSPredicate *tenant = WFTenantPredicate(@"tenantId", tenants);
 	NSArray *subscriptions = [self fetch:WFSubscriptionName
-	                           predicate:[NSPredicate predicateWithFormat:
-	                               @"eventType == %@ AND eventName == %@",
-	                               WFEventTypeSignal, signalName]
+	                           predicate:tenant != nil
+	                               ? [NSCompoundPredicate andPredicateWithSubpredicates:@[ named, tenant ]] : named
 	                                sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"createdAt"
 	                                                                        ascending:YES] ]
 	                               limit:0];
@@ -4216,16 +4290,21 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 
 #pragma mark - Data stores
 
-/* The data store of that name, made when first used. */
-- (WFDataStoreEntity *)dataStoreNamed:(NSString *)name
+/* The data store of that name of the execution's tenant, made when first
+ * used. */
+- (WFDataStoreEntity *)dataStoreNamed:(NSString *)name of:(WFExecutionEntity *)execution
 {
+	NSString *tenantId = execution.tenantId;
 	WFDataStoreEntity *store = [[self fetch:WFDataStoreName
-	                              predicate:[NSPredicate predicateWithFormat:@"name == %@", name]
+	                              predicate:[NSCompoundPredicate andPredicateWithSubpredicates:@[
+	                                  [NSPredicate predicateWithFormat:@"name == %@", name],
+	                                  WFTenantPredicate(@"tenantId", WFTenantSelection(tenantId)) ]]
 	                                   sort:nil
 	                                  limit:1] lastObject];
 	if (store == nil) {
 		store = [self insert:WFDataStoreName];
 		store.name = name;
+		store.tenantId = tenantId;
 		[store wf_setValue:[NSNull null]];
 	}
 	return store;
@@ -4241,7 +4320,7 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 	}
 	NSMutableDictionary *variables = [visible mutableCopy];
 	for (NSString *name in node.dataStores) {
-		[variables setObject:[[self dataStoreNamed:name] wf_value] ?: [NSNull null] forKey:name];
+		[variables setObject:[[self dataStoreNamed:name of:execution] wf_value] ?: [NSNull null] forKey:name];
 	}
 	return variables;
 }
@@ -4257,7 +4336,7 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 			continue;
 		}
 		[variables removeObjectForKey:name];
-		WFDataStoreEntity *store = [self dataStoreNamed:name];
+		WFDataStoreEntity *store = [self dataStoreNamed:name of:execution];
 		if (![store wf_setValue:value]) {
 			[self fail:WFCommandError(WFErrorInvalidState, [NSString stringWithFormat:
 				@"%@: data store %@ cannot hold %@", node.elementId, name, value])];
@@ -4460,6 +4539,7 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 		row.assignee = task.assignee;
 		row.processInstanceId = execution.processInstanceId;
 		row.definitionId = execution.definitionId;
+		row.tenantId = execution.tenantId;
 		row.activityInstanceId = execution.activityInstanceId;
 		row.createdAt = [NSDate date];
 		row.priority = 50;
@@ -4495,6 +4575,7 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 	row.activityId = task.elementId;
 	row.activityInstanceId = execution.activityInstanceId;
 	row.processInstanceId = execution.processInstanceId;
+	row.tenantId = execution.tenantId;
 	row.createdAt = [NSDate date];
 	row.execution = execution;
 	/* The task's own priority, else the process's, else 0. */
@@ -4560,6 +4641,7 @@ WFJSONValue(id value)
 		row.decisionDefinitionId = decision.definitionId;
 		row.decisionKey = decision.key;
 		row.processInstanceId = execution.processInstanceId;
+		row.tenantId = decision.tenantId;
 		row.activityId = execution.activityId;
 		row.activityInstanceId = execution.activityInstanceId;
 		row.evaluationTime = [NSDate date];
@@ -4575,7 +4657,10 @@ WFJSONValue(id value)
 {
 	NSString *key = [self keyFrom:task.decisionRef expression:task.decisionRefExpression
 	                           of:task.elementId what:@"decision" execution:execution];
-	if (key == nil) {
+	NSArray *tenants = key != nil ? [self tenantsFrom:task.decisionRefTenantId
+	                                       expression:task.decisionRefTenantIdExpression
+	                                               of:task.elementId execution:execution] : nil;
+	if (tenants == nil) {
 		return nil;
 	}
 	NSError *error = nil;
@@ -4583,7 +4668,7 @@ WFJSONValue(id value)
 	WFDecisionDefinition *decision = nil;
 	switch (task.decisionBinding) {
 	case WFCalledElementBindingLatest:
-		decision = [repository latestDecisionForKey:key error:&error];
+		decision = [repository wf_decisionForKey:key version:0 versionTag:nil tenants:tenants error:&error];
 		break;
 	case WFCalledElementBindingDeployment:
 		decision = [repository decisionForKey:key
@@ -4591,10 +4676,12 @@ WFJSONValue(id value)
 		                                 error:&error];
 		break;
 	case WFCalledElementBindingVersion:
-		decision = [repository decisionForKey:key version:task.decisionVersion error:&error];
+		decision = [repository wf_decisionForKey:key version:task.decisionVersion versionTag:nil tenants:tenants
+		                                   error:&error];
 		break;
 	case WFCalledElementBindingVersionTag:
-		decision = [repository decisionForKey:key versionTag:task.decisionVersionTag error:&error];
+		decision = [repository wf_decisionForKey:key version:0 versionTag:task.decisionVersionTag ?: @""
+		                                 tenants:tenants error:&error];
 		break;
 	}
 	if (decision == nil) {
@@ -5598,6 +5685,7 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 	row.activityName = [node.name isEqualToString:node.elementId] ? nil : node.name;
 	row.activityType = body ? @"multiInstanceBody" : WFActivityType(node);
 	row.processInstanceId = execution.processInstanceId;
+	row.tenantId = execution.tenantId;
 	row.startTime = [NSDate date];
 	row.sequence = [self.engine wf_nextSequence];
 	[_openActivities setObject:row forKey:row.activityInstanceId];
@@ -5645,6 +5733,7 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 	row.taskDefinitionKey = task.taskDefinitionKey;
 	row.assignee = task.assignee;
 	row.processInstanceId = task.processInstanceId;
+	row.tenantId = task.tenantId;
 	row.startTime = task.createdAt;
 }
 
@@ -5683,6 +5772,7 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 	row.jobType = job.jobType;
 	row.activityId = job.activityId;
 	row.processInstanceId = job.processInstanceId;
+	row.tenantId = job.tenantId;
 	row.timestamp = [NSDate date];
 	row.state = state;
 	row.exceptionMessage = [state isEqualToString:WFJobLogStateFailed] ? job.exceptionMessage : nil;
@@ -5808,6 +5898,8 @@ WFHasInclusiveJoin(WFProcessDefinition *definition)
 		update.variableId = variable.variableId;
 		update.name = variable.name;
 		update.processInstanceId = variable.processInstanceId;
+		update.tenantId = variable.execution != nil ? variable.execution.tenantId
+			: [self tenantOfInstance:variable.processInstanceId];
 		update.time = [NSDate date];
 		update.sequence = [self.engine wf_nextSequence];
 		[update wf_setValue:[variable wf_value]];

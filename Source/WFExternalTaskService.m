@@ -15,6 +15,7 @@ WFTaskError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSString *topic;
 @property (nonatomic, readwrite, copy) NSString *processInstanceId;
 @property (nonatomic, readwrite, copy) NSString *definitionId;
+@property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, copy) NSString *businessKey;
 @property (nonatomic, readwrite, copy) NSString *activityId;
 @property (nonatomic, readwrite, copy) NSString *workerId;
@@ -35,6 +36,7 @@ WFTaskError(WFErrorCode code, NSString *message)
 	task.topic = entity.topic;
 	task.processInstanceId = entity.processInstanceId;
 	task.definitionId = entity.execution.definitionId;
+	task.tenantId = entity.tenantId;
 	task.businessKey = [entity.execution processInstance].businessKey;
 	task.activityId = entity.activityId;
 	task.workerId = entity.workerId;
@@ -121,6 +123,17 @@ WFTaskError(WFErrorCode code, NSString *message)
                               variableNames:(NSDictionary<NSString *, NSArray<NSString *> *> *)variableNames
                                       error:(NSError **)error
 {
+	return [self fetchAndLock:maxTasks workerId:workerId topics:lockDurations variableNames:variableNames
+	                  tenants:nil error:error];
+}
+
+- (NSArray<WFExternalTask *> *)fetchAndLock:(NSUInteger)maxTasks
+                                   workerId:(NSString *)workerId
+                                     topics:(NSDictionary<NSString *, NSNumber *> *)lockDurations
+                              variableNames:(NSDictionary<NSString *, NSArray<NSString *> *> *)variableNames
+                                    tenants:(NSArray *)tenants
+                                      error:(NSError **)error
+{
 	if ([workerId length] == 0 || [lockDurations count] == 0) {
 		if (error != NULL) {
 			*error = WFTaskError(WFErrorInvalidState, @"a fetch needs a worker id and topics");
@@ -131,10 +144,14 @@ WFTaskError(WFErrorCode code, NSString *message)
 	BOOL ok = [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
 		NSDate *now = [NSDate date];
+		NSPredicate *available = [NSPredicate predicateWithFormat:
+			@"topic IN %@ AND suspended == NO AND (lockExpiration == nil OR lockExpiration <= %@) AND (retries == nil OR retries > 0)",
+			[lockDurations allKeys], now];
+		NSPredicate *tenant = WFTenantPredicate(@"tenantId", tenants);
 		NSArray *candidates = [command fetch:@"WFExternalTask"
-		                           predicate:[NSPredicate predicateWithFormat:
-		                               @"topic IN %@ AND suspended == NO AND (lockExpiration == nil OR lockExpiration <= %@) AND (retries == nil OR retries > 0)",
-		                               [lockDurations allKeys], now]
+		                           predicate:tenant != nil
+		                               ? [NSCompoundPredicate andPredicateWithSubpredicates:@[ available, tenant ]]
+		                               : available
 		                                sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"priority" ascending:NO],
 		                                        [NSSortDescriptor sortDescriptorWithKey:@"createdAt" ascending:YES] ]
 		                               limit:maxTasks];

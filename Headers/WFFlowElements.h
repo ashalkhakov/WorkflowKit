@@ -344,6 +344,11 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @property (nonatomic, readonly) NSInteger decisionVersion;
 /* For WFCalledElementBindingVersionTag; nil otherwise. */
 @property (nonatomic, readonly, copy) NSString *decisionVersionTag;
+/* camunda:decisionRefTenantId: the tenant whose decision is evaluated,
+ * literal text, or an expression whose value is a tenant id or null (no
+ * tenant). Neither set: the process's own tenant's, else a shared one. */
+@property (nonatomic, readonly, copy) NSString *decisionRefTenantId;
+@property (nonatomic, readonly, strong) WFFeelExpression *decisionRefTenantIdExpression;
 @property (nonatomic, readonly, copy) NSString *resultVariable;
 @property (nonatomic, readonly) WFDecisionResultMapping mapDecisionResult;
 /* A user task's assignee when it is literal text; nil when it is computed
@@ -489,6 +494,10 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @property (nonatomic, readonly) NSInteger calledElementVersion;
 /* For WFCalledElementBindingVersionTag; nil otherwise. */
 @property (nonatomic, readonly, copy) NSString *calledElementVersionTag;
+/* camunda:calledElementTenantId: the tenant whose process is called, as
+ * decisionRefTenantId picks a decision's. */
+@property (nonatomic, readonly, copy) NSString *calledElementTenantId;
+@property (nonatomic, readonly, strong) WFFeelExpression *calledElementTenantIdExpression;
 @property (nonatomic, readonly, copy) NSArray<WFVariableMapping *> *inputs;
 @property (nonatomic, readonly, copy) NSArray<WFVariableMapping *> *outputs;
 /* camunda:variableMappingClass or camunda:variableMappingDelegateExpression:

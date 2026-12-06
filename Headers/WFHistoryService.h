@@ -30,6 +30,8 @@ WORKFLOWKIT_EXPORT NSString * const WFProcessInstanceStateExternallyTerminated;
 @property (nonatomic, readonly, copy) NSString *businessKey;
 @property (nonatomic, readonly, copy) NSString *definitionId;
 @property (nonatomic, readonly, copy) NSString *definitionKey;
+/* The tenant of its definition; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
 @property (nonatomic, readonly, copy) NSDate *startTime;
 /* nil while the instance runs. */
 @property (nonatomic, readonly, copy) NSDate *endTime;

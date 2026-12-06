@@ -101,6 +101,8 @@ typedef NS_ENUM(NSInteger, WFCollectAggregation) {
 @property (nonatomic, readonly, copy) NSString *definitionId;
 @property (nonatomic, readonly, copy) NSString *deploymentId;
 @property (nonatomic, readonly, copy) NSString *resourceName;
+/* Its deployment's tenant; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
 /* A decision table, or nil for a literal expression. */
 @property (nonatomic, readonly, strong) WFDecisionTable *table;
 /* A literal expression's, the variable it gives. */

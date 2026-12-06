@@ -82,7 +82,7 @@ static NSMutableDictionary *WFStoreTypes;
 {
 	return [[super knownSettings] arrayByAddingObjectsFromArray:@[
 		@"Deployments", @"Plugins", @"HistoryLevel", @"JobExecutor", @"GroupsClaim",
-		@"DevelopmentUser", @"DevelopmentGroups" ]];
+		@"TenantsClaim", @"DevelopmentUser", @"DevelopmentGroups" ]];
 }
 
 - (id<HSAuthenticator>)authenticatorWithError:(NSError **)error
@@ -271,7 +271,8 @@ static NSMutableDictionary *WFStoreTypes;
 	NSURL *root = WFServerURL([self setting:@"ServiceRoot"])
 		?: [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%lu/api/", (unsigned long)self.port]];
 	ODataService *service = [WFODataService serviceForEngine:engine serviceRoot:root
-	                                              groupsClaim:[[self setting:@"GroupsClaim"] description] ?: @"groups"];
+	                                              groupsClaim:[[self setting:@"GroupsClaim"] description] ?: @"groups"
+	                                             tenantsClaim:[[self setting:@"TenantsClaim"] description] ?: @"tenants"];
 	/* What one request may ask (ODataService.h): each a number, 0 for none. */
 	if ([self setting:@"MaxVersion"] != nil) {
 		service.maxVersion = [[self setting:@"MaxVersion"] description];

@@ -207,6 +207,28 @@
 	XCTAssertEqualObjects([[[[self engineRead:editor] flowNodeWithId:@"start"] form] businessKeyFieldId], @"reference");
 }
 
+- (void)testABusinessRuleTasksDecisionAndTenant
+{
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:[WKDEditor newProcessDocument] undoManager:nil];
+	NSString *rule = [editor insertNodeOfType:@"businessRuleTask" eventDefinition:nil at:NSMakePoint(400, 200) error:NULL];
+	NSString *end = [editor insertNodeOfType:@"endEvent" eventDefinition:nil at:NSMakePoint(600, 200) error:NULL];
+	[editor connect:@"StartEvent_1" to:rule error:NULL];
+	[editor connect:rule to:end error:NULL];
+	NSMutableDictionary *properties = [NSMutableDictionary dictionary];
+	for (WKDSection *section in WKDSectionsFor(editor, rule)) {
+		for (WKDProperty *property in section.properties) {
+			if (property.label != nil) {
+				[properties setObject:property forKey:property.label];
+			}
+		}
+	}
+	XCTAssertTrue([properties[@"Decision"] setValue:@"rate" in:editor of:rule error:NULL]);
+	XCTAssertTrue([properties[@"Tenant"] setValue:@"acme" in:editor of:rule error:NULL]);
+	WFTask *node = (WFTask *)[[self engineRead:editor] flowNodeWithId:rule];
+	XCTAssertEqualObjects(node.decisionRef, @"rate");
+	XCTAssertEqualObjects(node.decisionRefTenantId, @"acme");
+}
+
 - (void)testACallActivitysVariables
 {
 	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:[WKDEditor newProcessDocument] undoManager:nil];
@@ -226,6 +248,7 @@
 	XCTAssertTrue([properties[@"Called process"] setValue:@"pack" in:editor of:call error:NULL]);
 	XCTAssertTrue([properties[@"Binding"] setValue:@"versionTag" in:editor of:call error:NULL]);
 	XCTAssertTrue([properties[@"Version tag"] setValue:@"2.0" in:editor of:call error:NULL]);
+	XCTAssertTrue([properties[@"Tenant"] setValue:@"=region" in:editor of:call error:NULL]);
 	XCTAssertTrue([properties[@"Mapping delegate"] setValue:@"${mapper}" in:editor of:call error:NULL]);
 	[self add:@[ @[ @"variable", @"items", @"parcels", @"" ], @[ @"businessKey", @"", @"", @"" ],
 	             @[ @"all", @"", @"", @"local" ], @[ @"expression", @"=count(items)", @"many", @"" ] ]
@@ -235,6 +258,7 @@
 	WFCallActivity *node = (WFCallActivity *)[[self engineRead:editor] flowNodeWithId:call];
 	XCTAssertEqual(node.binding, WFCalledElementBindingVersionTag);
 	XCTAssertEqualObjects(node.calledElementVersionTag, @"2.0");
+	XCTAssertEqualObjects(node.calledElementTenantIdExpression.expressionString, @"region");
 	XCTAssertEqualObjects(node.variableMapping.delegateName, @"mapper");
 	XCTAssertEqual([node.inputs count], (NSUInteger)4);
 	XCTAssertEqualObjects(node.inputs[0].source, @"items");

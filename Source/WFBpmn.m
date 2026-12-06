@@ -695,6 +695,11 @@ WFCaughtCode(NSString *code)
 				[attributes addObject:@[ @"camunda:decisionRefBinding", @"versionTag" ]];
 				[attributes addObject:@[ @"camunda:decisionRefVersionTag", task.decisionVersionTag ?: @"" ]];
 			}
+			if (task.decisionRefTenantId != nil || task.decisionRefTenantIdExpression != nil) {
+				[attributes addObject:@[ @"camunda:decisionRefTenantId", task.decisionRefTenantIdExpression != nil
+					? [@"=" stringByAppendingString:[task.decisionRefTenantIdExpression expressionString]]
+					: task.decisionRefTenantId ]];
+			}
 			if (task.resultVariable != nil) {
 				[attributes addObject:@[ @"camunda:resultVariable", task.resultVariable ]];
 			}
@@ -755,6 +760,11 @@ WFCaughtCode(NSString *code)
 		} else if (call.binding == WFCalledElementBindingVersionTag) {
 			[attributes addObject:@[ @"camunda:calledElementBinding", @"versionTag" ]];
 			[attributes addObject:@[ @"camunda:calledElementVersionTag", call.calledElementVersionTag ?: @"" ]];
+		}
+		if (call.calledElementTenantId != nil || call.calledElementTenantIdExpression != nil) {
+			[attributes addObject:@[ @"camunda:calledElementTenantId", call.calledElementTenantIdExpression != nil
+				? [@"=" stringByAppendingString:[call.calledElementTenantIdExpression expressionString]]
+				: call.calledElementTenantId ]];
 		}
 		if (call.variableMapping.className != nil) {
 			[attributes addObject:@[ @"camunda:variableMappingClass", call.variableMapping.className ]];
@@ -2120,10 +2130,6 @@ WFIsExpressionText(NSString *text)
 			return NO;
 		}
 	}
-	if ([self attr:@"decisionRefTenantId" namespace:WFCamundaNamespace of:element] != nil) {
-		[self fail:context error:WFBpmnError(@"%@: camunda:decisionRefTenantId is not supported", elementId)];
-		return NO;
-	}
 	NSDictionary *mappings = @{ @"resultList": @(WFDecisionResultMappingResultList),
 		@"singleEntry": @(WFDecisionResultMappingSingleEntry),
 		@"singleResult": @(WFDecisionResultMappingSingleResult),
@@ -2142,6 +2148,9 @@ WFIsExpressionText(NSString *text)
 	} else {
 		[builder addBusinessRuleTask:elementId decision:decisionRef
 		              resultVariable:resultVariable mapping:resultMapping];
+	}
+	if (![self readTenantOf:element attribute:@"decisionRefTenantId" id:elementId into:builder context:context]) {
+		return NO;
 	}
 	NSString *binding = [self attr:@"decisionRefBinding" namespace:WFCamundaNamespace of:element] ?: @"latest";
 	NSString *version = [self attr:@"decisionRefVersion" namespace:WFCamundaNamespace of:element];
@@ -2163,18 +2172,44 @@ WFIsExpressionText(NSString *text)
 	return YES;
 }
 
+/* camunda:calledElementTenantId or camunda:decisionRefTenantId: a tenant
+ * id, or an expression. */
++ (BOOL)readTenantOf:(NSXMLElement *)element
+           attribute:(NSString *)attribute
+                  id:(NSString *)elementId
+                into:(WFDefinitionBuilder *)builder
+             context:(WFBpmnReadContext *)context
+{
+	NSString *tenant = [self trimmed:[self attr:attribute namespace:WFCamundaNamespace of:element]];
+	if (tenant == nil) {
+		return YES;
+	}
+	if ([tenant length] == 0) {
+		[self fail:context error:WFBpmnError(@"%@: camunda:%@ is empty", elementId, attribute)];
+		return NO;
+	}
+	WFFeelExpression *expression = nil;
+	if (WFIsExpressionText(tenant)) {
+		expression = [self expressionFrom:tenant language:nil
+		                             what:[NSString stringWithFormat:@"%@: camunda:%@", elementId, attribute]
+		                          context:context];
+		if (expression == nil) {
+			return NO;
+		}
+	}
+	[builder setTenantId:expression != nil ? nil : tenant expression:expression forElement:elementId];
+	return YES;
+}
+
 + (BOOL)readCall:(NSXMLElement *)element
               id:(NSString *)elementId
             into:(WFDefinitionBuilder *)builder
          context:(WFBpmnReadContext *)context
 {
 	NSUInteger reported = [context.problems count];
-	for (NSString *unsupported in @[ @"calledElementTenantId", @"caseRef" ]) {
-		if ([self attr:unsupported namespace:WFCamundaNamespace of:element] != nil) {
-			[self fail:context error:WFBpmnError(@"%@: camunda:%@ is not supported",
-				elementId, unsupported)];
-			return NO;
-		}
+	if ([self attr:@"caseRef" namespace:WFCamundaNamespace of:element] != nil) {
+		[self fail:context error:WFBpmnError(@"%@: camunda:caseRef is not supported", elementId)];
+		return NO;
 	}
 	NSString *called = [self trimmed:[self attr:@"calledElement" of:element]];
 	if ([called length] == 0) {
@@ -2192,6 +2227,9 @@ WFIsExpressionText(NSString *text)
 		[builder addCallActivity:elementId calledElementExpression:expression];
 	} else {
 		[builder addCallActivity:elementId calledElement:called];
+	}
+	if (![self readTenantOf:element attribute:@"calledElementTenantId" id:elementId into:builder context:context]) {
+		return NO;
 	}
 	NSString *mappingClass = [self attr:@"variableMappingClass" namespace:WFCamundaNamespace of:element];
 	NSString *mappingExpression = [self attr:@"variableMappingDelegateExpression" namespace:WFCamundaNamespace

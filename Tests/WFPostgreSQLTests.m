@@ -143,6 +143,13 @@
 #include "WFAdHocTests.inc"
 @end
 
+@interface WFTenantPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFTenantPostgreSQLTests
+#include "WFTenantTests.inc"
+@end
+
 @interface WFTransactionPostgreSQLTests : WFPostgreSQLTestCase
 @end
 

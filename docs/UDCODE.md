@@ -184,12 +184,13 @@ the element is:
   follow-up dates, priority) and Form (form key, form handler).
 - **Service or send task:** Implementation: an external task on a topic,
   or a delegate by class or expression.
-- **Business rule task:** Decision (decision, binding, version, result
-  variable, how the result maps).
+- **Business rule task:** Decision (decision, binding, version, tenant,
+  result variable, how the result maps).
 - **Script task:** Action (`wf:action`).
 - **Receive task:** Message (the message, and whether it starts the
   process).
-- **Call activity:** Called Process (process key, binding, version).
+- **Call activity:** Called Process (process key, binding, version,
+  tenant).
 - **Ad-hoc subprocess:** Ad-hoc (ordering, whether what still runs is
   canceled as it completes, the completion condition); it shows the
   tilde marker.

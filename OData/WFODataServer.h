@@ -45,6 +45,9 @@
  *   GroupsClaim   the claim a principal's groups are in (default groups):
  *                 what candidate groups name; any other claim is matched
  *                 by a candidate group name:value
+ *   TenantsClaim  the claim the tenants a principal works for are in
+ *                 (default tenants): with it, the principal sees and
+ *                 works on those tenants' and shared rows alone
  *   DevelopmentUser, DevelopmentGroups
  *                 for working without an identity provider: every request
  *                 is this user's, in these groups (an array, or text

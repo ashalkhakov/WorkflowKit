@@ -6,6 +6,8 @@
 @property (nonatomic, readonly, copy) NSString *topic;
 @property (nonatomic, readonly, copy) NSString *processInstanceId;
 @property (nonatomic, readonly, copy) NSString *definitionId;
+/* The tenant of its definition; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
 @property (nonatomic, readonly, copy) NSString *businessKey;
 @property (nonatomic, readonly, copy) NSString *activityId;
 /* The worker holding the lock, and until when; nil when unlocked. A
@@ -50,6 +52,14 @@
                                    workerId:(NSString *)workerId
                                      topics:(NSDictionary<NSString *, NSNumber *> *)lockDurations
                               variableNames:(NSDictionary<NSString *, NSArray<NSString *> *> *)variableNames
+                                      error:(NSError **)error;
+/* The same, of the tenants' instances alone: tenant ids, NSNull among
+ * them for instances of no tenant. nil tenants: every tenant's. */
+- (NSArray<WFExternalTask *> *)fetchAndLock:(NSUInteger)maxTasks
+                                   workerId:(NSString *)workerId
+                                     topics:(NSDictionary<NSString *, NSNumber *> *)lockDurations
+                              variableNames:(NSDictionary<NSString *, NSArray<NSString *> *> *)variableNames
+                                    tenants:(NSArray *)tenants
                                       error:(NSError **)error;
 
 /* The activity is done: the variables are set on the process (where they

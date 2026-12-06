@@ -7,17 +7,23 @@
 - (WFExecutionEntity *)startProcessInstanceWithKey:(NSString *)key
                                        businessKey:(NSString *)businessKey
                                          variables:(NSDictionary *)variables
+                                          tenantId:(NSString *)tenantId
                                              reply:(ODataReply *)reply;
 - (void)correlateMessageWithName:(NSString *)name
                      businessKey:(NSString *)businessKey
                processInstanceId:(NSString *)processInstanceId
                        variables:(NSDictionary *)variables
+                        tenantId:(NSString *)tenantId
                            reply:(ODataReply *)reply;
 /* The deployment's id. */
-- (NSString *)deployWithName:(NSString *)name resources:(NSDictionary *)resources reply:(ODataReply *)reply;
+- (NSString *)deployWithName:(NSString *)name
+                   resources:(NSDictionary *)resources
+                    tenantId:(NSString *)tenantId
+                       reply:(ODataReply *)reply;
 - (WFExecutionEntity *)submitStartFormWithKey:(NSString *)key
                                   businessKey:(NSString *)businessKey
                                      instance:(NSString *)instance
+                                     tenantId:(NSString *)tenantId
                                         reply:(ODataReply *)reply;
 /* The external tasks locked for the worker, as JSON objects. */
 - (NSArray *)fetchAndLockWithWorkerId:(NSString *)workerId
@@ -27,7 +33,7 @@
 @end
 
 @protocol WFODataServiceFunctions <ODataFunctions>
-- (NSString *)startFormInstanceWithKey:(NSString *)key reply:(ODataReply *)reply;
+- (NSString *)startFormInstanceWithKey:(NSString *)key tenantId:(NSString *)tenantId reply:(ODataReply *)reply;
 @end
 
 /* XML text a request carries, as a document; nil, answered 400, when it is
@@ -40,6 +46,8 @@ NSXMLDocument *WFODataInstance(NSString *text, ODataReply *reply);
 @property (nonatomic, readonly, strong) WFProcessEngine *engine;
 /* The claim a principal's groups are in. */
 @property (nonatomic, copy) NSString *groupsClaim;
+/* The claim the tenants a principal works for are in. */
+@property (nonatomic, copy) NSString *tenantsClaim;
 - (instancetype)initWithEngine:(WFProcessEngine *)engine;
 /* The operations of the service a request came to. */
 + (WFODataOperations *)operationsOf:(ODataRequest *)request;
@@ -52,6 +60,9 @@ WFIdentity *WFODataIdentity(ODataRequest *request);
 /* Whether the request's principal has the scope; YES with no principal,
  * whom nothing limits. */
 BOOL WFODataHasScope(ODataRequest *request, NSString *scope);
+/* The tenants the principal works for, its tenants claim; nil without
+ * one, when tenants do not limit it. */
+NSArray<NSString *> *WFODataTenants(ODataRequest *request);
 
 /* An engine error as the OData error it is answered with. */
 NSError *WFODataError(NSError *error);

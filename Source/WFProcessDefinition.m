@@ -43,6 +43,8 @@
 - (void)setDecisionVersion:(NSInteger)version;
 - (void)setDecisionRefExpression:(WFFeelExpression *)expression;
 - (void)setDecisionVersionTag:(NSString *)versionTag;
+- (void)setDecisionRefTenantId:(NSString *)tenantId;
+- (void)setDecisionRefTenantIdExpression:(WFFeelExpression *)expression;
 - (void)setResultVariable:(NSString *)resultVariable;
 - (void)setMapDecisionResult:(WFDecisionResultMapping)mapping;
 - (void)setAssigneeExpression:(WFFeelExpression *)expression;
@@ -82,6 +84,8 @@
 - (void)setCalledElementVersion:(NSInteger)version;
 - (void)setCalledElementVersionTag:(NSString *)versionTag;
 - (void)setCalledElementExpression:(WFFeelExpression *)expression;
+- (void)setCalledElementTenantId:(NSString *)tenantId;
+- (void)setCalledElementTenantIdExpression:(WFFeelExpression *)expression;
 - (void)setVariableMapping:(WFDelegateReference *)delegate;
 - (void)addInput:(WFVariableMapping *)mapping;
 - (void)addOutput:(WFVariableMapping *)mapping;
@@ -92,6 +96,7 @@
 @property (nonatomic, readwrite, copy) NSString *definitionId;
 @property (nonatomic, readwrite, copy) NSString *deploymentId;
 @property (nonatomic, readwrite, copy) NSString *resourceName;
+@property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, strong) NSNumber *defaultTaskPriority;
 @property (nonatomic, readwrite, strong) NSNumber *historyTimeToLive;
 @property (nonatomic, readwrite, copy) NSString *versionTag;
@@ -158,6 +163,7 @@
                                         definitionId:(NSString *)definitionId
                                         deploymentId:(NSString *)deploymentId
                                         resourceName:(NSString *)resourceName
+                                            tenantId:(NSString *)tenantId
 {
 	/* Nodes and flows are immutable once built, so the copy shares them. */
 	WFProcessDefinition *copy =
@@ -170,6 +176,7 @@
 	copy.definitionId = definitionId;
 	copy.deploymentId = deploymentId;
 	copy.resourceName = resourceName;
+	copy.tenantId = tenantId;
 	copy.defaultTaskPriority = self.defaultTaskPriority;
 	copy.historyTimeToLive = self.historyTimeToLive;
 	copy.versionTag = self.versionTag;
@@ -877,6 +884,21 @@
 	[node setBinding:WFCalledElementBindingVersionTag];
 	[node setCalledElementVersion:0];
 	[node setCalledElementVersionTag:versionTag];
+	return self;
+}
+
+- (instancetype)setTenantId:(NSString *)tenantId
+                 expression:(WFFeelExpression *)expression
+                 forElement:(NSString *)elementId
+{
+	WFFlowNode *node = [self.nodes objectForKey:elementId];
+	if ([node isKindOfClass:[WFCallActivity class]]) {
+		[(WFCallActivity *)node setCalledElementTenantId:expression != nil ? nil : tenantId];
+		[(WFCallActivity *)node setCalledElementTenantIdExpression:expression];
+	} else if ([node isKindOfClass:[WFTask class]]) {
+		[(WFTask *)node setDecisionRefTenantId:expression != nil ? nil : tenantId];
+		[(WFTask *)node setDecisionRefTenantIdExpression:expression];
+	}
 	return self;
 }
 
@@ -1782,6 +1804,12 @@
 	    && [[(WFTask *)node decisionVersionTag] length] == 0) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a decision bound by versionTag needs the version tag", node.elementId]];
+	}
+	if ([node isKindOfClass:[WFTask class]]
+	    && ([(WFTask *)node decisionRefTenantId] != nil || [(WFTask *)node decisionRefTenantIdExpression] != nil)
+	    && [[(WFTask *)node decisionRef] length] == 0 && [(WFTask *)node decisionRefExpression] == nil) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a decision's tenant needs a decision", node.elementId]];
 	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindReceive
 	    && [[(WFTask *)node messageName] length] == 0) {

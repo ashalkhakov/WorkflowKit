@@ -616,3 +616,75 @@
 	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"StartProcessInstance" body:@{ @"Key": @"claimed" }
 	                                  headers:operator service:service]]), (NSInteger)200);
 }
+
+/* A caller with a tenants claim sees its tenants' rows and the shared
+ * ones, acts on those alone, starts and deploys within them; one without
+ * it names the tenant where a key is several tenants'. */
+- (void)testODataKeepsTenantsApart
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	ODataService *service = [self serviceFor:engine];
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"order"];
+	[[[b addStart:@"start"] addUserTask:@"chore" name:@"Chore" assignee:@"ann"] addEnd:@"end"];
+	[[b connect:@"start" to:@"chore"] connect:@"chore" to:@"end"];
+	NSString *xml = [WFBpmnWriter XMLStringFromDefinition:[b build:&error] error:&error];
+	XCTAssertNotNil(xml, @"%@", error);
+	NSMutableDictionary *instances = [NSMutableDictionary dictionary];
+	for (NSString *tenant in @[ @"a", @"b" ]) {
+		XCTAssertNotNil([engine.repositoryService deployResources:@{ @"order.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] }
+		                                                     name:@"order" tenantId:tenant filterDuplicates:NO
+		                                                    error:&error], @"%@", error);
+		[instances setObject:[engine.runtimeService startProcessInstanceByKey:@"order" tenantId:tenant businessKey:nil
+		                                                            variables:@{ @"who": tenant }
+		                                                                error:&error].processInstanceId
+		              forKey:tenant];
+	}
+	NSString *scopes = @"Tasks.Work Operations.Read Operations.Manage Deployments.Create ProcessInstances.StartAny";
+	NSDictionary *ofA = @{ @"X-User": @"ann", @"X-Scopes": scopes, @"X-Tenants": @"a" };
+	NSDictionary *ofBoth = @{ @"X-User": @"ann", @"X-Scopes": scopes, @"X-Tenants": @"a,b" };
+	NSArray * (^tenantsIn)(NSString *, NSDictionary *) = ^NSArray *(NSString *path, NSDictionary *who) {
+		NSDictionary *response = [self send:@"GET" path:path body:nil headers:who service:service];
+		XCTAssertEqual([self statusOf:response], (NSInteger)200, @"%@: %@", path, [response objectForKey:@"text"]);
+		return [[[[self jsonOf:response] objectForKey:@"value"] valueForKey:@"TenantId"]
+			sortedArrayUsingSelector:@selector(compare:)];
+	};
+	XCTAssertEqualObjects(tenantsIn(@"ProcessInstances", ofA), @[ @"a" ]);
+	XCTAssertEqualObjects(tenantsIn(@"Tasks", ofA), @[ @"a" ]);
+	XCTAssertEqualObjects(tenantsIn(@"ProcessDefinitions", ofA), @[ @"a" ]);
+	XCTAssertEqualObjects(tenantsIn(@"ProcessInstances", ofBoth), (@[ @"a", @"b" ]));
+	XCTAssertEqualObjects(tenantsIn(@"ProcessInstances", nil), (@[ @"a", @"b" ]), @"no claim: every tenant's");
+	XCTAssertEqualObjects([[[self jsonOf:[self send:@"GET" path:@"Variables" body:nil headers:ofA service:service]]
+		objectForKey:@"value"] valueForKey:@"Text"], @[ @"a" ], @"a variable is its instance's tenant's");
+	NSString *suspendB = [NSString stringWithFormat:@"ProcessInstances('%@')/WorkflowKit.Suspend",
+		[instances objectForKey:@"b"]];
+	XCTAssertEqual([self statusOf:[self send:@"POST" path:suspendB body:nil headers:ofA service:service]], (NSInteger)404,
+		@"b's is not there for a's caller");
+
+	NSDictionary *started = [self send:@"POST" path:@"StartProcessInstance" body:@{ @"Key": @"order" }
+	                           headers:ofA service:service];
+	XCTAssertEqual([self statusOf:started], (NSInteger)200, @"%@", [started objectForKey:@"text"]);
+	XCTAssertEqualObjects([[self jsonOf:started] objectForKey:@"TenantId"], @"a");
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"StartProcessInstance"
+	                                     body:@{ @"Key": @"order", @"TenantId": @"b" } headers:ofA service:service]]),
+		(NSInteger)403);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"StartProcessInstance" body:@{ @"Key": @"order" }
+	                                  headers:ofBoth service:service]]), (NSInteger)409, @"a's and b's: name one");
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"StartProcessInstance" body:@{ @"Key": @"order" }
+	                                  headers:nil service:service]]), (NSInteger)409);
+	started = [self send:@"POST" path:@"StartProcessInstance" body:@{ @"Key": @"order", @"TenantId": @"b" }
+	             headers:nil service:service];
+	XCTAssertEqualObjects([[self jsonOf:started] objectForKey:@"TenantId"], @"b", @"%@", [started objectForKey:@"text"]);
+
+	NSDictionary *resources = @{ @"order.bpmn": xml };
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"Deploy" body:@{ @"Name": @"order", @"Resources": resources }
+	                                  headers:ofBoth service:service]]), (NSInteger)400, @"for which tenant?");
+	NSDictionary *deployed = [self send:@"POST" path:@"Deploy" body:@{ @"Name": @"again", @"Resources": resources }
+	                            headers:ofA service:service];
+	XCTAssertEqual([self statusOf:deployed], (NSInteger)200, @"%@", [deployed objectForKey:@"text"]);
+	XCTAssertEqualObjects([[engine.repositoryService deploymentWithId:[[self jsonOf:deployed] objectForKey:@"value"]
+	                                                            error:&error] tenantId], @"a", @"%@", error);
+	XCTAssertEqual([[engine.repositoryService latestDefinitionForKey:@"order" tenantId:@"a" error:NULL] version],
+		(NSInteger)2);
+}
+

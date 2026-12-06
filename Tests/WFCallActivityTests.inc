@@ -332,7 +332,9 @@ WFCallActivityXML(NSString *elementId, NSString *attributes, NSString *extension
 	NSArray *cases = @[
 		@[ @" camunda:calledElementBinding=\"versionTag\"", @"", @"calledElementVersionTag" ],
 		@[ @" camunda:calledElementBinding=\"version\"", @"", @"calledElementVersion" ],
-		@[ @" camunda:calledElementTenantId=\"acme\"", @"", @"calledElementTenantId" ],
+		@[ @" camunda:calledElementTenantId=\"\"", @"", @"calledElementTenantId is empty" ],
+		@[ @" camunda:calledElementTenantId=\"=a +\"", @"", @"calledElementTenantId" ],
+		@[ @" camunda:caseRef=\"review\"", @"", @"caseRef" ],
 		@[ @" camunda:variableMappingDelegateExpression=\"${a + b}\"", @"", @"not a name" ],
 		@[ @"", @"<camunda:out businessKey=\"#{execution.processBusinessKey}\"/>", @"businessKey" ],
 		@[ @"", @"<camunda:in source=\"a\"/>", @"target" ],

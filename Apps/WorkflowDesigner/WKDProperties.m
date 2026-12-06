@@ -524,6 +524,8 @@ static NSArray *
 WKDBusinessRuleProperties(void)
 {
 	NSArray *binding = WKDBindingChoice();
+	WKDProperty *tenant = WKDCamunda(@"Tenant", @"decisionRefTenantId");
+	tenant.placeholder = @"The process's tenant; a tenant id, or ${expression}";
 	/* The decision, in the decision editor: a file of its own made for it
 	 * when no DMN file beside the process defines it. */
 	WKDProperty *edit = [[WKDProperty alloc] init];
@@ -533,7 +535,7 @@ WKDBusinessRuleProperties(void)
 	return @[ WKDCamunda(@"Decision", @"decisionRef"), edit,
 	          WKDChoice(WKDCamunda(@"Binding", @"decisionRefBinding"), binding[0], binding[1]),
 	          WKDCamunda(@"Version", @"decisionRefVersion"),
-	          WKDCamunda(@"Version tag", @"decisionRefVersionTag"),
+	          WKDCamunda(@"Version tag", @"decisionRefVersionTag"), tenant,
 	          WKDCamunda(@"Result variable", @"resultVariable"),
 	          WKDChoice(WKDCamunda(@"Map result", @"mapDecisionResult"),
 	                    @[ @"", @"singleResult", @"singleEntry", @"collectEntries" ],
@@ -548,10 +550,12 @@ WKDCallActivityProperties(void)
 	called.placeholder = @"A process key, or ${expression}";
 	WKDProperty *mapping = WKDCamunda(@"Mapping delegate", @"variableMappingDelegateExpression");
 	mapping.placeholder = @"${mapper}";
+	WKDProperty *tenant = WKDCamunda(@"Tenant", @"calledElementTenantId");
+	tenant.placeholder = @"The process's tenant; a tenant id, or ${expression}";
 	return @[ called,
 	          WKDChoice(WKDCamunda(@"Binding", @"calledElementBinding"), binding[0], binding[1]),
 	          WKDCamunda(@"Version", @"calledElementVersion"),
-	          WKDCamunda(@"Version tag", @"calledElementVersionTag"),
+	          WKDCamunda(@"Version tag", @"calledElementVersionTag"), tenant,
 	          WKDCamunda(@"Mapping class", @"variableMappingClass"), mapping ];
 }
 

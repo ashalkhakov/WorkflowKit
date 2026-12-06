@@ -20,6 +20,27 @@ WFODataHasScope(ODataRequest *request, NSString *scope)
 	return request.principal == nil || [request.principal.scopes containsObject:scope];
 }
 
+NSArray<NSString *> *
+WFODataTenants(ODataRequest *request)
+{
+	HSPrincipal *principal = request.principal;
+	id tenants = [principal.claims objectForKey:[WFODataOperations operationsOf:request].tenantsClaim ?: @"tenants"];
+	if (tenants == nil) {
+		return nil;
+	}
+	if ([tenants isKindOfClass:[NSString class]]) {
+		tenants = [tenants componentsSeparatedByString:@","];
+	}
+	NSMutableArray *names = [NSMutableArray array];
+	for (id tenant in [tenants isKindOfClass:[NSArray class]] ? tenants : @[]) {
+		NSString *name = [[tenant description] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+		if ([name length] > 0) {
+			[names addObject:name];
+		}
+	}
+	return names;
+}
+
 WFIdentity *
 WFODataIdentity(ODataRequest *request)
 {
@@ -76,8 +97,13 @@ WFODataIsNil(NSString *key, BOOL isNil)
 	                                                  options:0];
 }
 
-/* What the engine keeps: read here, changed through its actions alone. */
+/* What the engine keeps: read here, changed through its actions alone.
+ * A principal with a tenants claim sees its tenants' rows and those of
+ * no tenant: the tenant at tenantKeyPath. */
 @interface WFODataHandler : ODataEntitySetHandler
+@property (nonatomic, copy) NSString *tenantKeyPath;
+/* The rows the handler's own condition shows, beside the tenants'. */
+- (NSPredicate *)wf_visibleInRequest:(ODataRequest *)request;
 @end
 
 @implementation WFODataHandler
@@ -88,8 +114,33 @@ WFODataIsNil(NSString *key, BOOL isNil)
 		self.allowsInsert = NO;
 		self.allowsUpdate = NO;
 		self.allowsDelete = NO;
+		self.tenantKeyPath = @"tenantId";
 	}
 	return self;
+}
+
+- (NSPredicate *)wf_visibleInRequest:(ODataRequest *)request
+{
+	(void)request;
+	return nil;
+}
+
+- (NSPredicate *)predicateForVisibleObjectsInRequest:(ODataRequest *)request
+{
+	NSMutableArray *conditions = [NSMutableArray array];
+	for (NSPredicate *condition in @[ [super predicateForVisibleObjectsInRequest:request] ?: [NSNull null],
+	                                  [self wf_visibleInRequest:request] ?: [NSNull null] ]) {
+		if (condition != (id)[NSNull null]) {
+			[conditions addObject:condition];
+		}
+	}
+	NSArray *tenants = WFODataTenants(request);
+	if (tenants != nil) {
+		[conditions addObject:WFTenantPredicate(self.tenantKeyPath, [tenants arrayByAddingObject:[NSNull null]])];
+	}
+	return [conditions count] == 0 ? nil
+		: [conditions count] == 1 ? [conditions firstObject]
+		: [NSCompoundPredicate andPredicateWithSubpredicates:conditions];
 }
 
 @end
@@ -101,8 +152,9 @@ WFODataIsNil(NSString *key, BOOL isNil)
 
 @implementation WFODataFilteredHandler
 
-- (NSPredicate *)predicateForVisibleObjectsInRequest:(ODataRequest *)request
+- (NSPredicate *)wf_visibleInRequest:(ODataRequest *)request
 {
+	(void)request;
 	return self.visible;
 }
 
@@ -114,7 +166,7 @@ WFODataIsNil(NSString *key, BOOL isNil)
 
 @implementation WFODataTasksHandler
 
-- (NSPredicate *)predicateForVisibleObjectsInRequest:(ODataRequest *)request
+- (NSPredicate *)wf_visibleInRequest:(ODataRequest *)request
 {
 	WFIdentity *identity = WFODataIdentity(request);
 	if (identity == nil || WFODataHasScope(request, WFODataScopeReadAllTasks)) {
@@ -131,7 +183,7 @@ WFODataIsNil(NSString *key, BOOL isNil)
 
 @implementation WFODataDefinitionsHandler
 
-- (NSPredicate *)predicateForVisibleObjectsInRequest:(ODataRequest *)request
+- (NSPredicate *)wf_visibleInRequest:(ODataRequest *)request
 {
 	WFIdentity *identity = WFODataIdentity(request);
 	if (identity == nil || WFODataHasScope(request, WFODataScopeReadAllDefinitions)) {
@@ -159,12 +211,21 @@ WFODataIsNil(NSString *key, BOOL isNil)
                        serviceRoot:(NSURL *)serviceRoot
                        groupsClaim:(NSString *)groupsClaim
 {
+	return [self serviceForEngine:engine serviceRoot:serviceRoot groupsClaim:groupsClaim tenantsClaim:@"tenants"];
+}
+
++ (ODataService *)serviceForEngine:(WFProcessEngine *)engine
+                       serviceRoot:(NSURL *)serviceRoot
+                       groupsClaim:(NSString *)groupsClaim
+                      tenantsClaim:(NSString *)tenantsClaim
+{
 	ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:engine.store.coordinator
 	                                                                      serviceRoot:serviceRoot];
 	service.namespaceName = @"WorkflowKit";
 	service.configurationName = @"API";
 	WFODataOperations *operations = [[WFODataOperations alloc] initWithEngine:engine];
 	operations.groupsClaim = groupsClaim;
+	operations.tenantsClaim = tenantsClaim;
 	service.serviceOperations = operations;
 	NSDictionary *entities = [service.model entitiesByName];
 	NSSet *working = [NSSet setWithObjects:WFODataScopeWork, WFODataScopeOperationsRead, nil];
@@ -191,6 +252,9 @@ WFODataIsNil(NSString *key, BOOL isNil)
 	                        @"HistoricTaskInstances": @"WFHistoricTaskInstance" };
 	for (NSString *set in sets) {
 		WFODataHandler *handler = [[WFODataHandler alloc] initWithEntity:[entities objectForKey:[sets objectForKey:set]]];
+		/* A form is its definition's tenant's, a resource its deployment's. */
+		handler.tenantKeyPath = [set isEqualToString:@"Forms"] ? @"definition.tenantId"
+			: [set isEqualToString:@"Resources"] ? @"deployment.tenantId" : @"tenantId";
 		handler.readScopes = [set isEqualToString:@"Forms"] ? working
 			: [set isEqualToString:@"ExternalTasks"] ? [NSSet setWithObjects:WFODataScopeOperationsRead,
 			                                              WFODataScopeExternalWork, nil]
@@ -212,6 +276,7 @@ WFODataIsNil(NSString *key, BOOL isNil)
 	variables.visible = [NSCompoundPredicate andPredicateWithSubpredicates:@[
 		WFODataIsNil(@"execution", NO), WFODataIsNil(@"execution.parent", YES),
 		WFODataIsNil(@"execution.eventScopeParent", YES) ]];
+	variables.tenantKeyPath = @"execution.tenantId";
 	variables.readScopes = operating;
 	[service setHandler:variables forEntitySet:@"Variables"];
 	return service;

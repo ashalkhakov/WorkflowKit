@@ -143,6 +143,13 @@
 #include "WFAdHocTests.inc"
 @end
 
+@interface WFTenantMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFTenantMySQLTests
+#include "WFTenantTests.inc"
+@end
+
 @interface WFTransactionMySQLTests : WFMySQLTestCase
 @end
 

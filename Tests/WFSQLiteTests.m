@@ -143,6 +143,13 @@
 #include "WFAdHocTests.inc"
 @end
 
+@interface WFTenantSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFTenantSQLiteTests
+#include "WFTenantTests.inc"
+@end
+
 @interface WFTransactionSQLiteTests : WFSQLiteTestCase
 @end
 

@@ -6,5 +6,6 @@
 - (WFProcessDefinition *)wf_deployedCopyWithVersion:(NSInteger)version
                                         definitionId:(NSString *)definitionId
                                         deploymentId:(NSString *)deploymentId
-                                        resourceName:(NSString *)resourceName;
+                                        resourceName:(NSString *)resourceName
+                                            tenantId:(NSString *)tenantId;
 @end

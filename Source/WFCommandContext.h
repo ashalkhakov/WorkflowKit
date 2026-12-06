@@ -1,5 +1,6 @@
 #import <CoreData/CoreData.h>
 #import "WFTypes.h"
+#import "WFStore.h"
 
 @class WFProcessEngine;
 @protocol WFSpan;
@@ -76,10 +77,17 @@
                   variables:(NSDictionary *)variables;
 /* Delivers the signal to every path waiting for it and starts every
  * process whose start event it is -- or, with processInstanceId, only to
- * that instance's paths. Answers how many it reached. */
+ * that instance's paths; with tenants (WFTenantPredicate's), only to
+ * theirs. Answers how many it reached. */
 - (NSUInteger)broadcastSignal:(NSString *)signalName
                     variables:(NSDictionary *)variables
-            processInstanceId:(NSString *)processInstanceId;
+            processInstanceId:(NSString *)processInstanceId
+                      tenants:(NSArray *)tenants;
+/* The tenants what an instance throws reaches: its own and the shared
+ * ones; every one from an instance of no tenant (nil). */
+- (NSArray *)tenantsReachedFrom:(WFExecutionEntity *)execution;
+/* The tenant of a process instance, running or in history. */
+- (NSString *)tenantOfInstance:(NSString *)processInstanceId;
 /* Deletes the job and does what it was for: triggers its timer event,
  * starts an instance for a timer start event, or continues an async
  * continuation. */

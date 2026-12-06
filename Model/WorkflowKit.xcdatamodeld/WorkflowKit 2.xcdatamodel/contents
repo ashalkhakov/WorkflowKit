@@ -12,6 +12,7 @@
         <attribute name="name" optional="YES" attributeType="String"/>
         <attribute name="resourceName" attributeType="String"/>
         <attribute name="suspended" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <attribute name="version" attributeType="Integer 64" defaultValueString="0" usesScalarValueType="YES"/>
         <attribute name="versionTag" optional="YES" attributeType="String"/>
         <relationship name="starterLinks" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="WFIdentityLink" inverseName="definition" inverseEntity="WFIdentityLink"/>
@@ -24,6 +25,7 @@
             <uniquenessConstraint>
                 <constraint value="key"/>
                 <constraint value="version"/>
+                <constraint value="tenantId"/>
             </uniquenessConstraint>
         </uniquenessConstraints>
         <fetchIndex name="byKeyVersion">
@@ -43,6 +45,7 @@
             </userInfo>
         </attribute>
         <attribute name="name" attributeType="String"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <relationship name="definitions" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="WFDefinitionRecord" inverseName="deployment" inverseEntity="WFDefinitionRecord">
             <userInfo>
                 <entry key="OData.property" value="ProcessDefinitions"/>
@@ -156,6 +159,7 @@
         </attribute>
         <attribute name="superProcessInstanceId" optional="YES" attributeType="String"/>
         <attribute name="suspended" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <attribute name="transitionId" optional="YES" attributeType="String">
             <userInfo>
                 <entry key="OData.served" value="NO"/>
@@ -336,6 +340,7 @@
             </userInfo>
         </attribute>
         <attribute name="suspended" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <relationship name="execution" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="WFExecution" inverseName="tasks" inverseEntity="WFExecution">
             <userInfo>
                 <entry key="OData.served" value="NO"/>
@@ -368,6 +373,7 @@
         <attribute name="processInstanceId" optional="YES" attributeType="String"/>
         <attribute name="subscriptionId" attributeType="String"/>
         <attribute name="sequence" attributeType="Integer 64" defaultValueString="0" usesScalarValueType="YES"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <relationship name="execution" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="WFExecution" inverseName="eventSubscriptions" inverseEntity="WFExecution"/>
         <fetchIndex name="byEvent">
             <fetchIndexElement property="eventType" type="Binary" order="ascending"/>
@@ -398,6 +404,7 @@
         <attribute name="repeat" optional="YES" attributeType="String"/>
         <attribute name="retries" attributeType="Integer 32" defaultValueString="3" usesScalarValueType="YES"/>
         <attribute name="suspended" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <relationship name="execution" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="WFExecution" inverseName="jobs" inverseEntity="WFExecution">
             <userInfo>
                 <entry key="OData.served" value="NO"/>
@@ -429,6 +436,7 @@
         <attribute name="priority" attributeType="Integer 64" defaultValueString="0" usesScalarValueType="YES"/>
         <attribute name="processInstanceId" attributeType="String"/>
         <attribute name="retries" optional="YES" attributeType="Integer 32" usesScalarValueType="NO"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <attribute name="topic" attributeType="String"/>
         <attribute name="workerId" optional="YES" attributeType="String"/>
         <attribute name="suspended" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
@@ -467,6 +475,7 @@
         <attribute name="state" attributeType="String"/>
         <attribute name="superProcessInstanceId" optional="YES" attributeType="String"/>
         <attribute name="deleteReason" optional="YES" attributeType="String"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <fetchIndex name="byProcessInstance">
             <fetchIndexElement property="processInstanceId" type="Binary" order="ascending"/>
         </fetchIndex>
@@ -508,6 +517,7 @@
         <attribute name="incidentType" attributeType="String"/>
         <attribute name="message" optional="YES" attributeType="String"/>
         <attribute name="processInstanceId" optional="YES" attributeType="String"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <relationship name="execution" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="WFExecution" inverseName="incidents" inverseEntity="WFExecution">
             <userInfo>
                 <entry key="OData.served" value="NO"/>
@@ -540,6 +550,7 @@
             </userInfo>
         </attribute>
         <attribute name="startTime" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <fetchIndex name="byProcessInstance">
             <fetchIndexElement property="processInstanceId" type="Binary" order="ascending"/>
         </fetchIndex>
@@ -564,6 +575,7 @@
                 <entry key="OData.key" value="YES"/>
             </userInfo>
         </attribute>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <fetchIndex name="byProcessInstance">
             <fetchIndexElement property="processInstanceId" type="Binary" order="ascending"/>
         </fetchIndex>
@@ -576,6 +588,7 @@
         </userInfo>
     </entity>
     <entity name="WFHistoricVariableUpdate" representedClassName="WFHistoricVariableUpdateEntity" codeGenerationType="class" syncable="YES">
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <attribute name="updateId" attributeType="String">
             <userInfo>
                 <entry key="OData.key" value="YES"/>
@@ -653,6 +666,7 @@
         <attribute name="message" optional="YES" attributeType="String"/>
         <attribute name="processInstanceId" optional="YES" attributeType="String"/>
         <attribute name="state" attributeType="String"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <fetchIndex name="byProcessInstance">
             <fetchIndexElement property="processInstanceId" type="Binary" order="ascending"/>
         </fetchIndex>
@@ -682,6 +696,7 @@
             </userInfo>
         </attribute>
         <attribute name="state" attributeType="String"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <attribute name="timestamp" attributeType="Date" usesScalarValueType="NO"/>
         <fetchIndex name="byProcessInstance">
             <fetchIndexElement property="processInstanceId" type="Binary" order="ascending"/>
@@ -701,6 +716,7 @@
         <attribute name="key" attributeType="String"/>
         <attribute name="name" optional="YES" attributeType="String"/>
         <attribute name="resourceName" attributeType="String"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <attribute name="version" attributeType="Integer 64" defaultValueString="0" usesScalarValueType="YES"/>
         <attribute name="versionTag" optional="YES" attributeType="String"/>
         <relationship name="deployment" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="WFDeployment" inverseName="decisions" inverseEntity="WFDeployment"/>
@@ -711,6 +727,7 @@
             <uniquenessConstraint>
                 <constraint value="key"/>
                 <constraint value="version"/>
+                <constraint value="tenantId"/>
             </uniquenessConstraint>
         </uniquenessConstraints>
         <fetchIndex name="byKeyVersion">
@@ -749,6 +766,7 @@
                 <entry key="OData.served" value="NO"/>
             </userInfo>
         </attribute>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <fetchIndex name="byProcessInstance">
             <fetchIndexElement property="processInstanceId" type="Binary" order="ascending"/>
         </fetchIndex>
@@ -820,6 +838,7 @@
         <attribute name="jsonText" optional="YES" attributeType="String"/>
         <attribute name="name" attributeType="String"/>
         <attribute name="realNumber" optional="YES" attributeType="Double" usesScalarValueType="NO"/>
+        <attribute name="tenantId" optional="YES" attributeType="String"/>
         <attribute name="textValue" optional="YES" attributeType="String"/>
         <attribute name="truthValue" optional="YES" attributeType="Boolean" usesScalarValueType="NO"/>
         <attribute name="type" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
