@@ -19,6 +19,7 @@
 - (void)setForm:(WFFormDefinition *)form;
 - (void)addInputParameter:(WFParameter *)parameter;
 - (void)addOutputParameter:(WFParameter *)parameter;
+- (void)addDataStore:(NSString *)name;
 - (void)addExecutionListener:(WFListener *)listener;
 @end
 
@@ -948,6 +949,12 @@
 {
 	return [self addOutputParameter:name expression:[self parameterValue:value name:name element:elementId]
 	                     forElement:elementId];
+}
+
+- (instancetype)addDataStore:(NSString *)name forElement:(NSString *)elementId
+{
+	[[self.nodes objectForKey:elementId] addDataStore:name];
+	return self;
 }
 
 - (instancetype)addInputParameter:(NSString *)name

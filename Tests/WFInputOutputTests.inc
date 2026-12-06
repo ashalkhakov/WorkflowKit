@@ -269,8 +269,8 @@ WFDataDocument(NSString *extra)
 - (void)testRefusesDataItCannotCopy
 {
 	NSDictionary *cases = @{
-		@"<bpmn:dataInputAssociation><bpmn:sourceRef>store</bpmn:sourceRef>"
-		 @"<bpmn:targetRef>draftIn</bpmn:targetRef></bpmn:dataInputAssociation>": @"data stores",
+		@"<bpmn:dataOutputAssociation><bpmn:sourceRef>store</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>R_note</bpmn:targetRef></bpmn:dataOutputAssociation>": @"a data store is read by an input",
 		@"<bpmn:dataInputAssociation><bpmn:sourceRef>R_order</bpmn:sourceRef><bpmn:sourceRef>R_note</bpmn:sourceRef>"
 		 @"<bpmn:targetRef>draftIn</bpmn:targetRef></bpmn:dataInputAssociation>": @"more than one source",
 		@"<bpmn:dataInputAssociation><bpmn:sourceRef>R_order</bpmn:sourceRef><bpmn:targetRef>draftIn</bpmn:targetRef>"
@@ -301,6 +301,85 @@ WFDataDocument(NSString *extra)
 	XCTAssertNil([WFBpmnReader definitionFromXMLString:none error:&error]);
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"a message or signal throw event its inputs"].location
 		!= NSNotFound, @"%@", error);
+}
+
+/* A picking process whose task take reads the data store stock as its
+ * data input count, and writes its data output left back to it. */
+static NSString *
+WFDataStoreDocument(void)
+{
+	return
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
+		 @"xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\" id=\"d\">"
+		 @"<bpmn:dataStore id=\"DS_stock\" name=\"stock\"/>"
+		 @"<bpmn:process id=\"pick\" isExecutable=\"true\">"
+		 @"<bpmn:dataStoreReference id=\"R_stock\" dataStoreRef=\"DS_stock\"/>"
+		 @"<bpmn:startEvent id=\"start\"/>"
+		 @"<bpmn:serviceTask id=\"take\" camunda:type=\"external\" camunda:topic=\"take\">"
+		 @"<bpmn:ioSpecification><bpmn:dataInput id=\"I_count\" name=\"count\"/>"
+		 @"<bpmn:dataOutput id=\"O_left\" name=\"left\"/>"
+		 @"<bpmn:inputSet><bpmn:dataInputRefs>I_count</bpmn:dataInputRefs></bpmn:inputSet>"
+		 @"<bpmn:outputSet><bpmn:dataOutputRefs>O_left</bpmn:dataOutputRefs></bpmn:outputSet>"
+		 @"</bpmn:ioSpecification>"
+		 @"<bpmn:dataInputAssociation><bpmn:sourceRef>R_stock</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>I_count</bpmn:targetRef></bpmn:dataInputAssociation>"
+		 @"<bpmn:dataOutputAssociation><bpmn:sourceRef>O_left</bpmn:sourceRef>"
+		 @"<bpmn:targetRef>R_stock</bpmn:targetRef></bpmn:dataOutputAssociation>"
+		 @"</bpmn:serviceTask><bpmn:endEvent id=\"end\"/>"
+		 @"<bpmn:sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"take\"/>"
+		 @"<bpmn:sequenceFlow id=\"f2\" sourceRef=\"take\" targetRef=\"end\"/>"
+		 @"</bpmn:process></bpmn:definitions>";
+}
+
+/* A data store is the engine's, not an instance's: null once deployed,
+ * what one instance writes there is what the next one reads. */
+- (void)testADataStoreOutlivesTheInstancesThatShareIt
+{
+	NSError *error = nil;
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:WFDataStoreDocument() error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	XCTAssertEqualObjects([[definition nodeWithId:@"take"] dataStores], (@[ @"stock" ]));
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *first = [self run:definition engine:engine variables:@{}];
+	XCTAssertEqualObjects([engine.runtimeService valueOfDataStore:@"stock" error:&error], [NSNull null], @"%@", error);
+	XCTAssertNil([engine.runtimeService valueOfDataStore:@"nothing" error:&error]);
+	XCTAssertNotNil(error);
+
+	WFExternalTask *task = [self fetch:@"take" engine:engine];
+	XCTAssertEqualObjects([task.variables objectForKey:@"count"], [NSNull null]);
+	XCTAssertTrue([engine.externalTaskService complete:task.externalTaskId workerId:@"w"
+	                                         variables:@{ @"left": @5 } error:&error], @"%@", error);
+	XCTAssertTrue([self ended:first engine:engine]);
+	XCTAssertEqualObjects([engine.runtimeService valueOfDataStore:@"stock" error:NULL], @5);
+
+	WFProcessInstance *second = [engine.runtimeService startProcessInstanceByKey:@"pick" variables:@{} error:&error];
+	XCTAssertNotNil(second, @"%@", error);
+	task = [self fetch:@"take" engine:engine];
+	XCTAssertEqualObjects([task.variables objectForKey:@"count"], @5);
+	XCTAssertTrue([engine.externalTaskService complete:task.externalTaskId workerId:@"w"
+	                                         variables:@{ @"left": @4 } error:&error], @"%@", error);
+	XCTAssertEqualObjects([engine.runtimeService valueOfDataStore:@"stock" error:NULL], @4);
+	XCTAssertNil([[engine.runtimeService variablesForProcessInstance:second.processInstanceId error:NULL]
+		objectForKey:@"stock"], @"not a variable");
+}
+
+- (void)testDataStoresAreWrittenAndReadBack
+{
+	NSError *error = nil;
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:WFDataStoreDocument() error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertNotNil(written, @"%@", error);
+	XCTAssertTrue([written rangeOfString:@"<bpmn:dataStore id=\"DataStore_stock\" name=\"stock\""].location
+		!= NSNotFound, @"%@", written);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	WFFlowNode *take = [again nodeWithId:@"take"];
+	XCTAssertEqualObjects(take.dataStores, (@[ @"stock" ]), @"%@", written);
+	XCTAssertEqualObjects([take.inputParameters valueForKey:@"name"], (@[ @"count" ]));
+	XCTAssertEqualObjects([[take.inputParameters lastObject] expression].expressionString, @"stock");
+	XCTAssertEqualObjects([take.outputParameters valueForKey:@"name"], (@[ @"stock" ]));
+	XCTAssertEqualObjects([[take.outputParameters lastObject] expression].expressionString, @"left");
 }
 
 /* An order process whose events carry data: the message start's data

@@ -16,6 +16,7 @@
 #import "WFExecutionEntity.h"
 #import "WFExecutionEntity+CoreDataProperties.h"
 
+#import "WFDataStoreEntity+CoreDataClass.h"
 #import "WFDecisionRecordEntity+CoreDataClass.h"
 #import "WFDefinitionRecordEntity+CoreDataClass.h"
 #import "WFDeploymentEntity+CoreDataClass.h"

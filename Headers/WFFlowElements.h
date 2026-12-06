@@ -48,6 +48,11 @@
  * activity interrupted by a boundary event maps no outputs. */
 @property (nonatomic, readonly, copy) NSArray<WFParameter *> *inputParameters;
 @property (nonatomic, readonly, copy) NSArray<WFParameter *> *outputParameters;
+/* The data stores it reads or writes, by name: BPMN's data store
+ * references in its data associations. Its parameters' expressions see
+ * each store's value under the store's name, and an output named for one
+ * sets the store, which every instance shares and which outlives them. */
+@property (nonatomic, readonly, copy) NSArray<NSString *> *dataStores;
 /* camunda:executionListener: start and end listeners. */
 @property (nonatomic, readonly, copy) NSArray<WFListener *> *executionListeners;
 /* A user task's or a start event's form: camunda:formKey and

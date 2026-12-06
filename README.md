@@ -148,7 +148,7 @@ The full list, construct by construct, is the
   reads its extensions, but it is a separate engine. It has no Java
   delegates, no scripts (JavaScript, Groovy), no JUEL beyond the
   compatibility subset, and no REST API compatible with Camunda's.
-- **Refused on import**: ad-hoc subprocesses, data stores, message flows between pools (each pool's
+- **Refused on import**: ad-hoc subprocesses, message flows between pools (each pool's
   process is read on its own), tenants and CMMN. The reader names what it refuses rather than dropping
   it.
 - **DMN**: no `PRIORITY` or `OUTPUT ORDER`, business knowledge models or

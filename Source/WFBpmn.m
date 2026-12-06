@@ -125,6 +125,9 @@ WFFormalExpression(NSString *qualifiedName, NSString *text)
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *errors;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *signals;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *escalations;
+/* The data stores nodes read or write, by name, as the ids of their
+ * references in the process. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *dataStores;
 /* The diagram's plane, which shapes and edges go into as their elements
  * are written. */
 @property (nonatomic, strong) NSXMLElement *plane;
@@ -152,6 +155,17 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 	return id;
 }
 
+/* The reference to the data store, for a node that reads or writes it. */
++ (NSString *)idForDataStore:(NSString *)name in:(WFBpmnWriteContext *)context
+{
+	NSString *id = [context.dataStores objectForKey:name];
+	if (id == nil) {
+		id = WFXMLId(@"DataStoreReference_", name);
+		[context.dataStores setObject:id forKey:name];
+	}
+	return id;
+}
+
 + (NSXMLDocument *)documentFromDefinition:(WFProcessDefinition *)definition
                                     error:(NSError **)error
 {
@@ -166,6 +180,7 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 	context.errors = [NSMutableDictionary dictionary];
 	context.signals = [NSMutableDictionary dictionary];
 	context.escalations = [NSMutableDictionary dictionary];
+	context.dataStores = [NSMutableDictionary dictionary];
 	context.plane = WFElement(@"bpmndi:BPMNPlane");
 	WFSet(context.plane, @"id", WFXMLId(@"Plane_", definition.processId));
 	WFSet(context.plane, @"bpmnElement", definition.processId);
@@ -191,6 +206,13 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 	if (![self appendScope:definition to:process context:context error:error]) {
 		return nil;
 	}
+	NSArray *storeNames = [[context.dataStores allKeys] sortedArrayUsingSelector:@selector(compare:)];
+	for (NSString *name in storeNames) {
+		NSXMLElement *reference = WFElement(@"bpmn:dataStoreReference");
+		WFSet(reference, @"id", [context.dataStores objectForKey:name]);
+		WFSet(reference, @"dataStoreRef", WFXMLId(@"DataStore_", name));
+		[process addChild:reference];
+	}
 
 	NSXMLElement *root = WFElement(@"bpmn:definitions");
 	NSDictionary *prefixes = @{ @"bpmn": WFBpmnNamespace, @"bpmndi": WFBpmnDINamespace,
@@ -211,6 +233,12 @@ static NSString * const WFBusinessKeyExpression = @"#{execution.processBusinessK
 		@[ @"bpmn:error", context.errors, @"errorCode" ],
 		@[ @"bpmn:escalation", context.escalations, @"escalationCode" ],
 	];
+	for (NSString *name in storeNames) {
+		NSXMLElement *store = WFElement(@"bpmn:dataStore");
+		WFSet(store, @"id", WFXMLId(@"DataStore_", name));
+		WFSet(store, @"name", name);
+		[root addChild:store];
+	}
 	for (NSArray *kind in references) {
 		NSDictionary *ids = [kind objectAtIndex:1];
 		for (NSString *name in [[ids allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
@@ -802,6 +830,17 @@ WFCaughtCode(NSString *code)
 	if (activation != nil) {
 		[element addChild:WFFormalExpression(@"bpmn:activationCondition", [activation expressionString])];
 	}
+	/* The data stores it reads or writes, as associations that copy
+	 * nothing: its parameters do the copying. */
+	for (NSString *name in node.dataStores) {
+		NSXMLElement *association = WFElement(@"bpmn:dataOutputAssociation");
+		WFSet(association, @"id", WFXMLId(@"DataStoreAssociation_", [NSString stringWithFormat:@"%@_%@",
+			node.elementId, name]));
+		NSXMLElement *target = WFElement(@"bpmn:targetRef");
+		[target setStringValue:[self idForDataStore:name in:context]];
+		[association addChild:target];
+		[element addChild:association];
+	}
 	[parent addChild:element];
 	if (scope != nil && ![self appendScope:scope to:element context:context error:error]) {
 		return NO;
@@ -904,8 +943,6 @@ WFCaughtCode(NSString *code)
 
 #pragma mark - Reader
 
-/* What a data store reference is among the items: not a variable. */
-static NSString * const WFDataStoreItem = @"";
 /* The property bpmn-js gives an activity as the target of a data input
  * association it draws: it shows the data the activity reads, and copies
  * nothing. */
@@ -940,9 +977,11 @@ WFIgnoredElements(void)
 @property (nonatomic, strong) NSDictionary<NSString *, NSXMLElement *> *edges;
 @property (nonatomic, strong) NSCountedSet<NSString *> *flowIds;
 /* Every item-aware element by id -- data objects and references to them,
- * properties, data inputs and outputs -- as the variable it is; a data
- * store reference as WFDataStoreItem. */
+ * properties, data inputs and outputs -- as the variable it is; data
+ * stores and references to them as the store's name. */
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *items;
+/* Which of the items are data stores. */
+@property (nonatomic, strong) NSSet<NSString *> *stores;
 @property (nonatomic, copy) NSString *expressionLanguage;
 @property (nonatomic, strong) NSError *error;
 /* Every problem, the first the error, and the elements they are about:
@@ -1042,24 +1081,32 @@ WFIgnoredElements(void)
 + (void)collectItems:(NSXMLElement *)element
                 into:(NSMutableDictionary *)items
           references:(NSMutableDictionary *)references
+              stores:(NSMutableSet *)stores
 {
 	for (NSXMLElement *e in [self children:element of:WFBpmnNamespace]) {
 		NSString *name = [e localName];
 		NSString *itemId = [self attr:@"id" of:e];
 		if (itemId != nil) {
 			if ([name isEqualToString:@"dataObject"] || [name isEqualToString:@"property"]
-			    || [name isEqualToString:@"dataInput"] || [name isEqualToString:@"dataOutput"]) {
+			    || [name isEqualToString:@"dataInput"] || [name isEqualToString:@"dataOutput"]
+			    || [name isEqualToString:@"dataStore"]) {
 				[items setObject:[self attr:@"name" of:e] ?: itemId forKey:itemId];
-			} else if ([name isEqualToString:@"dataObjectReference"]) {
-				NSString *object = [self attr:@"dataObjectRef" of:e];
+				if ([name isEqualToString:@"dataStore"]) {
+					[stores addObject:itemId];
+				}
+			} else if ([name isEqualToString:@"dataObjectReference"] || [name isEqualToString:@"dataStoreReference"]) {
+				NSString *object = [self attr:[name isEqualToString:@"dataObjectReference"] ? @"dataObjectRef"
+					: @"dataStoreRef" of:e];
 				if (object != nil) {
 					[references setObject:object forKey:itemId];
+				} else if ([name isEqualToString:@"dataStoreReference"]) {
+					/* A store of its own, named for the reference. */
+					[items setObject:[self attr:@"name" of:e] ?: itemId forKey:itemId];
+					[stores addObject:itemId];
 				}
-			} else if ([name isEqualToString:@"dataStoreReference"]) {
-				[items setObject:WFDataStoreItem forKey:itemId];
 			}
 		}
-		[self collectItems:e into:items references:references];
+		[self collectItems:e into:items references:references stores:stores];
 	}
 }
 
@@ -1137,14 +1184,19 @@ WFIgnoredElements(void)
 	context.flowIds = flowIds;
 	NSMutableDictionary *items = [NSMutableDictionary dictionary];
 	NSMutableDictionary *references = [NSMutableDictionary dictionary];
-	[self collectItems:root into:items references:references];
+	NSMutableSet *stores = [NSMutableSet set];
+	[self collectItems:root into:items references:references stores:stores];
 	for (NSString *referenceId in references) {
 		NSString *variable = [items objectForKey:[references objectForKey:referenceId]];
 		if (variable != nil) {
 			[items setObject:variable forKey:referenceId];
 		}
+		if ([stores containsObject:[references objectForKey:referenceId]]) {
+			[stores addObject:referenceId];
+		}
 	}
 	context.items = items;
+	context.stores = stores;
 
 	if ([processes count] == 0) {
 		[problems addObject:WFBpmnError(@"no executable process (isExecutable=\"true\")")];
@@ -1370,6 +1422,13 @@ WFIgnoredElements(void)
 		}
 		NSXMLElement *transformation = [self child:association named:@"transformation"];
 		NSXMLElement *assignment = [self child:association named:@"assignment"];
+		/* A data store it reads or writes, even where nothing is copied:
+		 * its value is the element's to see. */
+		for (NSString *itemId in [sources arrayByAddingObject:targetId ?: @""]) {
+			if ([context.stores containsObject:itemId]) {
+				[builder addDataStore:[context.items objectForKey:itemId] forElement:elementId];
+			}
+		}
 		if ((input && [target isEqualToString:WFPlaceholderProperty])
 		    || ([sources count] == 0 && transformation == nil && assignment == nil)) {
 			continue;
@@ -1388,8 +1447,9 @@ WFIgnoredElements(void)
 					elementId, itemId)];
 				return;
 			}
-			if ([item isEqualToString:WFDataStoreItem]) {
-				[self fail:context error:WFBpmnError(@"%@: data stores are not supported", elementId)];
+			if ([context.stores containsObject:itemId] && ([itemId isEqualToString:targetId ?: @""] ? input : !input)) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a data store is read by an input association, and written by an output one", elementId)];
 				return;
 			}
 		}

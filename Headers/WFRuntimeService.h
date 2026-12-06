@@ -161,6 +161,10 @@
 /* The process instance's own variables. */
 - (NSDictionary *)variablesForProcessInstance:(NSString *)processInstanceId
                                         error:(NSError **)error;
+/* A BPMN data store's value, which every instance shares: NSNull while
+ * none has set it; nil, with an error, for a store no deployed process
+ * uses. */
+- (id)valueOfDataStore:(NSString *)name error:(NSError **)error;
 - (BOOL)setVariables:(NSDictionary *)variables
    processInstanceId:(NSString *)processInstanceId
                error:(NSError **)error;

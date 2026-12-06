@@ -809,6 +809,21 @@
             <entry key="OData.entitySet" value="Forms"/>
         </userInfo>
     </entity>
+    <entity name="WFDataStore" representedClassName="WFDataStoreEntity" codeGenerationType="class" syncable="YES">
+        <attribute name="bytesValue" optional="YES" attributeType="Binary"/>
+        <attribute name="dateTime" optional="YES" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="jsonText" optional="YES" attributeType="String"/>
+        <attribute name="name" attributeType="String"/>
+        <attribute name="realNumber" optional="YES" attributeType="Double" usesScalarValueType="NO"/>
+        <attribute name="textValue" optional="YES" attributeType="String"/>
+        <attribute name="truthValue" optional="YES" attributeType="Boolean" usesScalarValueType="NO"/>
+        <attribute name="type" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
+        <attribute name="updatedAt" optional="YES" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="wholeNumber" optional="YES" attributeType="Integer 64" usesScalarValueType="NO"/>
+        <fetchIndex name="byName">
+            <fetchIndexElement property="name" type="Binary" order="ascending"/>
+        </fetchIndex>
+    </entity>
     <configuration name="API">
         <memberEntity name="WFDefinitionRecord"/>
         <memberEntity name="WFExecution"/>

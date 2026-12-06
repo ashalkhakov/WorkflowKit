@@ -598,6 +598,24 @@ WFServiceError(WFErrorCode code, NSString *message)
 	return variables;
 }
 
+- (id)valueOfDataStore:(NSString *)name error:(NSError **)error
+{
+	__block id value = nil;
+	[_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
+		(void)commandError;
+		WFDataStoreEntity *store = [[command fetch:@"WFDataStore"
+		                                 predicate:[NSPredicate predicateWithFormat:@"name == %@", name ?: @""]
+		                                      sort:nil
+		                                     limit:1] lastObject];
+		value = store != nil ? ([store wf_value] ?: [NSNull null]) : nil;
+		return YES;
+	} error:NULL];
+	if (value == nil && error != NULL) {
+		*error = WFServiceError(WFErrorUnknownElement, [NSString stringWithFormat:@"no data store %@", name]);
+	}
+	return value;
+}
+
 - (BOOL)setVariables:(NSDictionary *)variables
    processInstanceId:(NSString *)processInstanceId
                error:(NSError **)error

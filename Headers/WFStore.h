@@ -42,6 +42,8 @@
 /* Who may start it, stored as starter links of its record. */
 @property (nonatomic, copy) NSArray<NSString *> *candidateStarterUsers;
 @property (nonatomic, copy) NSArray<NSString *> *candidateStarterGroups;
+/* The data stores its elements use, made as it is deployed. */
+@property (nonatomic, copy) NSArray<NSString *> *dataStoreNames;
 /* A timer start event, if any: its id, and the attempts its jobs get. */
 @property (nonatomic, copy) NSString *timerStartActivityId;
 /* Each timer's first firing, a dictionary of @"due" (an NSDate) and

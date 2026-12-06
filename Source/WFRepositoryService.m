@@ -461,6 +461,19 @@ WFRepositoryError(WFErrorCode code, NSString *message)
 			}
 		}
 		record.formDocuments = documents;
+		NSMutableSet *stores = [NSMutableSet set];
+		NSMutableArray *scopes = [NSMutableArray arrayWithObject:definition];
+		while ([scopes count] > 0) {
+			WFProcessDefinition *scope = [scopes lastObject];
+			[scopes removeLastObject];
+			for (WFFlowNode *node in [scope.nodes allValues]) {
+				[stores addObjectsFromArray:node.dataStores];
+				if ([node isKindOfClass:[WFSubProcess class]]) {
+					[scopes addObject:[(WFSubProcess *)node innerDefinition]];
+				}
+			}
+		}
+		record.dataStoreNames = [stores allObjects];
 		WFEvent *start = [definition startEvent];
 		NSMutableArray *messages = [NSMutableArray array];
 		NSMutableArray *signals = [NSMutableArray array];

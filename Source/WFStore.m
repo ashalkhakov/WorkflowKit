@@ -472,6 +472,16 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 				      definition:definitionRow start:[activityId isEqualToString:definition.startEventId]];
 			}
 			[stored addObject:record];
+			/* Its data stores, so that instances find them made. */
+			for (NSString *name in definition.dataStoreNames) {
+				if ([[self fetch:@"WFDataStore" predicate:[NSPredicate predicateWithFormat:@"name == %@", name]
+				            sort:nil limit:1] count] == 0) {
+					WFDataStoreEntity *store = [NSEntityDescription insertNewObjectForEntityForName:@"WFDataStore"
+					                                                         inManagedObjectContext:self->_context];
+					store.name = name;
+					[store wf_setValue:[NSNull null]];
+				}
+			}
 			/* The latest version starts on the message; earlier ones stop. */
 			for (WFEventSubscriptionEntity *old in [self fetch:WFSubscriptionEntityName
 			         predicate:[NSPredicate predicateWithFormat:

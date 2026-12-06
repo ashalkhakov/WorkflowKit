@@ -21,6 +21,8 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @property (nonatomic, readwrite, strong) WFFormDefinition *form;
 @property (nonatomic, strong) NSMutableArray<WFParameter *> *mutableInputParameters;
 @property (nonatomic, strong) NSMutableArray<WFParameter *> *mutableOutputParameters;
+@property (nonatomic, strong) NSMutableArray<NSString *> *mutableDataStores;
+- (void)addDataStore:(NSString *)name;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *mutableExecutionListeners;
 - (void)addExecutionListener:(WFListener *)listener;
 - (void)addInputParameter:(WFParameter *)parameter;
@@ -44,6 +46,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 		_exclusive = YES;
 		_mutableInputParameters = [NSMutableArray array];
 		_mutableOutputParameters = [NSMutableArray array];
+		_mutableDataStores = [NSMutableArray array];
 		_mutableExecutionListeners = [NSMutableArray array];
 		_mutableIncoming = [NSMutableArray array];
 		_mutableOutgoing = [NSMutableArray array];
@@ -107,6 +110,18 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 - (void)addOutputParameter:(WFParameter *)parameter
 {
 	[_mutableOutputParameters addObject:parameter];
+}
+
+- (NSArray<NSString *> *)dataStores
+{
+	return [_mutableDataStores copy];
+}
+
+- (void)addDataStore:(NSString *)name
+{
+	if (name != nil && ![_mutableDataStores containsObject:name]) {
+		[_mutableDataStores addObject:name];
+	}
 }
 
 - (NSString *)description

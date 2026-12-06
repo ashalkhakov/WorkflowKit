@@ -13,6 +13,7 @@
 
 static NSString * const WFExecutionName = @"WFExecution";
 static NSString * const WFVariableName = @"WFVariable";
+static NSString * const WFDataStoreName = @"WFDataStore";
 static NSString * const WFTaskName = @"WFTask";
 static NSString * const WFSubscriptionName = @"WFEventSubscription";
 static NSString * const WFJobName = @"WFJob";
@@ -789,7 +790,7 @@ WFGone(NSManagedObject *object)
 {
 	NSDictionary *inputs = nil;
 	if ([event.inputParameters count] > 0) {
-		NSDictionary *variables = [self visibleVariables:execution];
+		NSDictionary *variables = [self variablesOf:event seenFrom:execution];
 		NSMutableDictionary *values = [NSMutableDictionary dictionary];
 		for (WFParameter *parameter in event.inputParameters) {
 			[values setObject:parameter.expression != nil ? [parameter.expression valueWithVariables:variables]
@@ -1533,14 +1534,14 @@ WFHasConditionalEvents(WFProcessDefinition *definition)
 	if (![node isKindOfClass:[WFEvent class]] || [node.outputParameters count] == 0) {
 		return [payload count] == 0 || [self setVariables:payload from:execution];
 	}
-	NSMutableDictionary *variables = [[self visibleVariables:execution] mutableCopy];
+	NSMutableDictionary *variables = [[self variablesOf:node seenFrom:execution] mutableCopy];
 	[variables addEntriesFromDictionary:payload ?: @{}];
 	NSMutableDictionary *outputs = [NSMutableDictionary dictionary];
 	for (WFParameter *parameter in node.outputParameters) {
 		[outputs setObject:parameter.expression != nil ? [parameter.expression valueWithVariables:variables]
 			: [NSNull null] forKey:parameter.name];
 	}
-	return [self setVariables:outputs from:execution];
+	return [self setOutputs:outputs of:node from:execution];
 }
 
 - (void)event:(WFFlowNode *)node
@@ -3905,6 +3906,60 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 	[self scopeEnded:scope];
 }
 
+#pragma mark - Data stores
+
+/* The data store of that name, made when first used. */
+- (WFDataStoreEntity *)dataStoreNamed:(NSString *)name
+{
+	WFDataStoreEntity *store = [[self fetch:WFDataStoreName
+	                              predicate:[NSPredicate predicateWithFormat:@"name == %@", name]
+	                                   sort:nil
+	                                  limit:1] lastObject];
+	if (store == nil) {
+		store = [self insert:WFDataStoreName];
+		store.name = name;
+		[store wf_setValue:[NSNull null]];
+	}
+	return store;
+}
+
+/* What the node's parameters see: the variables where it is, and the
+ * value of each data store it reads or writes, under the store's name. */
+- (NSDictionary *)variablesOf:(WFFlowNode *)node seenFrom:(WFExecutionEntity *)execution
+{
+	NSDictionary *visible = [self visibleVariables:execution];
+	if ([node.dataStores count] == 0) {
+		return visible;
+	}
+	NSMutableDictionary *variables = [visible mutableCopy];
+	for (NSString *name in node.dataStores) {
+		[variables setObject:[[self dataStoreNamed:name] wf_value] ?: [NSNull null] forKey:name];
+	}
+	return variables;
+}
+
+/* The node's outputs set: those named for a data store it writes into the
+ * store, the others where the execution is. */
+- (BOOL)setOutputs:(NSDictionary *)outputs of:(WFFlowNode *)node from:(WFExecutionEntity *)execution
+{
+	NSMutableDictionary *variables = [outputs mutableCopy];
+	for (NSString *name in node.dataStores) {
+		id value = [outputs objectForKey:name];
+		if (value == nil) {
+			continue;
+		}
+		[variables removeObjectForKey:name];
+		WFDataStoreEntity *store = [self dataStoreNamed:name];
+		if (![store wf_setValue:value]) {
+			[self fail:WFCommandError(WFErrorInvalidState, [NSString stringWithFormat:
+				@"%@: data store %@ cannot hold %@", node.elementId, name, value])];
+			return NO;
+		}
+		store.updatedAt = [NSDate date];
+	}
+	return [variables count] == 0 || [self setVariables:variables from:execution];
+}
+
 #pragma mark - Input and output parameters
 
 /* The activity's inputs, evaluated where the path arrives, become local
@@ -3914,7 +3969,7 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 	if ([node.inputParameters count] == 0) {
 		return YES;
 	}
-	NSDictionary *variables = [self visibleVariables:outer];
+	NSDictionary *variables = [self variablesOf:node seenFrom:outer];
 	for (WFParameter *parameter in node.inputParameters) {
 		id value = parameter.expression != nil ? [parameter.expression valueWithVariables:variables]
 			: [NSNull null];
@@ -3932,13 +3987,13 @@ WFSameKind(WFFlowNode *a, WFFlowNode *b)
 	if ([node.outputParameters count] == 0) {
 		return YES;
 	}
-	NSDictionary *variables = [self visibleVariables:scope];
+	NSDictionary *variables = [self variablesOf:node seenFrom:scope];
 	NSMutableDictionary *outputs = [NSMutableDictionary dictionary];
 	for (WFParameter *parameter in node.outputParameters) {
 		[outputs setObject:parameter.expression != nil ? [parameter.expression valueWithVariables:variables]
 			: [NSNull null] forKey:parameter.name];
 	}
-	return [self setVariables:outputs from:outer];
+	return [self setOutputs:outputs of:node from:outer];
 }
 
 #pragma mark - Tasks

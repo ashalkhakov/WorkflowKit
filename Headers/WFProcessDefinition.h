@@ -242,6 +242,10 @@
 - (instancetype)addOutputParameter:(NSString *)name
                         expression:(WFFeelExpression *)expression
                         forElement:(NSString *)elementId;
+/* The element reads or writes the data store of that name: its
+ * parameters see the store's value under the name, and an output of that
+ * name sets the store. */
+- (instancetype)addDataStore:(NSString *)name forElement:(NSString *)elementId;
 /* A timer event's timer, replacing the duration it was added with. */
 - (instancetype)setTimer:(WFTimer *)timer forElement:(NSString *)elementId;
 /* The same from FEEL: "due", "@\"R3/PT10M\"", "now() + duration(wait)".
