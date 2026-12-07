@@ -166,9 +166,22 @@ it as text.
   nodes are moved, added, pasted and renamed, each is listed by the lane
   it is in (`flowNodeRef`), and the pool grows round what is moved past
   its edge, moving the pools below it down. **Arrange** keeps each node in
-  its lane, stacking the lanes round what they hold. Other participants'
-  pools are drawn, not edited; message flows are not drawn yet. The
-  engine runs the process and ignores its lanes.
+  its lane, stacking the lanes round what they hold. The engine runs the
+  process and ignores its lanes.
+- **Collaborations:** Editor ▸ **Add Participant** adds another pool
+  under the others, with a process of its own (a start event joined to an
+  end event). Each pool is edited as the first one is: a node dropped
+  in a pool goes into that pool's process, its lanes are its own, moving
+  a pool moves its process, and deleting another participant's pool
+  deletes its process. A pool with no process is a participant only.
+  Dragging a flow from a node into another pool's node, or onto the pool
+  itself, makes a **message flow**. It is drawn dashed, from a small
+  circle to an open arrowhead, and listed in the outline with ⤳. It goes
+  between pools only: out of what may send and into what may receive,
+  not out of gateways or catching events, nor into gateways or throwing
+  events. Its ends can be dragged to another node or pool. Arrange lays
+  out each process on its own and stacks the pools, as wide as the
+  widest, with those that have no process at the bottom.
 - **Associations**, such as a compensation boundary's link to its handler,
   are drawn dotted and listed in the outline with ⇢.
 - **Undo and Redo** are the text's: see below. Editor ▸ **Zoom In**,
@@ -211,6 +224,7 @@ the element is:
 - **Every node:** Continuation (asynchronous before and after, exclusive,
   and for activities the retry cycle).
 - **Sequence flow:** its condition, and whether it is its source's default.
+- **Message flow:** Message, the message it carries.
 - **Process:** id, name, executable, starter groups and users, history
   days, task priority.
 

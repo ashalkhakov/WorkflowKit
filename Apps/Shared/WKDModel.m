@@ -85,7 +85,7 @@
 {
 	return [[super journalKeys] arrayByAddingObjectsFromArray:@[
 		@"type", @"kind", @"bounds", @"hasBounds", @"labelBounds", @"eventDefinition", @"interrupting",
-		@"eventSubProcess", @"loop", @"parent", @"host", @"defaultFlow", @"lane",
+		@"eventSubProcess", @"loop", @"parent", @"process", @"host", @"defaultFlow", @"lane",
 		@"childList", @"attachedList", @"incomingList", @"outgoingList" ]];
 }
 
@@ -113,7 +113,7 @@
 	}
 	NSUInteger branches = 0;
 	for (WKDFlow *flow in self.outgoing) {
-		branches += !flow.isAssociation;
+		branches += flow.isSequenceFlow;
 	}
 	return branches > 1;
 }
@@ -140,11 +140,11 @@
 	if ([target.type isEqualToString:@"startEvent"] || [target.type isEqualToString:@"boundaryEvent"]) {
 		return @"Nothing flows into a start or boundary event.";
 	}
-	if (scope != target.parent) {
+	if (scope != target.parent || self.process != target.process) {
 		return @"A flow stays within its process or subprocess.";
 	}
 	for (WKDFlow *flow in self.outgoing) {
-		if (!flow.isAssociation && flow.target == target && ![flow.elementId isEqualToString:flowId ?: @""]) {
+		if (flow.isSequenceFlow && flow.target == target && ![flow.elementId isEqualToString:flowId ?: @""]) {
 			return @"The two are joined already.";
 		}
 	}
@@ -182,7 +182,48 @@
 + (NSArray<NSString *> *)journalKeys
 {
 	return [[super journalKeys] arrayByAddingObjectsFromArray:@[
-		@"source", @"target", @"isAssociation", @"hasCondition", @"waypoints", @"labelBounds" ]];
+		@"source", @"target", @"sourcePool", @"targetPool", @"isAssociation", @"isMessageFlow", @"hasCondition",
+		@"waypoints", @"labelBounds" ]];
+}
+
+- (BOOL)isSequenceFlow
+{
+	return !self.isAssociation && !self.isMessageFlow;
+}
+
+- (NSString *)sourceId
+{
+	return self.source.elementId ?: self.sourcePool.elementId;
+}
+
+- (NSString *)targetId
+{
+	return self.target.elementId ?: self.targetPool.elementId;
+}
+
+static NSRect
+WKDEndBounds(WKDNode *node, WKDLane *pool)
+{
+	if (node != nil) {
+		return node.hasBounds ? node.bounds : NSZeroRect;
+	}
+	return pool.hasBounds ? pool.bounds : NSZeroRect;
+}
+
+- (NSRect)sourceBounds
+{
+	return WKDEndBounds(self.source, self.sourcePool);
+}
+
+- (NSRect)targetBounds
+{
+	return WKDEndBounds(self.target, self.targetPool);
+}
+
+- (BOOL)endsHaveBounds
+{
+	return (self.source != nil ? self.source.hasBounds : self.sourcePool.hasBounds)
+		&& (self.target != nil ? self.target.hasBounds : self.targetPool.hasBounds);
 }
 
 - (BOOL)isDefault
@@ -214,7 +255,8 @@
 + (NSArray<NSString *> *)journalKeys
 {
 	return [[super journalKeys] arrayByAddingObjectsFromArray:@[
-		@"bounds", @"hasBounds", @"isPool", @"horizontal", @"parent", @"depth", @"children", @"nodeList", @"otherIds" ]];
+		@"bounds", @"hasBounds", @"isPool", @"process", @"horizontal", @"parent", @"depth", @"children", @"nodeList",
+		@"otherIds" ]];
 }
 
 - (NSArray<WKDNode *> *)nodes { return [_nodeList copy]; }
@@ -247,7 +289,8 @@
 		_changedElements = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
 		_deletedElements = [NSMutableArray array];
 		_lanes = @[];
-		_otherPools = @[];
+		_pools = @[];
+		_processes = @[];
 		_journal = [[WKDJournal alloc] initWithModel:self];
 	}
 	return self;
@@ -292,6 +335,55 @@
 	return container != nil ? container.children : self.topNodes;
 }
 
+- (NSArray<WKDNode *> *)topNodesOfProcess:(NSXMLElement *)process
+{
+	NSMutableArray *top = [NSMutableArray array];
+	for (WKDNode *node in _nodeList) {
+		if (node.parent == nil && node.host == nil && node.process == process) {
+			[top addObject:node];
+		}
+	}
+	return top;
+}
+
+- (WKDLane *)poolOfProcess:(NSXMLElement *)process
+{
+	for (WKDLane *pool in _pools) {
+		if (process != nil && pool.process == process) {
+			return pool;
+		}
+	}
+	return nil;
+}
+
+- (WKDLane *)pool
+{
+	return [self poolOfProcess:_process];
+}
+
+- (NSArray<WKDLane *> *)otherPools
+{
+	WKDLane *own = self.pool;
+	NSMutableArray *others = [NSMutableArray array];
+	for (WKDLane *pool in _pools) {
+		if (pool != own) {
+			[others addObject:pool];
+		}
+	}
+	return others;
+}
+
+- (NSArray<WKDLane *> *)lanesOfProcess:(NSXMLElement *)process
+{
+	NSMutableArray *lanes = [NSMutableArray array];
+	for (WKDLane *lane in _lanes) {
+		if (lane.process == process) {
+			[lanes addObject:lane];
+		}
+	}
+	return lanes;
+}
+
 - (WKDLane *)laneOf:(WKDNode *)node
 {
 	return node.lane;
@@ -327,16 +419,46 @@
 		}
 	}
 	NSMutableArray *bands = [NSMutableArray arrayWithArray:_lanes];
-	if (_pool != nil) {
-		[bands addObject:_pool];
-	}
-	[bands addObjectsFromArray:_otherPools];
+	[bands addObjectsFromArray:_pools];
 	for (WKDLane *lane in bands) {
 		if (lane.hasBounds) {
 			bounds = NSIsEmptyRect(bounds) ? lane.bounds : NSUnionRect(bounds, lane.bounds);
 		}
 	}
 	return bounds;
+}
+
+- (NSString *)refusalOfMessageFlowFrom:(WKDModelElement *)source to:(WKDModelElement *)target
+                                except:(NSString *)flowId
+{
+	WKDNode *from = [source isKindOfClass:[WKDNode class]] ? (WKDNode *)source : nil;
+	WKDNode *to = [target isKindOfClass:[WKDNode class]] ? (WKDNode *)target : nil;
+	WKDLane *fromPool = [source isKindOfClass:[WKDLane class]] && ((WKDLane *)source).isPool ? (WKDLane *)source : nil;
+	WKDLane *toPool = [target isKindOfClass:[WKDLane class]] && ((WKDLane *)target).isPool ? (WKDLane *)target : nil;
+	if ((from == nil && fromPool == nil) || (to == nil && toPool == nil)
+	    || from.kind == WKDShapeArtifact || to.kind == WKDShapeArtifact) {
+		return @"Message flows join flow nodes and pools.";
+	}
+	WKDLane *sourceSide = fromPool ?: [self poolOfProcess:from.process];
+	WKDLane *targetSide = toPool ?: [self poolOfProcess:to.process];
+	if ((from != nil && to != nil && from.process == to.process) || (sourceSide != nil && sourceSide == targetSide)) {
+		return @"A message flow goes between pools, not within one.";
+	}
+	NSArray *silent = @[ @"startEvent", @"intermediateCatchEvent", @"boundaryEvent" ];
+	if (from.kind == WKDShapeGateway || [silent containsObject:from.type ?: @""]) {
+		return @"Gateways and catching events send no messages.";
+	}
+	NSArray *deaf = @[ @"endEvent", @"intermediateThrowEvent" ];
+	if (to.kind == WKDShapeGateway || [deaf containsObject:to.type ?: @""]) {
+		return @"Gateways and throwing events receive no messages.";
+	}
+	for (WKDFlow *flow in _flowList) {
+		if (flow.isMessageFlow && ![flow.elementId isEqualToString:flowId ?: @""]
+		    && [flow.sourceId isEqualToString:source.elementId] && [flow.targetId isEqualToString:target.elementId]) {
+			return @"The two are joined already.";
+		}
+	}
+	return nil;
 }
 
 #pragma mark Changes
@@ -364,8 +486,8 @@
 	for (WKDLane *lane in _lanes) {
 		[_changedElements addObject:lane];
 	}
-	if (_pool != nil) {
-		[_changedElements addObject:_pool];
+	for (WKDLane *pool in _pools) {
+		[_changedElements addObject:pool];
 	}
 }
 
@@ -376,8 +498,8 @@
 	return @{
 		@"nodeList": [self.nodeList copy], @"flowList": [self.flowList copy],
 		@"nodesById": [self.nodesById copy], @"flowsById": [self.flowsById copy], @"lanesById": [self.lanesById copy],
-		@"pool": self.pool ?: [NSNull null], @"lanes": self.lanes, @"otherPools": self.otherPools,
-		@"plane": self.plane ?: [NSNull null],
+		@"pools": self.pools, @"lanes": self.lanes, @"processes": self.processes,
+		@"collaboration": self.collaboration ?: [NSNull null], @"plane": self.plane ?: [NSNull null],
 	};
 }
 
@@ -394,10 +516,11 @@
 	self.nodesById = [[state objectForKey:@"nodesById"] mutableCopy];
 	self.flowsById = [[state objectForKey:@"flowsById"] mutableCopy];
 	self.lanesById = [[state objectForKey:@"lanesById"] mutableCopy];
-	id pool = [state objectForKey:@"pool"];
-	self.pool = pool != [NSNull null] ? pool : nil;
+	self.pools = [state objectForKey:@"pools"];
 	self.lanes = [state objectForKey:@"lanes"];
-	self.otherPools = [state objectForKey:@"otherPools"];
+	self.processes = [state objectForKey:@"processes"];
+	id collaboration = [state objectForKey:@"collaboration"];
+	self.collaboration = collaboration != [NSNull null] ? collaboration : nil;
 	id plane = [state objectForKey:@"plane"];
 	self.plane = plane != [NSNull null] ? plane : nil;
 }
@@ -411,7 +534,8 @@
 		return [self.flowsById objectForKey:element.elementId] == element;
 	}
 	return [element isKindOfClass:[WKDLane class]]
-		&& ([self.lanesById objectForKey:element.elementId] == element || self.pool == element);
+		&& ([self.lanesById objectForKey:element.elementId] == element
+		    || [self.pools indexOfObjectIdenticalTo:(WKDLane *)element] != NSNotFound);
 }
 
 /* By the id the node names, then by identity: a node with an element's
@@ -431,10 +555,7 @@
 			[candidates addObject:found];
 		}
 	}
-	if (self.pool != nil) {
-		[candidates addObject:self.pool];
-	}
-	[candidates addObjectsFromArray:self.otherPools];
+	[candidates addObjectsFromArray:self.pools];
 	for (WKDModelElement *candidate in candidates) {
 		if (candidate.element == element || candidate.diagramElement == element) {
 			return YES;
@@ -447,12 +568,19 @@
 
 - (WKDNode *)makeNodeOfType:(NSString *)type elementId:(NSString *)elementId in:(WKDNode *)container
 {
+	return [self makeNodeOfType:type elementId:elementId in:container process:nil];
+}
+
+- (WKDNode *)makeNodeOfType:(NSString *)type elementId:(NSString *)elementId in:(WKDNode *)container
+                    process:(NSXMLElement *)process
+{
 	[self.journal willChangeModel];
 	WKDNode *node = [[WKDNode alloc] init];
 	node.model = self;
 	node.elementId = elementId;
 	node.type = type;
 	node.kind = [WKDElementType named:type].kind;
+	node.process = container != nil ? container.process : process ?: self.process;
 	[node willChange];
 	if (container != nil) {
 		[container willChange];
@@ -496,6 +624,29 @@
 	[flow willChange];
 	[self setSource:source ofFlow:flow];
 	[self setTarget:target ofFlow:flow];
+	[self.flowList addObject:flow];
+	[self.flowsById setObject:flow forKey:elementId];
+	return flow;
+}
+
+- (WKDFlow *)makeMessageFlowFrom:(WKDNode *)source pool:(WKDLane *)sourcePool
+                              to:(WKDNode *)target pool:(WKDLane *)targetPool elementId:(NSString *)elementId
+{
+	[self.journal willChangeModel];
+	WKDFlow *flow = [[WKDFlow alloc] init];
+	flow.model = self;
+	flow.elementId = elementId;
+	flow.isMessageFlow = YES;
+	flow.waypoints = @[];
+	[flow willChange];
+	if (source != nil) {
+		[self setSource:source ofFlow:flow];
+	}
+	flow.sourcePool = source == nil ? sourcePool : nil;
+	if (target != nil) {
+		[self setTarget:target ofFlow:flow];
+	}
+	flow.targetPool = target == nil ? targetPool : nil;
 	[self.flowList addObject:flow];
 	[self.flowsById setObject:flow forKey:elementId];
 	return flow;

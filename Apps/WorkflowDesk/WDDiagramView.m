@@ -200,10 +200,7 @@ WDBadge(id<DKSurface> surface, NSPoint centre, NSUInteger count, DKColor colour)
 		return;
 	}
 	/* Pools and lanes under everything. */
-	NSMutableArray<WKDLane *> *bands = [NSMutableArray arrayWithArray:self.model.otherPools];
-	if (self.model.pool != nil) {
-		[bands addObject:self.model.pool];
-	}
+	NSMutableArray<WKDLane *> *bands = [NSMutableArray arrayWithArray:self.model.pools];
 	[bands addObjectsFromArray:self.model.lanes];
 	for (WKDLane *band in bands) {
 		if (band.hasBounds) {
@@ -219,6 +216,8 @@ WDBadge(id<DKSurface> surface, NSPoint centre, NSUInteger count, DKColor colour)
 		if (connection.isAssociation) {
 			WKDDrawAssociation(surface, connection.waypoints, colour,
 			                   ![WKDAttribute(connection.element, @"associationDirection") ?: @"None" isEqualToString:@"None"]);
+		} else if (connection.isMessageFlow) {
+			WKDDrawMessageFlow(surface, connection.waypoints, WKDInk(), nil);
 		} else {
 			WKDDrawFlow(surface, connection.waypoints, colour, connection.isDefault,
 			            connection.hasCondition && connection.source.kind == WKDShapeActivity, nil);

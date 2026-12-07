@@ -43,7 +43,8 @@ Two processes are drawn in a pool divided into lanes, as most modelled
 processes are: `loan-application` (the loan system, underwriters and
 payments) and `expense-review` (the employee, finance and the reviewers).
 The engine runs a pool's process and ignores its lanes; the designer
-keeps each node listed by the lane it is drawn in.
+keeps each node listed by the lane it is drawn in. `purchasing` has two
+pools, each with a process of its own, and messages between them.
 
 The diagrams are laid out by the designer's own Arrange, and the pictures
 are drawn by its renderer: after changing a file, run
@@ -199,6 +200,26 @@ needs.
 - Input and output parameters on a task (`=count(items)`).
 - An asynchronous continuation (`camunda:asyncBefore`) with a retry cycle
   (`R3/PT5M`), and a manual task.
+
+## Purchasing
+
+`purchasing/` — a buyer and a supplier: one collaboration, two processes.
+
+![Purchasing](../../docs/examples/purchasing.png)
+
+- Message flows between the two pools. The buyer's send task starts the
+  supplier's process at its message start event. The supplier's send
+  task reaches the buyer's receive task, and its message end event
+  reaches the buyer's message catch event.
+- A conversation whose correlation key is the purchase order number:
+  each message carries `poNumber`. Each side keeps the number as it sends
+  or receives. A confirmation or an invoice goes to the one buyer's
+  instance with that number, not to another waiting order.
+- A start event with fields, so WorkflowDesk can start an order.
+
+The test starts two orders, `PO-1` and `PO-2`. It confirms and ships the
+second at the supplier and pays its invoice. The first order still
+awaits its confirmation.
 
 ## Inventory
 

@@ -54,6 +54,7 @@ WKDFirstDifference(NSString *a, NSString *b)
 		@"modeller": WKDModellerFile,
 		@"undrawn": WKDUndrawnFile,
 		@"lanes": WKDLanesFile,
+		@"collaboration": WKDCollaborationFile,
 	}];
 	NSString *here = [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
 	NSString *examples = [[here stringByAppendingPathComponent:@"../../../Examples/Processes"] stringByStandardizingPath];
@@ -112,8 +113,9 @@ WKDFirstDifference(NSString *a, NSString *b)
 		XCTAssertEqualObjects([model.flows valueForKey:@"elementId"], [diagram.flows valueForKey:@"elementId"], @"%@", name);
 		for (WKDFlow *connection in diagram.flows) {
 			WKDFlow *flow = [model flowWithId:connection.elementId];
-			XCTAssertEqualObjects(flow.source.elementId, connection.source.elementId, @"%@ %@", name, connection.elementId);
-			XCTAssertEqualObjects(flow.target.elementId, connection.target.elementId, @"%@ %@", name, connection.elementId);
+			XCTAssertEqualObjects(flow.sourceId, connection.sourceId, @"%@ %@", name, connection.elementId);
+			XCTAssertEqualObjects(flow.targetId, connection.targetId, @"%@ %@", name, connection.elementId);
+			XCTAssertEqual(flow.isMessageFlow, connection.isMessageFlow, @"%@ %@", name, connection.elementId);
 			XCTAssertEqualObjects(flow.name, connection.name, @"%@ %@", name, connection.elementId);
 			XCTAssertEqual(flow.isAssociation, connection.isAssociation, @"%@ %@", name, connection.elementId);
 			XCTAssertEqual(flow.isDefault, connection.isDefault, @"%@ %@", name, connection.elementId);
@@ -124,8 +126,10 @@ WKDFirstDifference(NSString *a, NSString *b)
 			if ([flow.waypoints count] > 0) {
 				XCTAssertEqualObjects(flow.waypoints, connection.waypoints, @"%@ %@", name, connection.elementId);
 			}
-			XCTAssertTrue([flow.source.outgoing containsObject:flow], @"%@ %@", name, connection.elementId);
-			XCTAssertTrue([flow.target.incoming containsObject:flow], @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.source == nil || [flow.source.outgoing containsObject:flow], @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.target == nil || [flow.target.incoming containsObject:flow], @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.source != nil || flow.sourcePool.isPool, @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.target != nil || flow.targetPool.isPool, @"%@ %@", name, connection.elementId);
 		}
 		XCTAssertEqualObjects(model.pool.elementId, diagram.pool.elementId, @"%@", name);
 		XCTAssertEqualObjects([model.lanes valueForKey:@"elementId"], [diagram.lanes valueForKey:@"elementId"], @"%@", name);

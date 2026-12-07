@@ -1400,6 +1400,12 @@ WKDSetFlagConstraint(NSXMLDocument *document, NSXMLElement *field, NSString *nam
 		[sections addObject:[WKDSection sectionTitled:@"Listeners" properties:@[ [self listenersOfTask:NO events:@[ @"take" ]] ]]];
 		return sections;
 	}
+	if ([type isEqualToString:@"messageFlow"]) {
+		/* The message it carries, which its target waits for by name. */
+		[sections addObject:[WKDSection sectionTitled:@"Message" properties:@[
+			[WKDProperty labelled:@"Message" in:nil reference:@"messageRef" to:@"message" key:@"name"] ]]];
+		return sections;
+	}
 	WKDElementType *elementType = [WKDElementType named:type];
 	WKDShapeKind kind = elementType.kind;
 	if ([type isEqualToString:@"userTask"]) {

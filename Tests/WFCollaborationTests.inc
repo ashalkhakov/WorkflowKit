@@ -127,6 +127,23 @@
 	}
 }
 
+/* A flow to the supplier's message start event, not its pool, starts an
+ * instance just the same. */
+- (void)testAFlowToAMessageStartEventStartsTheProcess
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *xml = [[self orderAndSupplierWithKeys:nil properties:nil]
+		stringByReplacingOccurrencesOfString:@"targetRef=\"P_supplier\"" withString:@"targetRef=\"s2\""];
+	XCTAssertTrue([self deployXML:xml engine:engine error:&error], @"%@", error);
+	NSString *order = [engine.runtimeService startProcessInstanceByKey:@"order" businessKey:@"o-1" variables:nil
+	                                                             error:&error].processInstanceId;
+	XCTAssertNotNil(order, @"%@", error);
+	NSArray *suppliers = [self suppliers:engine];
+	XCTAssertEqual([suppliers count], (NSUInteger)1);
+	XCTAssertEqualObjects([[suppliers firstObject] businessKey], @"o-1");
+}
+
 /* Along the flows, by business key: the send task starts the supplier
  * with the order's business key, and the supplier's end event reaches the
  * order with it, not the other one waiting. The delegate hears both. */

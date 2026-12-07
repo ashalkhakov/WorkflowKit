@@ -43,6 +43,7 @@
 @property (nonatomic, readwrite) BOOL eventSubProcess;
 @property (nonatomic, readwrite, copy) NSString *loop;
 @property (nonatomic, readwrite, weak) WKDNode *parent;
+@property (nonatomic, readwrite, strong) NSXMLElement *process;
 @property (nonatomic, readwrite, weak) WKDNode *host;
 @property (nonatomic, readwrite, weak) WKDFlow *defaultFlow;
 @property (nonatomic, readwrite, weak) WKDLane *lane;
@@ -58,7 +59,10 @@
 @interface WKDFlow ()
 @property (nonatomic, readwrite, weak) WKDNode *source;
 @property (nonatomic, readwrite, weak) WKDNode *target;
+@property (nonatomic, readwrite, weak) WKDLane *sourcePool;
+@property (nonatomic, readwrite, weak) WKDLane *targetPool;
 @property (nonatomic, readwrite) BOOL isAssociation;
+@property (nonatomic, readwrite) BOOL isMessageFlow;
 @property (nonatomic, readwrite) BOOL hasCondition;
 @property (nonatomic, readwrite, copy) NSArray<NSValue *> *waypoints;
 @property (nonatomic, readwrite) NSRect labelBounds;
@@ -68,6 +72,7 @@
 @property (nonatomic, readwrite) NSRect bounds;
 @property (nonatomic, readwrite) BOOL hasBounds;
 @property (nonatomic, readwrite) BOOL isPool;
+@property (nonatomic, readwrite, strong) NSXMLElement *process;
 @property (nonatomic, readwrite) BOOL horizontal;
 @property (nonatomic, readwrite, weak) WKDLane *parent;
 @property (nonatomic, readwrite) NSUInteger depth;
@@ -81,9 +86,10 @@
 @property (nonatomic, readwrite, strong) NSXMLDocument *document;
 @property (nonatomic, readwrite, strong) NSXMLElement *process;
 @property (nonatomic, readwrite, strong) NSXMLElement *plane;
-@property (nonatomic, readwrite, strong) WKDLane *pool;
+@property (nonatomic, readwrite, copy) NSArray<NSXMLElement *> *processes;
+@property (nonatomic, readwrite, strong) NSXMLElement *collaboration;
+@property (nonatomic, readwrite, copy) NSArray<WKDLane *> *pools;
 @property (nonatomic, readwrite, copy) NSArray<WKDLane *> *lanes;
-@property (nonatomic, readwrite, copy) NSArray<WKDLane *> *otherPools;
 @property (nonatomic, strong) NSMutableArray<WKDNode *> *nodeList;
 @property (nonatomic, strong) NSMutableArray<WKDFlow *> *flowList;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, WKDNode *> *nodesById;
@@ -112,12 +118,18 @@
 - (BOOL)carries:(NSXMLNode *)node;
 
 /* Elements made and removed. A node of the type in the container (nil: the
- * process), with no carrier element until the writer makes it; a flow
- * between two nodes; an element removed with its links -- a node's flows
- * and boundary events go with it, as do what it contains. */
+ * top level of the process, or of the first process), with no carrier
+ * element until the writer makes it; a flow between two nodes; a message
+ * flow between nodes or pools (the other end nil); an element removed
+ * with its links -- a node's flows and boundary events go with it, as do
+ * what it contains. */
 - (WKDNode *)makeNodeOfType:(NSString *)type elementId:(NSString *)elementId in:(WKDNode *)container;
+- (WKDNode *)makeNodeOfType:(NSString *)type elementId:(NSString *)elementId in:(WKDNode *)container
+                    process:(NSXMLElement *)process;
 - (WKDFlow *)makeFlowFrom:(WKDNode *)source to:(WKDNode *)target elementId:(NSString *)elementId
               association:(BOOL)association;
+- (WKDFlow *)makeMessageFlowFrom:(WKDNode *)source pool:(WKDLane *)sourcePool
+                              to:(WKDNode *)target pool:(WKDLane *)targetPool elementId:(NSString *)elementId;
 - (void)removeNode:(WKDNode *)node;
 /* The element under another id, which no element has. */
 - (void)renameElement:(WKDModelElement *)element to:(NSString *)elementId;
@@ -150,7 +162,8 @@
 
 /* WKDBpmnWriter.m: the model's changes written into the carrier. */
 @interface WKDModel (WKDWriting)
-/* The plane that shows the process, made when the document has none. */
+/* The plane that shows the collaboration, or the process when there is
+ * none, made when the document has none. */
 - (NSXMLElement *)ensurePlane;
 - (void)writeChanges;
 /* Only the element's place in the diagram -- a shape's bounds, an edge's

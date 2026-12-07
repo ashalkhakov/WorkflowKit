@@ -20,6 +20,7 @@
 		04A4FC7A43F1B4E4C1AE94E8 /* WKDNotation.m in WorkflowDesigner */ = { isa = PBXBuildFile; fileRef = 8968F2663E8679B4CE73B22A /* WKDNotation.m */; };
 		04A7E7B664F5F1A7062F21B3 /* WKDOutlineViewController.m in WKUTests */ = { isa = PBXBuildFile; fileRef = AFAC5E9D7D9595737153158D /* WKDOutlineViewController.m */; };
 		056FF322E3CF53539859EDB7 /* WKDModel.m in WKUTests */ = { isa = PBXBuildFile; fileRef = 254F05ED2DD00EE0D425F244 /* WKDModel.m */; };
+		05738FF6905985619B5C2392 /* WKDCollaborationTests.m in WorkflowDesignerTests */ = { isa = PBXBuildFile; fileRef = 687764B7645328E9FDF99589 /* WKDCollaborationTests.m */; };
 		0586533527BD1F289556227C /* ODataKit.framework in WorkflowKitTests */ = { isa = PBXBuildFile; fileRef = 5E1B4F3E53B317B4D500DC05 /* ODataKit.framework */; };
 		05A3D7C6A89563CB02970376 /* WKDRowLongText.xib in WorkflowDesigner */ = { isa = PBXBuildFile; fileRef = 6D63EE10EF83EEACACB020EE /* WKDRowLongText.xib */; };
 		07E07A18CF33116E785C6439 /* WKDClipboardTests.m in WorkflowDesignerTests */ = { isa = PBXBuildFile; fileRef = 3CD2252AA3B4D1DD0E75B874 /* WKDClipboardTests.m */; };
@@ -716,6 +717,7 @@
 		661DFFAB93BC806F5D0BDAD9 /* WKDElementModel.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDElementModel.m; sourceTree = "<group>"; };
 		66896F9F2D69BA336BF10919 /* WFMessageCorrelation.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFMessageCorrelation.m; sourceTree = "<group>"; };
 		67B24703A45CD039231852E6 /* WDTracing.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WDTracing.m; sourceTree = "<group>"; };
+		687764B7645328E9FDF99589 /* WKDCollaborationTests.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDCollaborationTests.m; sourceTree = "<group>"; };
 		692F1B7765335C1AEFD7CBD7 /* WKDTableModel.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDTableModel.m; sourceTree = "<group>"; };
 		693B6C5E6C9A4660D1ED1172 /* WFFormService.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WFFormService.h; sourceTree = "<group>"; };
 		6A1E9AF4DEDB378BF4BB16D2 /* WFODataSupport.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFODataSupport.inc; sourceTree = "<group>"; };
@@ -1117,6 +1119,7 @@
 				22E248FF48B60108749DDF90 /* WKDTypesTests.m */,
 				93EE081D11A016B115F4F662 /* WKDAlignmentTests.m */,
 				24366C59B2265C50342A6B51 /* WKDLanesTests.m */,
+				687764B7645328E9FDF99589 /* WKDCollaborationTests.m */,
 				E429B6036062E322C41BF768 /* WKDLayoutTests.m */,
 				41AFDFC42580B2BEEB0E08CD /* WKDPropertiesTests.m */,
 				AD2A1A5020DC79FD2A7B2A81 /* WKDTablesTests.m */,
@@ -2343,6 +2346,7 @@
 				168EFE1966EE16C725220701 /* WKDTypesTests.m in WorkflowDesignerTests */,
 				34E3335C0B9D32A60519205C /* WKDAlignmentTests.m in WorkflowDesignerTests */,
 				6A550032F2B916FFE89BA973 /* WKDLanesTests.m in WorkflowDesignerTests */,
+				05738FF6905985619B5C2392 /* WKDCollaborationTests.m in WorkflowDesignerTests */,
 				E072A4F861AED46DD3E26589 /* WKDLayoutTests.m in WorkflowDesignerTests */,
 				776CFB20A9E03665187A5FF8 /* WKDPropertiesTests.m in WorkflowDesignerTests */,
 				40176337BB8E3A15F972900F /* WKDTablesTests.m in WorkflowDesignerTests */,

@@ -66,7 +66,7 @@ WKDGateways(void)
 	}
 	BOOL incoming = NO, outgoing = NO;
 	for (WKDFlow *connection in [shape.incoming arrayByAddingObjectsFromArray:shape.outgoing]) {
-		if (connection.isAssociation) {
+		if (!connection.isSequenceFlow) {
 			continue;
 		}
 		incoming = incoming || connection.target == shape;

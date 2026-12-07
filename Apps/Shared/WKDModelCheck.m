@@ -1,4 +1,5 @@
 #import "WKDModelPriv.h"
+#import "WKDXML.h"
 
 static NSArray *
 WKDIds(NSArray *elements)
@@ -37,6 +38,7 @@ WKDSame(id a, id b)
 		else if (node.eventSubProcess != read.eventSubProcess) differs = @"event subprocess";
 		else if (!WKDSame(node.loop, read.loop)) differs = @"loop";
 		else if (!WKDSame(node.parent.elementId, read.parent.elementId)) differs = @"parent";
+		else if (!WKDSame(WKDAttribute(node.process, @"id"), WKDAttribute(read.process, @"id"))) differs = @"process";
 		else if (!WKDSame(node.host.elementId, read.host.elementId)) differs = @"host";
 		else if (!WKDSame(node.defaultFlow.elementId, read.defaultFlow.elementId)) differs = @"default flow";
 		else if (!WKDSame(node.lane.elementId, read.lane.elementId)) {
@@ -61,7 +63,9 @@ WKDSame(id a, id b)
 		if (!WKDSame(flow.name, read.name)) differs = @"name";
 		else if (!WKDSame(flow.source.elementId, read.source.elementId)) differs = @"source";
 		else if (!WKDSame(flow.target.elementId, read.target.elementId)) differs = @"target";
-		else if (flow.isAssociation != read.isAssociation) differs = @"kind";
+		else if (!WKDSame(flow.sourcePool.elementId, read.sourcePool.elementId)) differs = @"source pool";
+		else if (!WKDSame(flow.targetPool.elementId, read.targetPool.elementId)) differs = @"target pool";
+		else if (flow.isAssociation != read.isAssociation || flow.isMessageFlow != read.isMessageFlow) differs = @"kind";
 		else if (flow.hasCondition != read.hasCondition) differs = @"condition";
 		else if (!WKDSame(flow.waypoints, read.waypoints)) {
 			differs = [NSString stringWithFormat:@"waypoints %@, read %@", flow.waypoints, read.waypoints];
@@ -77,14 +81,18 @@ WKDSame(id a, id b)
 	if (!WKDSame(self.pool.elementId, other.pool.elementId)) {
 		return @"pool";
 	}
+	if ([self.processes count] != [other.processes count]) {
+		return @"processes";
+	}
+	for (NSUInteger i = 0; i < [self.processes count]; i++) {
+		if (!WKDSame(WKDAttribute(self.processes[i], @"id"), WKDAttribute(other.processes[i], @"id"))) {
+			return @"processes";
+		}
+	}
 	NSMutableArray *lanes = [NSMutableArray arrayWithArray:self.lanes];
 	NSMutableArray *read = [NSMutableArray arrayWithArray:other.lanes];
-	if (self.pool != nil) {
-		[lanes addObject:self.pool];
-		[read addObject:other.pool];
-	}
-	[lanes addObjectsFromArray:self.otherPools];
-	[read addObjectsFromArray:other.otherPools];
+	[lanes addObjectsFromArray:self.pools];
+	[read addObjectsFromArray:other.pools];
 	if (!WKDSame(WKDIds(lanes), WKDIds(read))) {
 		return [NSString stringWithFormat:@"lanes %@, read afresh %@", WKDIds(lanes), WKDIds(read)];
 	}
@@ -94,6 +102,7 @@ WKDSame(id a, id b)
 		if (!WKDSame(lane.name, again.name)) differs = @"name";
 		else if (lane.hasBounds != again.hasBounds || !NSEqualRects(lane.bounds, again.bounds)) differs = @"bounds";
 		else if (lane.horizontal != again.horizontal) differs = @"orientation";
+		else if (!WKDSame(WKDAttribute(lane.process, @"id"), WKDAttribute(again.process, @"id"))) differs = @"process";
 		else if (!WKDSame(lane.parent.elementId, again.parent.elementId)) differs = @"parent";
 		else if (!WKDSame(WKDIds(lane.children), WKDIds(again.children))) differs = @"children";
 		else if (![[NSSet setWithArray:lane.flowNodeIds] isEqualToSet:[NSSet setWithArray:again.flowNodeIds]]) differs = @"nodes";

@@ -2,9 +2,10 @@
 #import "WKDNotation.h"
 
 /*
- * The process a BPMN document holds, as objects: its flow nodes, the flows
- * between them, its pools and lanes, and where its diagram (BPMN DI) puts
- * each. The objects are the model. Editors change them, and undo puts them
+ * The process a BPMN document holds, as objects -- or, for a collaboration,
+ * the process of each of its pools: their flow nodes, the sequence flows
+ * between them and the message flows between pools, the pools and lanes,
+ * and where the diagram (BPMN DI) puts each. The objects are the model. Editors change them, and undo puts them
  * back; the XML is what other tools read and write, read once into the
  * model when a document is opened (WKDBpmnReader) and written from it into
  * the same document, the carrier, where it changed (WKDBpmnWriter).
@@ -48,6 +49,8 @@
 @property (nonatomic, readonly, copy) NSString *loop;
 /* The subprocess it is in; nil at the process's top level. */
 @property (nonatomic, readonly, weak) WKDNode *parent;
+/* The process it is in, whose pool it is drawn in. */
+@property (nonatomic, readonly, strong) NSXMLElement *process;
 /* What it contains directly, boundary events aside, in document order. */
 @property (nonatomic, readonly, copy) NSArray<WKDNode *> *children;
 /* A boundary event's activity, and an activity's boundary events. */
@@ -91,10 +94,23 @@
 @end
 
 @interface WKDFlow : WKDModelElement
+/* Its ends: nodes, or for a message flow a node or a pool. */
 @property (nonatomic, readonly, weak) WKDNode *source;
 @property (nonatomic, readonly, weak) WKDNode *target;
+@property (nonatomic, readonly, weak) WKDLane *sourcePool;
+@property (nonatomic, readonly, weak) WKDLane *targetPool;
+/* Their ids, and their bounds; NSZeroRect for an end without a shape. */
+@property (nonatomic, readonly) NSString *sourceId;
+@property (nonatomic, readonly) NSString *targetId;
+@property (nonatomic, readonly) NSRect sourceBounds;
+@property (nonatomic, readonly) NSRect targetBounds;
+@property (nonatomic, readonly) BOOL endsHaveBounds;
 /* An association rather than a sequence flow: drawn dotted. */
 @property (nonatomic, readonly) BOOL isAssociation;
+/* A message flow between pools, in the collaboration: drawn dashed. */
+@property (nonatomic, readonly) BOOL isMessageFlow;
+/* Neither: a sequence flow, what a token takes. */
+@property (nonatomic, readonly) BOOL isSequenceFlow;
 /* An association with an arrow: its associationDirection is not None. */
 @property (nonatomic, readonly) BOOL isDirected;
 /* Its source's default flow. */
@@ -111,6 +127,9 @@
 @property (nonatomic, readonly) BOOL hasBounds;
 /* A participant rather than a lane. */
 @property (nonatomic, readonly) BOOL isPool;
+/* The process it divides, or a pool's: nil for a pool whose process is
+ * not in the document, which is drawn and not edited. */
+@property (nonatomic, readonly, strong) NSXMLElement *process;
 /* Its name down its left side; NO: along its top. */
 @property (nonatomic, readonly) BOOL horizontal;
 /* The lane it divides; nil for a pool and the lanes dividing it. */
@@ -154,13 +173,31 @@
  * aside. */
 - (NSArray<WKDNode *> *)nodesIn:(WKDNode *)container;
 
+/* Every process read, the first one (process) first: those the
+ * collaboration's pools name. */
+@property (nonatomic, readonly, copy) NSArray<NSXMLElement *> *processes;
+/* The collaboration; nil when the document has none. */
+@property (nonatomic, readonly, strong) NSXMLElement *collaboration;
+/* Its participants, in document order. */
+@property (nonatomic, readonly, copy) NSArray<WKDLane *> *pools;
 /* The process's pool; nil when no collaboration names it. */
-@property (nonatomic, readonly, strong) WKDLane *pool;
-/* The process's lanes, each before those dividing it, in document order. */
+@property (nonatomic, readonly) WKDLane *pool;
+/* The pool of that process; nil when none names it. */
+- (WKDLane *)poolOfProcess:(NSXMLElement *)process;
+/* Every process's lanes, each before those dividing it, in document order. */
 @property (nonatomic, readonly, copy) NSArray<WKDLane *> *lanes;
 @property (nonatomic, readonly, copy) NSArray<WKDLane *> *leafLanes;
-/* The collaboration's other participants: drawn, not edited. */
+/* One process's lanes, and its top-level nodes, boundary events aside. */
+- (NSArray<WKDLane *> *)lanesOfProcess:(NSXMLElement *)process;
+- (NSArray<WKDNode *> *)topNodesOfProcess:(NSXMLElement *)process;
+/* The pools other than the process's own. */
 @property (nonatomic, readonly, copy) NSArray<WKDLane *> *otherPools;
+/* Why a message flow cannot go from the source to the target -- each a
+ * node or a pool -- or nil when it can: it goes between pools, out of what
+ * sends and into what receives, and joins two ends not joined already but
+ * by `except`. */
+- (NSString *)refusalOfMessageFlowFrom:(WKDModelElement *)source to:(WKDModelElement *)target
+                                except:(NSString *)flowId;
 /* A lane or a pool, the process's or another's, by its id. */
 - (WKDLane *)laneWithId:(NSString *)elementId;
 /* The innermost lane listing the node; nil when none does. */

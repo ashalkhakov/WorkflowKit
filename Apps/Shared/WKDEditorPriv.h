@@ -54,12 +54,18 @@
 - (void)keepLanes;
 /* A lane's or the pool's new size (-resizeElement:to: for them). */
 - (void)resizeBand:(NSString *)elementId to:(NSRect)bounds;
-/* Lanes and pools removed, inside a change; the nodes stay. */
+/* Lanes and pools removed, inside a change; the nodes stay, but for
+ * another process's pool: its process goes with it. */
 - (void)removeBands:(NSArray<NSString *> *)elementIds;
 /* Leaf lane id to the ids of the nodes it lists. */
 - (NSDictionary<NSString *, NSArray<NSString *> *> *)laneMembership;
-/* After a layout: each lane's nodes stacked in a band of their own. */
-- (void)stackLanes:(NSDictionary<NSString *, NSArray<NSString *> *> *)membership;
+/* After a layout: each of the process's lanes' nodes stacked in a band of
+ * their own, its pool round them reaching right at least to `least`. The
+ * pool's bottom. */
+- (double)stackLanes:(NSDictionary<NSString *, NSArray<NSString *> *> *)membership of:(NSXMLElement *)process
+                right:(double)least;
+/* Where the process's nodes are, their names with them. */
+- (NSRect)contentOf:(NSXMLElement *)process;
 @end
 
 /* The prefix of a new node's id: Event, Gateway, Activity. */

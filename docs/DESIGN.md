@@ -405,10 +405,15 @@ XML is the carrier: the models are read from it and written into it.
 
 ### WKDModel, WKDNode, WKDFlow, WKDLane — structurers, information holders
 
-- **Know:** the process as linked objects, with the diagram's bounds and
-  routes; a node's form and decision key; a top-level definition by value.
+- **Know:** the processes as linked objects, with the diagram's bounds and
+  routes: the first process and those the collaboration's pools name,
+  each node's process, each pool's process (none for a participant only)
+  and its lanes, message flows between nodes or pools; a node's form and
+  decision key; a top-level definition by value.
 - **Decide:** what a node may become (`-typesItMayBecome`), whether a
   sequence flow may go from it to another (`-refusalToFlowTo:except:`),
+  whether a message flow may join two nodes or pools
+  (`-refusalOfMessageFlowFrom:to:except:`, the model's),
   what goes with it when it moves, is copied or removed
   (`idsGoingWithIt`); whether a gateway is a split, a flow directed, and
   a flow's route between its ends' shapes.
@@ -419,7 +424,8 @@ XML is the carrier: the models are read from it and written into it.
 - **Does:** every change to a process, made to the model and written where
   it changed, one undo step each: inserting, connecting, moving, deleting,
   renaming, changing a type, a node's form and decision, a default flow,
-  a loop, a timer's kind.
+  a loop, a timer's kind; pools, lanes and participants, each pool's
+  process kept round its own nodes and laid out on its own.
 - **Collaborates with:** the model, which it asks what is allowed;
   `WKDJournal`, which takes a step back.
 

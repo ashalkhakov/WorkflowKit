@@ -192,8 +192,11 @@ WFMessageError(NSString *message)
 		for (WFEventSubscriptionEntity *subscription in recipients) {
 			NSString *definitionId = subscription.execution != nil
 				? [[command definitionForExecution:subscription.execution] definitionId] : subscription.definitionId;
+			/* A start subscription names the process it starts: a flow
+			 * to its start event reaches it as one to its pool does. */
+			NSString *reached = subscription.execution != nil ? subscription.activityId : nil;
 			if (![definitionId isEqualToString:target.definitionId]
-			    || (flow.targetId != nil && ![subscription.activityId isEqualToString:flow.targetId])) {
+			    || (flow.targetId != nil && reached != nil && ![reached isEqualToString:flow.targetId])) {
 				continue;
 			}
 			[subscription.execution != nil ? waiting : starts addObject:subscription];

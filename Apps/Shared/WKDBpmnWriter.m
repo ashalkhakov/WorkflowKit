@@ -205,13 +205,28 @@ WKDByDiagramIndex(id a, id b, void *context)
 			WKDSetAttribute(definition, @"id", [NSString stringWithFormat:@"%@_%@", prefix, node.elementId]);
 			[carrier addChild:definition];
 		}
-		WKDLogAdd(self.journal, node.parent != nil ? node.parent.element : self.process, carrier);
+		WKDLogAdd(self.journal, node.parent != nil ? node.parent.element : node.process ?: self.process, carrier);
 		return carrier;
 	}
 	WKDFlow *flow = (WKDFlow *)element;
-	NSXMLElement *carrier = WKDNewElement(self.document, WKDBpmnNamespace, flow.isAssociation ? @"association" : @"sequenceFlow");
+	NSXMLElement *carrier = WKDNewElement(self.document, WKDBpmnNamespace,
+		flow.isMessageFlow ? @"messageFlow" : flow.isAssociation ? @"association" : @"sequenceFlow");
 	WKDSetAttribute(carrier, @"id", flow.elementId);
-	WKDLogAdd(self.journal, flow.target.parent != nil ? flow.target.parent.element : self.process, carrier);
+	if (flow.isMessageFlow) {
+		/* After the collaboration's participants and message flows. */
+		NSXMLElement *collaboration = self.collaboration;
+		NSUInteger index = 0;
+		for (NSXMLNode *child in [collaboration children]) {
+			if (WKDIs(child, WKDBpmnNamespace, @"participant") || WKDIs(child, WKDBpmnNamespace, @"messageFlow")
+			    || WKDIs(child, WKDBpmnNamespace, @"documentation") || WKDIs(child, WKDBpmnNamespace, @"extensionElements")) {
+				index = [child index] + 1;
+			}
+		}
+		WKDLogInsert(self.journal, collaboration, carrier, index);
+		return carrier;
+	}
+	WKDLogAdd(self.journal, flow.target.parent != nil ? flow.target.parent.element : flow.target.process ?: self.process,
+	          carrier);
 	return carrier;
 }
 
@@ -291,7 +306,7 @@ WKDByDiagramIndex(id a, id b, void *context)
 {
 	NSMutableSet *wanted = [NSMutableSet set];
 	for (WKDFlow *flow in flows) {
-		if (!flow.isAssociation) {
+		if (flow.isSequenceFlow) {
 			[wanted addObject:flow.elementId];
 		}
 	}
@@ -311,7 +326,7 @@ WKDByDiagramIndex(id a, id b, void *context)
 		}
 	}
 	for (WKDFlow *flow in flows) {
-		if (flow.isAssociation || [known containsObject:flow.elementId]) {
+		if (!flow.isSequenceFlow || [known containsObject:flow.elementId]) {
 			continue;
 		}
 		NSXMLElement *ref = WKDNewElement(self.document, WKDBpmnNamespace, local);
@@ -348,8 +363,8 @@ WKDByDiagramIndex(id a, id b, void *context)
 {
 	NSXMLElement *element = flow.element;
 	WKDWriteAttribute(self.journal, element, @"name", flow.name);
-	WKDWriteAttribute(self.journal, element, @"sourceRef", flow.source.elementId);
-	WKDWriteAttribute(self.journal, element, @"targetRef", flow.target.elementId);
+	WKDWriteAttribute(self.journal, element, @"sourceRef", flow.sourceId);
+	WKDWriteAttribute(self.journal, element, @"targetRef", flow.targetId);
 	[self writeEdgeOf:flow];
 }
 
@@ -479,12 +494,14 @@ WKDByDiagramIndex(id a, id b, void *context)
 - (NSXMLElement *)ensurePlane
 {
 	if (self.plane == nil) {
+		/* The collaboration's, when there is one: its pools are shown. */
 		NSString *processId = WKDAttribute(self.process, @"id");
+		NSString *shown = WKDAttribute(self.collaboration, @"id") ?: processId;
 		NSXMLElement *diagram = WKDNewElement(self.document, WKDBpmnDINamespace, @"BPMNDiagram");
 		WKDSetAttribute(diagram, @"id", [NSString stringWithFormat:@"BPMNDiagram_%@", processId]);
 		NSXMLElement *plane = WKDNewElement(self.document, WKDBpmnDINamespace, @"BPMNPlane");
 		WKDSetAttribute(plane, @"id", [NSString stringWithFormat:@"BPMNPlane_%@", processId]);
-		WKDSetAttribute(plane, @"bpmnElement", processId);
+		WKDSetAttribute(plane, @"bpmnElement", shown);
 		[diagram addChild:plane];
 		[self.journal willChangeModel];
 		WKDLogAdd(self.journal, [self.document rootElement], diagram);

@@ -33,6 +33,10 @@ void WKDDrawLabel(id<DKSurface> surface, NSString *name, NSRect rect);
 /* An association through the points in the colour: dotted, with an open
  * arrowhead when it is directed. */
 void WKDDrawAssociation(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, BOOL directed);
+/* A message flow through the points in the colour: dashed, from a small
+ * open circle to an open arrowhead; its name, when given, where
+ * WKDFlowLabelRect puts it. */
+void WKDDrawMessageFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, NSString *name);
 /* The outline of a node of the type in the rectangle: a circle for an
  * event, a diamond for a gateway, a rounded box for the rest -- for marks
  * laid over a node in its own shape. */

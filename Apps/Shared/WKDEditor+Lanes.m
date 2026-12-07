@@ -17,24 +17,24 @@ WKDPointAt(double x, double y)
 
 /* What the lanes' changes share. */
 @interface WKDEditor (WKDLanesHelpers)
-- (NSArray<WKDNode *> *)laneMembers;
-- (NSUInteger)laneLevels;
-- (WKDLane *)leafLaneAt:(NSPoint)point;
+- (NSArray<WKDNode *> *)laneMembersOf:(NSXMLElement *)process;
+- (NSUInteger)laneLevelsOf:(NSXMLElement *)process;
+- (WKDLane *)leafLaneAt:(NSPoint)point of:(NSXMLElement *)process;
 - (void)setRefs:(NSArray<NSString *> *)ids of:(WKDLane *)lane;
 - (NSString *)makePool;
 - (NSXMLElement *)newLane:(NSRect)bounds;
-- (void)shiftBelow:(double)line by:(double)dy;
+- (void)shiftBelow:(double)line by:(double)dy pool:(WKDLane *)changing;
 @end
 
 @implementation WKDEditor (WKDLanesHelpers)
 
-/* The process's own nodes at its top level, boundary events with them:
- * what lanes list. */
-- (NSArray<WKDNode *> *)laneMembers
+/* A process's own nodes at its top level, boundary events with them:
+ * what its lanes list. */
+- (NSArray<WKDNode *> *)laneMembersOf:(NSXMLElement *)process
 {
 	NSMutableArray *members = [NSMutableArray array];
 	for (WKDNode *shape in self.model.nodes) {
-		if (shape.parent == nil && shape.kind != WKDShapeArtifact) {
+		if (shape.parent == nil && shape.kind != WKDShapeArtifact && shape.process == process) {
 			[members addObject:shape];
 		}
 	}
@@ -42,23 +42,23 @@ WKDPointAt(double x, double y)
 }
 
 /* How many bands of lanes a pool's content is to the right of. */
-- (NSUInteger)laneLevels
+- (NSUInteger)laneLevelsOf:(NSXMLElement *)process
 {
 	NSUInteger levels = 0;
-	for (WKDLane *lane in self.model.lanes) {
+	for (WKDLane *lane in [self.model lanesOfProcess:process]) {
 		levels = MAX(levels, lane.depth + 1);
 	}
 	return levels;
 }
 
-/* The leaf lane a point is in: the one holding it, else the nearest
- * across. nil when no leaf lane has bounds. */
-- (WKDLane *)leafLaneAt:(NSPoint)point
+/* The process's leaf lane a point is in: the one holding it, else the
+ * nearest across. nil when none of its leaf lanes has bounds. */
+- (WKDLane *)leafLaneAt:(NSPoint)point of:(NSXMLElement *)process
 {
 	WKDLane *nearest = nil;
 	double best = DBL_MAX;
 	for (WKDLane *lane in self.model.leafLanes) {
-		if (!lane.hasBounds) {
+		if (!lane.hasBounds || lane.process != process) {
 			continue;
 		}
 		NSRect r = lane.bounds;
@@ -183,9 +183,9 @@ WKDPointAt(double x, double y)
 }
 
 /* Everything below the line moved down by dy (up, for less than 0), and
- * the pool and the lanes the line crosses or ends made taller by it:
- * shapes, names, bends, lanes. */
-- (void)shiftBelow:(double)line by:(double)dy
+ * the pool changing and its lanes the line crosses or ends made taller by
+ * it: shapes, names, bends, lanes; the other pools below it move. */
+- (void)shiftBelow:(double)line by:(double)dy pool:(WKDLane *)changing
 {
 	for (WKDNode *shape in self.model.nodes) {
 		if (shape.hasBounds && NSMidY(shape.bounds) > line) {
@@ -213,38 +213,15 @@ WKDPointAt(double x, double y)
 			}
 		}
 	}
-	/* Message flows' bends, which the diagram does not read. */
-	NSMutableSet *messageFlows = [NSMutableSet set];
-	for (NSXMLElement *collaboration in WKDChildren([self.document rootElement], WKDBpmnNamespace, @"collaboration")) {
-		for (NSXMLElement *flow in WKDChildren(collaboration, WKDBpmnNamespace, @"messageFlow")) {
-			[messageFlows addObject:WKDAttribute(flow, @"id") ?: @""];
-		}
-	}
-	for (NSXMLElement *plane in WKDDescendants([self.document rootElement], WKDBpmnDINamespace, @"BPMNPlane")) {
-		for (NSXMLElement *edge in WKDChildren(plane, WKDBpmnDINamespace, @"BPMNEdge")) {
-			if (![messageFlows containsObject:WKDAttribute(edge, @"bpmnElement") ?: @""]) {
-				continue;
-			}
-			for (NSXMLElement *waypoint in WKDChildren(edge, WKDDINamespace, @"waypoint")) {
-				double y = WKDNumber(waypoint, @"y");
-				if (y > line) {
-					WKDLogAttribute(self.model.journal, waypoint, @"y", WKDFormat(y + dy));
-				}
-			}
-		}
-	}
-	/* The process's pool and lanes, and the other pools below. */
+	/* The pool and its lanes, and the other pools and theirs below. */
 	NSMutableArray *bands = [NSMutableArray arrayWithArray:self.model.lanes];
-	if (self.model.pool != nil) {
-		[bands addObject:self.model.pool];
-	}
-	[bands addObjectsFromArray:self.model.otherPools];
+	[bands addObjectsFromArray:self.model.pools];
 	for (WKDLane *lane in bands) {
 		NSRect r = lane.bounds;
 		if (!lane.hasBounds) {
 			continue;
 		}
-		BOOL other = lane.isPool && lane != self.model.pool;
+		BOOL other = (lane.isPool && lane != changing) || (!lane.isPool && lane.process != changing.process);
 		if (other && NSMinY(r) < line - 0.5) {
 			continue;
 		}
@@ -266,11 +243,19 @@ WKDPointAt(double x, double y)
  * no longer listed. Only what changed is written. */
 - (void)keepLanes
 {
-	WKDLane *pool = self.model.pool;
-	if (pool == nil && [self.model.lanes count] == 0) {
+	for (NSXMLElement *process in self.model.processes) {
+		[self keepLanesOf:process];
+	}
+}
+
+- (void)keepLanesOf:(NSXMLElement *)process
+{
+	WKDLane *pool = [self.model poolOfProcess:process];
+	NSArray<WKDLane *> *lanes = [self.model lanesOfProcess:process];
+	if (pool == nil && [lanes count] == 0) {
 		return;
 	}
-	NSArray<WKDNode *> *members = [self laneMembers];
+	NSArray<WKDNode *> *members = [self laneMembersOf:process];
 	if (pool.hasBounds && pool.horizontal) {
 		NSRect content = NSZeroRect;
 		for (WKDNode *shape in members) {
@@ -285,7 +270,7 @@ WKDPointAt(double x, double y)
 		NSRect old = pool.bounds;
 		double left = 0, right = 0, top = 0, bottom = 0;
 		if (!NSIsEmptyRect(content)) {
-			double inner = NSMinX(old) + WKDLaneBandWidth * (1 + [self laneLevels]);
+			double inner = NSMinX(old) + WKDLaneBandWidth * (1 + [self laneLevelsOf:process]);
 			left = MAX(0, inner - (NSMinX(content) - 20));
 			right = MAX(0, NSMaxX(content) + 20 - NSMaxX(old));
 			top = MAX(0, NSMinY(old) - (NSMinY(content) - 20));
@@ -294,7 +279,7 @@ WKDPointAt(double x, double y)
 		if (left + right + top + bottom > 0) {
 			[self setBounds:NSMakeRect(NSMinX(old) - left, NSMinY(old) - top, NSWidth(old) + left + right,
 			                           NSHeight(old) + top + bottom) of:pool.elementId];
-			for (WKDLane *lane in self.model.lanes) {
+			for (WKDLane *lane in lanes) {
 				NSRect r = lane.bounds;
 				if (!lane.hasBounds) {
 					continue;
@@ -312,8 +297,12 @@ WKDPointAt(double x, double y)
 		}
 	}
 
-	NSArray<WKDLane *> *lanes = self.model.lanes;
-	if ([self.model.leafLanes count] == 0) {
+	lanes = [self.model lanesOfProcess:process];
+	BOOL leaves = NO;
+	for (WKDLane *lane in lanes) {
+		leaves = leaves || [lane.children count] == 0;
+	}
+	if (!leaves) {
 		return;
 	}
 	NSMutableSet *present = [NSMutableSet set];
@@ -330,12 +319,12 @@ WKDPointAt(double x, double y)
 		}
 		[refs setObject:kept forKey:lane.elementId];
 	}
-	for (WKDNode *shape in [self laneMembers]) {
+	for (WKDNode *shape in members) {
 		WKDNode *placed = shape.host ?: shape;
 		if (!placed.hasBounds) {
 			continue;
 		}
-		WKDLane *target = [self leafLaneAt:NSMakePoint(NSMidX(placed.bounds), NSMidY(placed.bounds))];
+		WKDLane *target = [self leafLaneAt:NSMakePoint(NSMidX(placed.bounds), NSMidY(placed.bounds)) of:process];
 		WKDLane *current = [self.model laneOf:shape];
 		if (target == nil || target == current) {
 			continue;
@@ -364,14 +353,15 @@ WKDPointAt(double x, double y)
 - (void)resizeBand:(NSString *)elementId to:(NSRect)bounds
 {
 	WKDLane *band = [self.model laneWithId:elementId];
-	WKDLane *pool = self.model.pool;
-	if (band == nil || !band.hasBounds || (band.isPool && band != pool)) {
+	WKDLane *pool = band.isPool ? band : [self.model poolOfProcess:band.process];
+	if (band == nil || !band.hasBounds) {
 		return;
 	}
+	NSArray<WKDLane *> *lanes = band.process != nil ? [self.model lanesOfProcess:band.process] : @[];
 	NSRect old = band.bounds;
 	/* No lane shorter than the least: the ones at the bottom included. */
 	double least = WKDLaneMinimum;
-	for (WKDLane *lane in self.model.lanes) {
+	for (WKDLane *lane in lanes) {
 		if (lane != band && fabs(NSMaxY(lane.bounds) - NSMaxY(old)) < 1 && NSMinY(lane.bounds) >= NSMinY(old) - 0.5) {
 			least = MAX(least, NSHeight(old) - NSHeight(lane.bounds) + WKDLaneMinimum);
 		}
@@ -383,14 +373,14 @@ WKDPointAt(double x, double y)
 	}
 	[self change:@"Resize" with:^{
 		if (fabs(dy) >= 1) {
-			[self shiftBelow:NSMaxY(old) by:dy];
+			[self shiftBelow:NSMaxY(old) by:dy pool:pool];
 		}
 		if (fabs(right) >= 1) {
 			/* Across: the pool and every lane in it end where it now does. */
-			double end = MAX(NSMaxX(old) + right, NSMinX(self.model.pool.bounds) + 200);
-			NSMutableArray *bands = [NSMutableArray arrayWithArray:self.model.lanes];
-			if (self.model.pool != nil) {
-				[bands addObject:self.model.pool];
+			double end = MAX(NSMaxX(old) + right, NSMinX(pool.bounds) + 200);
+			NSMutableArray *bands = [NSMutableArray arrayWithArray:lanes];
+			if (pool != nil) {
+				[bands addObject:pool];
 			}
 			for (WKDLane *lane in bands) {
 				NSRect r = lane.bounds;
@@ -408,11 +398,24 @@ WKDPointAt(double x, double y)
 {
 	self.needsSync = YES;
 	NSMutableSet *gone = [NSMutableSet set];
-	WKDLane *pool = self.model.pool;
-	BOOL poolGoes = pool != nil && [elementIds containsObject:pool.elementId];
+	NSMutableArray<WKDLane *> *poolsGoing = [NSMutableArray array];
 	for (NSString *elementId in elementIds) {
 		WKDLane *lane = [self.model laneWithId:elementId];
-		if (lane == nil || lane.isPool || poolGoes) {
+		if (lane.isPool) {
+			[poolsGoing addObject:lane];
+		}
+	}
+	BOOL (^poolGoes)(NSXMLElement *) = ^BOOL(NSXMLElement *process) {
+		for (WKDLane *pool in poolsGoing) {
+			if (pool.process != nil && pool.process == process) {
+				return YES;
+			}
+		}
+		return NO;
+	};
+	for (NSString *elementId in elementIds) {
+		WKDLane *lane = [self.model laneWithId:elementId];
+		if (lane == nil || lane.isPool || poolGoes(lane.process)) {
 			continue;
 		}
 		NSXMLElement *set = (NSXMLElement *)[lane.element parent];
@@ -437,31 +440,53 @@ WKDPointAt(double x, double y)
 			WKDLogDetach(self.model.journal, set);
 		}
 	}
-	if (poolGoes) {
+	NSXMLElement *collaboration = self.model.collaboration;
+	for (WKDLane *pool in poolsGoing) {
 		[gone addObject:pool.elementId];
-		for (WKDLane *lane in self.model.lanes) {
-			[gone addObject:lane.elementId];
-		}
-		WKDLogDetach(self.model.journal, WKDChild(self.model.process, WKDBpmnNamespace, @"laneSet"));
-		NSXMLElement *collaboration = (NSXMLElement *)[pool.element parent];
-		for (NSXMLElement *flow in WKDChildren(collaboration, WKDBpmnNamespace, @"messageFlow")) {
-			if ([WKDAttribute(flow, @"sourceRef") isEqualToString:pool.elementId]
-			    || [WKDAttribute(flow, @"targetRef") isEqualToString:pool.elementId]) {
-				[gone addObject:WKDAttribute(flow, @"id") ?: @""];
-				WKDLogDetach(self.model.journal, flow);
+		NSXMLElement *process = pool.process;
+		if (process != nil) {
+			for (WKDLane *lane in [self.model lanesOfProcess:process]) {
+				[gone addObject:lane.elementId];
 			}
+			WKDLogDetach(self.model.journal, WKDChild(process, WKDBpmnNamespace, @"laneSet"));
 		}
-		WKDLogDetach(self.model.journal, pool.element);
-		if ([WKDChildren(collaboration, WKDBpmnNamespace, @"participant") count] == 0) {
-			/* The plane shows the process again. */
-			NSString *collaborationId = WKDAttribute(collaboration, @"id");
-			for (NSXMLElement *plane in WKDDescendants([self.document rootElement], WKDBpmnDINamespace, @"BPMNPlane")) {
-				if ([WKDAttribute(plane, @"bpmnElement") isEqualToString:collaborationId]) {
-					WKDLogAttribute(self.model.journal, plane, @"bpmnElement", self.model.processId);
+		if (process != nil && process != self.model.process) {
+			/* Another process goes with its pool: its nodes and flows too. */
+			for (WKDNode *node in self.model.nodes) {
+				if (node.process == process) {
+					[gone addObject:node.elementId];
 				}
 			}
-			WKDLogDetach(self.model.journal, collaboration);
+			for (WKDFlow *flow in self.model.flows) {
+				if (!flow.isMessageFlow && flow.source.process == process) {
+					[gone addObject:flow.elementId];
+				}
+			}
+			WKDLogDetach(self.model.journal, process);
 		}
+		WKDLogDetach(self.model.journal, pool.element);
+	}
+	/* The message flows to and from what went. */
+	for (NSXMLElement *flow in WKDChildren(collaboration, WKDBpmnNamespace, @"messageFlow")) {
+		if ([gone containsObject:WKDAttribute(flow, @"sourceRef") ?: @""]
+		    || [gone containsObject:WKDAttribute(flow, @"targetRef") ?: @""]) {
+			[gone addObject:WKDAttribute(flow, @"id") ?: @""];
+			WKDLogDetach(self.model.journal, flow);
+		}
+	}
+	if ([poolsGoing count] > 0 && collaboration != nil
+	    && [WKDChildren(collaboration, WKDBpmnNamespace, @"participant") count] == 0) {
+		/* The plane shows the process again. */
+		NSString *collaborationId = WKDAttribute(collaboration, @"id");
+		for (NSXMLElement *plane in WKDDescendants([self.document rootElement], WKDBpmnDINamespace, @"BPMNPlane")) {
+			if ([WKDAttribute(plane, @"bpmnElement") isEqualToString:collaborationId]) {
+				WKDLogAttribute(self.model.journal, plane, @"bpmnElement", self.model.processId);
+			}
+		}
+		for (NSXMLElement *flow in WKDChildren(collaboration, WKDBpmnNamespace, @"messageFlow")) {
+			[gone addObject:WKDAttribute(flow, @"id") ?: @""];
+		}
+		WKDLogDetach(self.model.journal, collaboration);
 	}
 	for (NSXMLElement *plane in WKDDescendants([self.document rootElement], WKDBpmnDINamespace, @"BPMNPlane")) {
 		for (NSXMLElement *child in WKDChildren(plane, WKDBpmnDINamespace, nil)) {
@@ -477,18 +502,20 @@ WKDPointAt(double x, double y)
  * to bottom as the lanes are, and the pool and its lanes round them. The
  * nodes keep their lanes, which `membership` gives -- leaf lane id to the
  * ids of the nodes it held before. */
-- (void)stackLanes:(NSDictionary<NSString *, NSArray<NSString *> *> *)membership
+- (double)stackLanes:(NSDictionary<NSString *, NSArray<NSString *> *> *)membership of:(NSXMLElement *)process
+                right:(double)least
 {
-	WKDLane *pool = self.model.pool;
-	NSArray<WKDLane *> *leaves = self.model.leafLanes;
-	if (pool == nil && [leaves count] == 0) {
-		return;
-	}
-	NSRect content = self.model.contentBounds;
-	for (WKDNode *shape in self.model.nodes) {
-		if (shape.hasBounds) {
-			content = NSIsEmptyRect(content) ? shape.bounds : NSUnionRect(content, shape.bounds);
+	WKDLane *pool = [self.model poolOfProcess:process];
+	NSArray<WKDLane *> *lanes = [self.model lanesOfProcess:process];
+	NSMutableArray<WKDLane *> *leaves = [NSMutableArray array];
+	for (WKDLane *lane in lanes) {
+		if ([lane.children count] == 0) {
+			[leaves addObject:lane];
 		}
+	}
+	NSRect content = [self contentOf:process];
+	if (pool == nil && [leaves count] == 0) {
+		return NSMaxY(content);
 	}
 	/* What is not in a lane goes in the first. */
 	NSMutableDictionary<NSString *, NSMutableArray *> *held = [NSMutableDictionary dictionary];
@@ -498,7 +525,7 @@ WKDPointAt(double x, double y)
 		[held setObject:ids forKey:lane.elementId];
 		[placed addObjectsFromArray:ids];
 	}
-	for (WKDNode *shape in [self laneMembers]) {
+	for (WKDNode *shape in [self laneMembersOf:process]) {
 		if (shape.host == nil && ![placed containsObject:shape.elementId] && [leaves count] > 0) {
 			[[held objectForKey:[[leaves firstObject] elementId]] addObject:shape.elementId];
 		}
@@ -506,8 +533,8 @@ WKDPointAt(double x, double y)
 	/* The shapes' bounds, read once: moving one changes the diagram. */
 	NSArray<WKDNode *> *shapes = self.model.nodes;
 	double band = WKDLaneBandWidth;
-	double left = NSMinX(content) - WKDPoolMargin - band * (1 + [self laneLevels]);
-	double right = NSMaxX(content) + WKDPoolMargin;
+	double left = NSMinX(content) - WKDPoolMargin - band * (1 + [self laneLevelsOf:process]);
+	double right = MAX(NSMaxX(content) + WKDPoolMargin, least);
 	double top = NSMinY(content) - WKDPoolMargin;
 	NSMutableDictionary<NSString *, NSValue *> *spans = [NSMutableDictionary dictionary];
 	double y = top;
@@ -548,7 +575,7 @@ WKDPointAt(double x, double y)
 		y = NSMaxY(content) + WKDPoolMargin;
 	}
 	/* Lanes round the lanes dividing them, innermost first. */
-	for (WKDLane *lane in [self.model.lanes reverseObjectEnumerator]) {
+	for (WKDLane *lane in [lanes reverseObjectEnumerator]) {
 		NSRect span = NSZeroRect;
 		if ([spans objectForKey:lane.elementId] != nil) {
 			span = [[spans objectForKey:lane.elementId] rectValue];
@@ -568,13 +595,32 @@ WKDPointAt(double x, double y)
 		WKDLogAttribute(self.model.journal, [self diagramElement:@"BPMNShape" of:pool.elementId create:YES], @"isHorizontal", @"true");
 	}
 	[self syncModel];
+	return y;
+}
+
+/* Where the process's nodes are, their names under them. */
+- (NSRect)contentOf:(NSXMLElement *)process
+{
+	NSRect content = NSZeroRect;
+	for (WKDNode *shape in self.model.nodes) {
+		if (shape.hasBounds && shape.process == process) {
+			NSRect r = shape.bounds;
+			NSRect label = WKDNodeLabelRect(shape.type, r);
+			r = NSIsEmptyRect(label) ? r : NSUnionRect(r, label);
+			content = NSIsEmptyRect(content) ? r : NSUnionRect(content, r);
+		}
+	}
+	return content;
 }
 
 /* Leaf lane id to the nodes it lists, as the document says now. */
 - (NSDictionary<NSString *, NSArray<NSString *> *> *)laneMembership
 {
 	NSMutableDictionary *membership = [NSMutableDictionary dictionary];
-	for (WKDNode *shape in [self laneMembers]) {
+	for (WKDNode *shape in self.model.nodes) {
+		if (shape.parent != nil || shape.kind == WKDShapeArtifact) {
+			continue;
+		}
 		WKDLane *lane = [self.model laneOf:shape];
 		while (lane != nil && [lane.children count] > 0) {
 			lane = [lane.children firstObject];
@@ -611,19 +657,20 @@ WKDPointAt(double x, double y)
 - (NSString *)addLaneAfter:(NSString *)elementId
 {
 	WKDLane *after = [self.model laneWithId:elementId];
-	if (after != nil && after.isPool && after != self.model.pool) {
+	NSXMLElement *process = after != nil ? after.process : self.model.process;
+	if (process == nil) {
 		return nil;
 	}
 	__block NSString *made = nil;
 	[self change:@"Add Lane" with:^{
-		if (self.model.pool == nil) {
+		if ([self.model poolOfProcess:process] == nil) {
 			[self makePool];
 		}
-		WKDLane *pool = self.model.pool;
+		WKDLane *pool = [self.model poolOfProcess:process];
 		WKDLane *target = after != nil && !after.isPool ? [self.model laneWithId:after.elementId] : nil;
-		if ([self.model.lanes count] == 0) {
+		if ([[self.model lanesOfProcess:process] count] == 0) {
 			/* A pool without lanes: one lane first, holding all it holds. */
-			NSXMLElement *laneSet = WKDEnsureChild(self.document, self.model.process, WKDBpmnNamespace, @"laneSet");
+			NSXMLElement *laneSet = WKDEnsureChild(self.document, process, WKDBpmnNamespace, @"laneSet");
 			WKDLogAttribute(self.model.journal, laneSet, @"id", [self freshId:@"LaneSet"]);
 			NSRect r = pool.bounds;
 			NSXMLElement *first = [self newLane:NSMakeRect(NSMinX(r) + WKDLaneBandWidth, NSMinY(r),
@@ -635,20 +682,94 @@ WKDPointAt(double x, double y)
 		}
 		if (target == nil) {
 			/* At the bottom of the pool: after its last lane. */
-			for (WKDLane *lane in self.model.lanes) {
+			for (WKDLane *lane in [self.model lanesOfProcess:process]) {
 				if (lane.parent == nil) {
 					target = lane;
 				}
 			}
 		}
 		NSRect r = target.bounds;
-		[self shiftBelow:NSMaxY(r) by:WKDLaneHeight];
+		[self shiftBelow:NSMaxY(r) by:WKDLaneHeight pool:[self.model poolOfProcess:process]];
 		/* The line ended the lane it is added after, which is not taller. */
 		[self setBounds:r of:target.elementId];
 		NSXMLElement *lane = [self newLane:NSMakeRect(NSMinX(r), NSMaxY(r), NSWidth(r), WKDLaneHeight)];
 		NSXMLElement *set = (NSXMLElement *)[target.element parent];
 		WKDLogInsert(self.model.journal, set, lane, [target.element index] + 1);
 		made = WKDAttribute(lane, @"id");
+	}];
+	return made;
+}
+
+- (NSString *)addParticipant
+{
+	if (self.model.process == nil) {
+		return nil;
+	}
+	__block NSString *made = nil;
+	[self change:@"Add Participant" with:^{
+		if (self.model.pool == nil) {
+			[self makePool];
+		}
+		/* Below the lowest pool, as wide as the widest. */
+		double bottom = 0, left = DBL_MAX, right = 0;
+		for (WKDLane *pool in self.model.pools) {
+			if (pool.hasBounds) {
+				bottom = MAX(bottom, NSMaxY(pool.bounds));
+				left = MIN(left, NSMinX(pool.bounds));
+				right = MAX(right, NSMaxX(pool.bounds));
+			}
+		}
+		if (left == DBL_MAX) {
+			left = 100, right = 700;
+		}
+		NSXMLElement *root = [self.document rootElement];
+		NSXMLElement *process = WKDNewElement(self.document, WKDBpmnNamespace, @"process");
+		NSString *processId = [self freshId:@"Process"];
+		WKDLogAttribute(self.model.journal, process, @"id", processId);
+		WKDLogAttribute(self.model.journal, process, @"isExecutable", @"true");
+		NSXMLElement *last = [self.model.processes lastObject];
+		WKDLogInsert(self.model.journal, root, process, [last index] + 1);
+		/* A start event, flowing to an end event. */
+		NSXMLElement *start = WKDNewElement(self.document, WKDBpmnNamespace, @"startEvent");
+		NSString *startId = [self freshId:@"StartEvent"];
+		WKDLogAttribute(self.model.journal, start, @"id", startId);
+		WKDLogAdd(self.model.journal, process, start);
+		NSXMLElement *end = WKDNewElement(self.document, WKDBpmnNamespace, @"endEvent");
+		NSString *endId = [self freshId:@"EndEvent"];
+		WKDLogAttribute(self.model.journal, end, @"id", endId);
+		WKDLogAdd(self.model.journal, process, end);
+		NSXMLElement *flow = WKDNewElement(self.document, WKDBpmnNamespace, @"sequenceFlow");
+		NSString *flowId = [self freshId:@"Flow"];
+		WKDLogAttribute(self.model.journal, flow, @"id", flowId);
+		WKDLogAttribute(self.model.journal, flow, @"sourceRef", startId);
+		WKDLogAttribute(self.model.journal, flow, @"targetRef", endId);
+		WKDLogAdd(self.model.journal, process, flow);
+		[self addReference:@"outgoing" to:flowId in:start];
+		[self addReference:@"incoming" to:flowId in:end];
+		made = [self freshId:@"Participant"];
+		NSXMLElement *participant = WKDNewElement(self.document, WKDBpmnNamespace, @"participant");
+		WKDLogAttribute(self.model.journal, participant, @"id", made);
+		WKDLogAttribute(self.model.journal, participant, @"name", @"Participant");
+		WKDLogAttribute(self.model.journal, participant, @"processRef", processId);
+		NSXMLElement *collaboration = self.model.collaboration;
+		NSUInteger index = 0;
+		for (NSXMLElement *child in WKDChildren(collaboration, WKDBpmnNamespace, nil)) {
+			NSString *local = [child localName];
+			if ([local isEqualToString:@"documentation"] || [local isEqualToString:@"extensionElements"]
+			    || [local isEqualToString:@"participant"]) {
+				index = [child index] + 1;
+			}
+		}
+		WKDLogInsert(self.model.journal, collaboration, participant, index);
+		NSRect bounds = NSMakeRect(left, bottom + WKDPoolMargin, MAX(right - left, 600), 250);
+		[self setBounds:bounds of:made];
+		WKDLogAttribute(self.model.journal, [self diagramElement:@"BPMNShape" of:made create:YES], @"isHorizontal", @"true");
+		double x = NSMinX(bounds) + WKDLaneBandWidth + 60;
+		[self setBounds:NSMakeRect(x, NSMidY(bounds) - 18, 36, 36) of:startId];
+		[self setBounds:NSMakeRect(x + 200, NSMidY(bounds) - 18, 36, 36) of:endId];
+		[self syncModel];
+		[self setWaypoints:@[ [NSValue valueWithPoint:NSMakePoint(x + 36, NSMidY(bounds))],
+		                      [NSValue valueWithPoint:NSMakePoint(x + 200, NSMidY(bounds))] ] of:flowId];
 	}];
 	return made;
 }

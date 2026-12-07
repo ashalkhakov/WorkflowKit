@@ -35,6 +35,25 @@ WKDTitle(WKDNode *shape)
 	return self;
 }
 
+/* A row for each flow out of the node or pool. */
+- (void)addFlowsOf:(NSString *)elementId to:(WKDOutlineItem *)item in:(WKDModel *)diagram
+{
+	for (WKDFlow *connection in diagram.flows) {
+		if (![connection.sourceId isEqualToString:elementId]) {
+			continue;
+		}
+		WKDOutlineItem *flow = [[WKDOutlineItem alloc] init];
+		flow.elementId = connection.elementId;
+		NSString *arrow = connection.isAssociation ? @"⇢" : connection.isMessageFlow ? @"⤳" : @"→";
+		NSString *target = connection.target != nil ? WKDTitle(connection.target)
+			: connection.targetPool.name ?: connection.targetId;
+		flow.title = [connection.name length] > 0
+			? [NSString stringWithFormat:@"%@ %@ %@", connection.name, arrow, target]
+			: [NSString stringWithFormat:@"%@ %@", arrow, target];
+		[item.children addObject:flow];
+	}
+}
+
 - (WKDOutlineItem *)itemFor:(WKDNode *)shape in:(WKDModel *)diagram
 {
 	WKDOutlineItem *item = [[WKDOutlineItem alloc] init];
@@ -53,17 +72,7 @@ WKDTitle(WKDNode *shape)
 	for (WKDNode *child in inside) {
 		[item.children addObject:[self itemFor:child in:diagram]];
 	}
-	for (WKDFlow *connection in diagram.flows) {
-		if (connection.source == shape) {
-			WKDOutlineItem *flow = [[WKDOutlineItem alloc] init];
-			flow.elementId = connection.elementId;
-			NSString *arrow = connection.isAssociation ? @"⇢" : @"→";
-			flow.title = [connection.name length] > 0
-				? [NSString stringWithFormat:@"%@ %@ %@", connection.name, arrow, WKDTitle(connection.target)]
-				: [NSString stringWithFormat:@"%@ %@", arrow, WKDTitle(connection.target)];
-			[item.children addObject:flow];
-		}
-	}
+	[self addFlowsOf:shape.elementId to:item in:diagram];
 	return item;
 }
 
@@ -73,8 +82,23 @@ WKDTitle(WKDNode *shape)
 	root.elementId = diagram.processId;
 	root.title = WKDAttribute(diagram.process, @"name") ?: @"Process";
 	root.children = [NSMutableArray array];
-	for (WKDNode *shape in [diagram nodesIn:nil]) {
+	for (WKDNode *shape in [diagram topNodesOfProcess:diagram.process]) {
 		[root.children addObject:[self itemFor:shape in:diagram]];
+	}
+	if (diagram.pool != nil) {
+		[self addFlowsOf:diagram.pool.elementId to:root in:diagram];
+	}
+	/* The other participants, each with its process's nodes. */
+	for (WKDLane *pool in diagram.otherPools) {
+		WKDOutlineItem *item = [[WKDOutlineItem alloc] init];
+		item.elementId = pool.elementId;
+		item.title = [pool.name length] > 0 ? pool.name : @"Participant";
+		item.children = [NSMutableArray array];
+		for (WKDNode *shape in pool.process != nil ? [diagram topNodesOfProcess:pool.process] : @[]) {
+			[item.children addObject:[self itemFor:shape in:diagram]];
+		}
+		[self addFlowsOf:pool.elementId to:item in:diagram];
+		[root.children addObject:item];
 	}
 	_root = root;
 	NSString *selected = [self selectedId];

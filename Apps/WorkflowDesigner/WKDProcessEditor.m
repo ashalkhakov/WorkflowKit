@@ -119,10 +119,7 @@ WKDReadProcess(NSData *data, NSUndoManager *undoManager, BOOL *laidOut, NSError 
 	[ids addObjectsFromArray:[model.nodes valueForKey:@"elementId"]];
 	[ids addObjectsFromArray:[model.flows valueForKey:@"elementId"]];
 	[ids addObjectsFromArray:[model.lanes valueForKey:@"elementId"]];
-	[ids addObjectsFromArray:[model.otherPools valueForKey:@"elementId"]];
-	if (model.pool.elementId != nil) {
-		[ids addObject:model.pool.elementId];
-	}
+	[ids addObjectsFromArray:[model.pools valueForKey:@"elementId"]];
 	return ids;
 }
 

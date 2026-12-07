@@ -165,6 +165,54 @@ static NSString * const WKDLanesFile =
 	@"<bpmndi:BPMNEdge id=\"apply_di\" bpmnElement=\"apply\"><di:waypoint x=\"198\" y=\"420\"/><di:waypoint x=\"198\" y=\"173\"/></bpmndi:BPMNEdge>"
 	@"</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>";
 
+/* A collaboration: the buyer's process sends an order to the seller's,
+ * whose message start event takes it; the seller sends the invoice to
+ * the buyer's pool; the bank's pool has no process. */
+static NSString * const WKDCollaborationFile =
+	@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
+	@"xmlns:bpmndi=\"http://www.omg.org/spec/BPMN/20100524/DI\" xmlns:dc=\"http://www.omg.org/spec/DD/20100524/DC\" "
+	@"xmlns:di=\"http://www.omg.org/spec/DD/20100524/DI\" id=\"Definitions_1\" targetNamespace=\"http://bpmn.io/schema/bpmn\">"
+	@"<bpmn:message id=\"PurchaseOrder\" name=\"order\"/>"
+	@"<bpmn:collaboration id=\"deal\">"
+	@"<bpmn:participant id=\"buyer\" name=\"Buyer\" processRef=\"order\"/>"
+	@"<bpmn:participant id=\"seller\" name=\"Seller\" processRef=\"supply\"/>"
+	@"<bpmn:participant id=\"bank\" name=\"Bank\"/>"
+	@"<bpmn:messageFlow id=\"po\" sourceRef=\"send\" targetRef=\"receive\" messageRef=\"PurchaseOrder\"/>"
+	@"<bpmn:messageFlow id=\"invoice\" sourceRef=\"ship\" targetRef=\"buyer\"/>"
+	@"</bpmn:collaboration>"
+	@"<bpmn:process id=\"order\" name=\"Order\" isExecutable=\"true\">"
+	@"<bpmn:startEvent id=\"ordered\"><bpmn:outgoing>o1</bpmn:outgoing></bpmn:startEvent>"
+	@"<bpmn:sendTask id=\"send\" name=\"Send order\" messageRef=\"PurchaseOrder\"><bpmn:incoming>o1</bpmn:incoming><bpmn:outgoing>o2</bpmn:outgoing></bpmn:sendTask>"
+	@"<bpmn:endEvent id=\"done\"><bpmn:incoming>o2</bpmn:incoming></bpmn:endEvent>"
+	@"<bpmn:sequenceFlow id=\"o1\" sourceRef=\"ordered\" targetRef=\"send\"/>"
+	@"<bpmn:sequenceFlow id=\"o2\" sourceRef=\"send\" targetRef=\"done\"/>"
+	@"</bpmn:process>"
+	@"<bpmn:process id=\"supply\" name=\"Supply\" isExecutable=\"true\">"
+	@"<bpmn:startEvent id=\"receive\"><bpmn:outgoing>s1</bpmn:outgoing><bpmn:messageEventDefinition messageRef=\"PurchaseOrder\"/></bpmn:startEvent>"
+	@"<bpmn:task id=\"ship\" name=\"Ship\"><bpmn:incoming>s1</bpmn:incoming><bpmn:outgoing>s2</bpmn:outgoing></bpmn:task>"
+	@"<bpmn:endEvent id=\"shipped\"><bpmn:incoming>s2</bpmn:incoming></bpmn:endEvent>"
+	@"<bpmn:sequenceFlow id=\"s1\" sourceRef=\"receive\" targetRef=\"ship\"/>"
+	@"<bpmn:sequenceFlow id=\"s2\" sourceRef=\"ship\" targetRef=\"shipped\"/>"
+	@"</bpmn:process>"
+	@"<bpmndi:BPMNDiagram id=\"diagram\"><bpmndi:BPMNPlane id=\"plane\" bpmnElement=\"deal\">"
+	@"<bpmndi:BPMNShape id=\"buyer_di\" bpmnElement=\"buyer\" isHorizontal=\"true\"><dc:Bounds x=\"100\" y=\"80\" width=\"600\" height=\"200\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"seller_di\" bpmnElement=\"seller\" isHorizontal=\"true\"><dc:Bounds x=\"100\" y=\"320\" width=\"600\" height=\"200\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"bank_di\" bpmnElement=\"bank\" isHorizontal=\"true\"><dc:Bounds x=\"100\" y=\"560\" width=\"600\" height=\"100\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"ordered_di\" bpmnElement=\"ordered\"><dc:Bounds x=\"180\" y=\"162\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"send_di\" bpmnElement=\"send\"><dc:Bounds x=\"260\" y=\"140\" width=\"100\" height=\"80\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"done_di\" bpmnElement=\"done\"><dc:Bounds x=\"420\" y=\"162\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"receive_di\" bpmnElement=\"receive\"><dc:Bounds x=\"292\" y=\"402\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"ship_di\" bpmnElement=\"ship\"><dc:Bounds x=\"380\" y=\"380\" width=\"100\" height=\"80\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNShape id=\"shipped_di\" bpmnElement=\"shipped\"><dc:Bounds x=\"540\" y=\"402\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+	@"<bpmndi:BPMNEdge id=\"o1_di\" bpmnElement=\"o1\"><di:waypoint x=\"216\" y=\"180\"/><di:waypoint x=\"260\" y=\"180\"/></bpmndi:BPMNEdge>"
+	@"<bpmndi:BPMNEdge id=\"o2_di\" bpmnElement=\"o2\"><di:waypoint x=\"360\" y=\"180\"/><di:waypoint x=\"420\" y=\"180\"/></bpmndi:BPMNEdge>"
+	@"<bpmndi:BPMNEdge id=\"s1_di\" bpmnElement=\"s1\"><di:waypoint x=\"328\" y=\"420\"/><di:waypoint x=\"380\" y=\"420\"/></bpmndi:BPMNEdge>"
+	@"<bpmndi:BPMNEdge id=\"s2_di\" bpmnElement=\"s2\"><di:waypoint x=\"480\" y=\"420\"/><di:waypoint x=\"540\" y=\"420\"/></bpmndi:BPMNEdge>"
+	@"<bpmndi:BPMNEdge id=\"po_di\" bpmnElement=\"po\"><di:waypoint x=\"310\" y=\"220\"/><di:waypoint x=\"310\" y=\"402\"/></bpmndi:BPMNEdge>"
+	@"<bpmndi:BPMNEdge id=\"invoice_di\" bpmnElement=\"invoice\"><di:waypoint x=\"430\" y=\"380\"/><di:waypoint x=\"430\" y=\"280\"/></bpmndi:BPMNEdge>"
+	@"</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>";
+
 static inline NSXMLDocument *
 WKDParse(NSString *xml)
 {

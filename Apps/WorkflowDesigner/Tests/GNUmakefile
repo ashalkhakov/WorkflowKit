@@ -23,6 +23,7 @@ WorkflowDesignerTests_OBJC_FILES = \
 	WKDTypesTests.m \
 	WKDAlignmentTests.m \
 	WKDLanesTests.m \
+	WKDCollaborationTests.m \
 	WKDLayoutTests.m \
 	WKDPropertiesTests.m \
 	WKDTablesTests.m \

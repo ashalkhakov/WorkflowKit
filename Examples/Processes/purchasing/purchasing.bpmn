@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="purchasing-definitions" targetNamespace="http://example.com/workflowkit">
+  <bpmn:message id="PurchaseOrder" name="purchase-order"/>
+  <bpmn:message id="Confirmation" name="order-confirmed"/>
+  <bpmn:message id="Invoice" name="invoice"/>
+  <bpmn:correlationProperty id="poNumberProperty" name="poNumber">
+    <bpmn:correlationPropertyRetrievalExpression messageRef="PurchaseOrder">
+      <bpmn:messagePath>poNumber</bpmn:messagePath>
+    </bpmn:correlationPropertyRetrievalExpression>
+    <bpmn:correlationPropertyRetrievalExpression messageRef="Confirmation">
+      <bpmn:messagePath>poNumber</bpmn:messagePath>
+    </bpmn:correlationPropertyRetrievalExpression>
+    <bpmn:correlationPropertyRetrievalExpression messageRef="Invoice">
+      <bpmn:messagePath>poNumber</bpmn:messagePath>
+    </bpmn:correlationPropertyRetrievalExpression>
+  </bpmn:correlationProperty>
+  <bpmn:collaboration id="purchasing">
+    <bpmn:documentation>A buyer and a supplier, each running a process of its own. The buyer's order starts the supplier's sales order; the supplier's confirmation and invoice find the buyer's order again by its purchase order number, the key of the conversation the three messages are in.</bpmn:documentation>
+    <bpmn:participant id="buyer" name="Buyer" processRef="purchase-order"/>
+    <bpmn:participant id="supplier" name="Supplier" processRef="sales-order"/>
+    <bpmn:messageFlow id="orderFlow" name="Purchase order" sourceRef="sendOrder" targetRef="orderReceived" messageRef="PurchaseOrder"/>
+    <bpmn:messageFlow id="confirmationFlow" name="Confirmation" sourceRef="confirm" targetRef="awaitConfirmation" messageRef="Confirmation"/>
+    <bpmn:messageFlow id="invoiceFlow" name="Invoice" sourceRef="invoiced" targetRef="invoiceReceived" messageRef="Invoice"/>
+    <bpmn:conversation id="ordering" name="Ordering">
+      <bpmn:messageFlowRef>orderFlow</bpmn:messageFlowRef>
+      <bpmn:messageFlowRef>confirmationFlow</bpmn:messageFlowRef>
+      <bpmn:messageFlowRef>invoiceFlow</bpmn:messageFlowRef>
+      <bpmn:correlationKey id="byPurchaseOrder" name="Purchase order">
+        <bpmn:correlationPropertyRef>poNumberProperty</bpmn:correlationPropertyRef>
+      </bpmn:correlationKey>
+    </bpmn:conversation>
+  </bpmn:collaboration>
+  <bpmn:process id="purchase-order" name="Purchase order" isExecutable="true">
+    <bpmn:documentation>The buyer's side: an order sent to the supplier, its confirmation awaited, and the invoice paid when it comes.</bpmn:documentation>
+    <bpmn:startEvent id="needed" name="Goods needed">
+      <bpmn:extensionElements>
+        <camunda:formData>
+          <camunda:formField id="poNumber" label="Purchase order" type="string">
+            <camunda:validation>
+              <camunda:constraint name="required"/>
+            </camunda:validation>
+          </camunda:formField>
+          <camunda:formField id="item" label="Item" type="string">
+            <camunda:validation>
+              <camunda:constraint name="required"/>
+            </camunda:validation>
+          </camunda:formField>
+          <camunda:formField id="quantity" label="Quantity" type="long" defaultValue="1"/>
+        </camunda:formData>
+      </bpmn:extensionElements>
+    </bpmn:startEvent>
+    <bpmn:sendTask id="sendOrder" name="Send order" messageRef="PurchaseOrder"/>
+    <bpmn:receiveTask id="awaitConfirmation" name="Await confirmation" messageRef="Confirmation"/>
+    <bpmn:intermediateCatchEvent id="invoiceReceived" name="Invoice received">
+      <bpmn:messageEventDefinition messageRef="Invoice"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="pay" name="Pay invoice" camunda:candidateGroups="accounts"/>
+    <bpmn:endEvent id="paid" name="Paid"/>
+    <bpmn:sequenceFlow id="toSend" sourceRef="needed" targetRef="sendOrder"/>
+    <bpmn:sequenceFlow id="toAwait" sourceRef="sendOrder" targetRef="awaitConfirmation"/>
+    <bpmn:sequenceFlow id="toInvoice" sourceRef="awaitConfirmation" targetRef="invoiceReceived"/>
+    <bpmn:sequenceFlow id="toPay" sourceRef="invoiceReceived" targetRef="pay"/>
+    <bpmn:sequenceFlow id="toPaid" sourceRef="pay" targetRef="paid"/>
+  </bpmn:process>
+  <bpmn:process id="sales-order" name="Sales order" isExecutable="true">
+    <bpmn:documentation>The supplier's side: started by a purchase order, which sales confirm and the warehouse ships; the invoice goes out as it ends.</bpmn:documentation>
+    <bpmn:startEvent id="orderReceived" name="Order received">
+      <bpmn:messageEventDefinition messageRef="PurchaseOrder"/>
+    </bpmn:startEvent>
+    <bpmn:userTask id="checkStock" name="Check stock" camunda:candidateGroups="sales"/>
+    <bpmn:sendTask id="confirm" name="Confirm order" messageRef="Confirmation"/>
+    <bpmn:userTask id="ship" name="Ship goods" camunda:candidateGroups="warehouse"/>
+    <bpmn:endEvent id="invoiced" name="Invoice sent">
+      <bpmn:messageEventDefinition messageRef="Invoice"/>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="toCheck" sourceRef="orderReceived" targetRef="checkStock"/>
+    <bpmn:sequenceFlow id="toConfirm" sourceRef="checkStock" targetRef="confirm"/>
+    <bpmn:sequenceFlow id="toShip" sourceRef="confirm" targetRef="ship"/>
+    <bpmn:sequenceFlow id="toInvoiced" sourceRef="ship" targetRef="invoiced"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_purchase-order">
+    <bpmndi:BPMNPlane id="BPMNPlane_purchase-order" bpmnElement="purchasing">
+      <bpmndi:BPMNShape id="needed_Shape" bpmnElement="needed">
+        <dc:Bounds x="80" y="102" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sendOrder_Shape" bpmnElement="sendOrder">
+        <dc:Bounds x="186" y="80" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="awaitConfirmation_Shape" bpmnElement="awaitConfirmation">
+        <dc:Bounds x="356" y="80" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="invoiceReceived_Shape" bpmnElement="invoiceReceived">
+        <dc:Bounds x="526" y="102" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="pay_Shape" bpmnElement="pay">
+        <dc:Bounds x="632" y="80" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="paid_Shape" bpmnElement="paid">
+        <dc:Bounds x="802" y="102" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="buyer_Shape" bpmnElement="buyer" isHorizontal="true">
+        <dc:Bounds x="-22" y="40" width="932" height="170"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="orderReceived_Shape" bpmnElement="orderReceived">
+        <dc:Bounds x="80" y="352" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="checkStock_Shape" bpmnElement="checkStock">
+        <dc:Bounds x="186" y="330" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="confirm_Shape" bpmnElement="confirm">
+        <dc:Bounds x="356" y="330" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ship_Shape" bpmnElement="ship">
+        <dc:Bounds x="526" y="330" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="invoiced_Shape" bpmnElement="invoiced">
+        <dc:Bounds x="696" y="352" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="supplier_Shape" bpmnElement="supplier" isHorizontal="true">
+        <dc:Bounds x="-22" y="290" width="932" height="170"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="toSend_Edge" bpmnElement="toSend">
+        <di:waypoint x="116" y="120"/>
+        <di:waypoint x="186" y="120"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toAwait_Edge" bpmnElement="toAwait">
+        <di:waypoint x="286" y="120"/>
+        <di:waypoint x="356" y="120"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toInvoice_Edge" bpmnElement="toInvoice">
+        <di:waypoint x="456" y="120"/>
+        <di:waypoint x="526" y="120"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toPay_Edge" bpmnElement="toPay">
+        <di:waypoint x="562" y="120"/>
+        <di:waypoint x="632" y="120"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toPaid_Edge" bpmnElement="toPaid">
+        <di:waypoint x="732" y="120"/>
+        <di:waypoint x="802" y="120"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toCheck_Edge" bpmnElement="toCheck">
+        <di:waypoint x="116" y="370"/>
+        <di:waypoint x="186" y="370"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toConfirm_Edge" bpmnElement="toConfirm">
+        <di:waypoint x="286" y="370"/>
+        <di:waypoint x="356" y="370"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toShip_Edge" bpmnElement="toShip">
+        <di:waypoint x="456" y="370"/>
+        <di:waypoint x="526" y="370"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toInvoiced_Edge" bpmnElement="toInvoiced">
+        <di:waypoint x="626" y="370"/>
+        <di:waypoint x="696" y="370"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="orderFlow_Edge" bpmnElement="orderFlow">
+        <di:waypoint x="236" y="160"/>
+        <di:waypoint x="236" y="250"/>
+        <di:waypoint x="98" y="250"/>
+        <di:waypoint x="98" y="352"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="confirmationFlow_Edge" bpmnElement="confirmationFlow">
+        <di:waypoint x="406" y="330"/>
+        <di:waypoint x="406" y="160"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="invoiceFlow_Edge" bpmnElement="invoiceFlow">
+        <di:waypoint x="714" y="352"/>
+        <di:waypoint x="714" y="250"/>
+        <di:waypoint x="544" y="250"/>
+        <di:waypoint x="544" y="138"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

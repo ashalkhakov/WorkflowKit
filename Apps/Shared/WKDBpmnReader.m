@@ -73,12 +73,32 @@ WKDReadFlowValues(WKDFlow *flow)
 	if (self.process == nil) {
 		return NO;
 	}
-	/* The plane that shows the process, else the first (a collaboration's,
-	 * whose shapes name the process's elements). */
+	/* With a collaboration, the processes its pools name: the first one's
+	 * first, then the others' as the pools come. */
+	self.collaboration = WKDChild(root, WKDBpmnNamespace, @"collaboration");
+	NSMutableArray *read = [NSMutableArray arrayWithObject:self.process];
+	for (NSXMLElement *participant in WKDChildren(self.collaboration, WKDBpmnNamespace, @"participant")) {
+		NSString *ref = WKDAttribute(participant, @"processRef");
+		for (NSXMLElement *process in processes) {
+			if (ref != nil && [WKDAttribute(process, @"id") isEqualToString:ref]
+			    && [read indexOfObjectIdenticalTo:process] == NSNotFound) {
+				[read addObject:process];
+			}
+		}
+	}
+	self.processes = read;
+	/* The plane that shows the collaboration, else the process, else the
+	 * first. */
 	NSString *processId = WKDAttribute(self.process, @"id");
+	NSString *collaborationId = WKDAttribute(self.collaboration, @"id");
 	NSArray *planes = WKDDescendants(root, WKDBpmnDINamespace, @"BPMNPlane");
 	for (NSXMLElement *plane in planes) {
-		if ([WKDAttribute(plane, @"bpmnElement") isEqualToString:processId]) {
+		NSString *shows = WKDAttribute(plane, @"bpmnElement");
+		if (collaborationId != nil && [shows isEqualToString:collaborationId]) {
+			self.plane = plane;
+			break;
+		}
+		if ([shows isEqualToString:processId]) {
 			self.plane = plane;
 		}
 	}
@@ -99,7 +119,9 @@ WKDReadFlowValues(WKDFlow *flow)
 		}
 	}
 	NSMutableArray *flowElements = [NSMutableArray array];
-	[self readContainer:self.process parent:nil shown:shown flows:flowElements];
+	for (NSXMLElement *process in self.processes) {
+		[self readContainer:process parent:nil process:process shown:shown flows:flowElements];
+	}
 	/* Boundary events once every activity is known. */
 	for (WKDNode *node in self.nodeList) {
 		WKDNode *host = [self nodeWithId:WKDAttribute(node.element, @"attachedToRef")];
@@ -118,11 +140,15 @@ WKDReadFlowValues(WKDFlow *flow)
 		}
 	}
 	[self readLanes:root shown:shown];
+	for (NSXMLElement *element in WKDChildren(self.collaboration, WKDBpmnNamespace, @"messageFlow")) {
+		[self readFlow:element shown:shown];
+	}
 	return YES;
 }
 
 - (void)readContainer:(NSXMLElement *)container
                parent:(WKDNode *)parent
+              process:(NSXMLElement *)process
                 shown:(NSDictionary *)shown
                 flows:(NSMutableArray *)flows
 {
@@ -148,6 +174,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		node.type = type;
 		node.kind = elementType.kind;
 		node.parent = parent;
+		node.process = process;
 		NSXMLElement *shape = [shown objectForKey:elementId];
 		if (shape != nil && WKDIs(shape, WKDBpmnDINamespace, @"BPMNShape")) {
 			node.diagramElement = shape;
@@ -165,7 +192,7 @@ WKDReadFlowValues(WKDFlow *flow)
 			[parent.childList addObject:node];
 		}
 		if (elementType.isContainer) {
-			[self readContainer:element parent:node shown:shown flows:flows];
+			[self readContainer:element parent:node process:process shown:shown flows:flows];
 		}
 	}
 }
@@ -173,9 +200,20 @@ WKDReadFlowValues(WKDFlow *flow)
 - (void)readFlow:(NSXMLElement *)element shown:(NSDictionary *)shown
 {
 	NSString *elementId = WKDAttribute(element, @"id");
+	BOOL message = [[element localName] isEqualToString:@"messageFlow"];
 	WKDNode *source = [self nodeWithId:WKDAttribute(element, @"sourceRef")];
 	WKDNode *target = [self nodeWithId:WKDAttribute(element, @"targetRef")];
-	if (elementId == nil || source == nil || target == nil || [self flowWithId:elementId] != nil) {
+	/* A message flow's end may be a pool. */
+	WKDLane *sourcePool = message && source == nil ? [self laneWithId:WKDAttribute(element, @"sourceRef")] : nil;
+	WKDLane *targetPool = message && target == nil ? [self laneWithId:WKDAttribute(element, @"targetRef")] : nil;
+	if (!sourcePool.isPool) {
+		sourcePool = nil;
+	}
+	if (!targetPool.isPool) {
+		targetPool = nil;
+	}
+	if (elementId == nil || (source == nil && sourcePool == nil) || (target == nil && targetPool == nil)
+	    || [self flowWithId:elementId] != nil) {
 		return;
 	}
 	WKDFlow *flow = [[WKDFlow alloc] init];
@@ -183,9 +221,12 @@ WKDReadFlowValues(WKDFlow *flow)
 	flow.element = element;
 	flow.elementId = elementId;
 	flow.isAssociation = [[element localName] isEqualToString:@"association"];
+	flow.isMessageFlow = message;
 	WKDReadFlowValues(flow);
 	flow.source = source;
 	flow.target = target;
+	flow.sourcePool = sourcePool;
+	flow.targetPool = targetPool;
 	[source.outgoingList addObject:flow];
 	[target.incomingList addObject:flow];
 	NSXMLElement *edge = [shown objectForKey:elementId];
@@ -257,23 +298,33 @@ WKDReadFlowValues(WKDFlow *flow)
 
 - (void)readLanes:(NSXMLElement *)root shown:(NSDictionary *)shown
 {
-	NSString *processId = WKDAttribute(self.process, @"id");
-	NSMutableArray *others = [NSMutableArray array];
+	NSMutableArray *pools = [NSMutableArray array];
 	for (NSXMLElement *collaboration in WKDChildren(root, WKDBpmnNamespace, @"collaboration")) {
 		for (NSXMLElement *participant in WKDChildren(collaboration, WKDBpmnNamespace, @"participant")) {
 			WKDLane *pool = [self laneFor:participant pool:YES parent:nil shown:shown];
-			if (self.pool == nil && processId != nil && [WKDAttribute(participant, @"processRef") isEqualToString:processId]) {
-				self.pool = pool;
-			} else {
-				[others addObject:pool];
+			NSString *ref = WKDAttribute(participant, @"processRef");
+			for (NSXMLElement *process in self.processes) {
+				/* One pool a process: the first naming it. */
+				if (ref != nil && [WKDAttribute(process, @"id") isEqualToString:ref] && [self poolOfProcess:process] == nil) {
+					pool.process = process;
+				}
 			}
+			[pools addObject:pool];
+			self.pools = pools;
 		}
 	}
-	self.otherPools = others;
+	self.pools = pools;
 	NSMutableArray *all = [NSMutableArray array];
-	NSXMLElement *laneSet = WKDChild(self.process, WKDBpmnNamespace, @"laneSet");
-	NSArray *top = laneSet != nil ? [self lanesIn:laneSet parent:nil shown:shown all:all] : @[];
-	self.pool.children = top;
+	for (NSXMLElement *process in self.processes) {
+		NSMutableArray *own = [NSMutableArray array];
+		NSXMLElement *laneSet = WKDChild(process, WKDBpmnNamespace, @"laneSet");
+		NSArray *top = laneSet != nil ? [self lanesIn:laneSet parent:nil shown:shown all:own] : @[];
+		for (WKDLane *lane in own) {
+			lane.process = process;
+		}
+		[self poolOfProcess:process].children = top;
+		[all addObjectsFromArray:own];
+	}
 	self.lanes = all;
 	/* Each node's innermost lane: lanes come before those dividing them. */
 	for (WKDLane *lane in all) {
@@ -327,10 +378,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		[flows setObject:kept forKey:flow.elementId];
 	}
 	NSMutableArray *freshLanes = [NSMutableArray arrayWithArray:fresh.lanes];
-	[freshLanes addObjectsFromArray:fresh.otherPools];
-	if (fresh.pool != nil) {
-		[freshLanes addObject:fresh.pool];
-	}
+	[freshLanes addObjectsFromArray:fresh.pools];
 	for (WKDLane *lane in freshLanes) {
 		WKDLane *kept = ([lane.elementId length] > 0 ? [self.lanesById objectForKey:lane.elementId] : nil) ?: lane;
 		if (kept.isPool != lane.isPool) {
@@ -368,6 +416,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.eventSubProcess = node.eventSubProcess;
 		kept.loop = node.loop;
 		kept.parent = map(node.parent);
+		kept.process = node.process;
 		kept.host = map(node.host);
 		kept.defaultFlow = map(node.defaultFlow);
 		kept.lane = map(node.lane);
@@ -383,6 +432,9 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.diagramElement = flow.diagramElement;
 		kept.name = flow.name;
 		kept.isAssociation = flow.isAssociation;
+		kept.isMessageFlow = flow.isMessageFlow;
+		kept.sourcePool = map(flow.sourcePool);
+		kept.targetPool = map(flow.targetPool);
 		kept.hasCondition = flow.hasCondition;
 		kept.waypoints = flow.waypoints;
 		kept.labelBounds = flow.labelBounds;
@@ -399,6 +451,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.bounds = lane.bounds;
 		kept.hasBounds = lane.hasBounds;
 		kept.isPool = lane.isPool;
+		kept.process = lane.process;
 		kept.horizontal = lane.horizontal;
 		kept.depth = lane.depth;
 		kept.parent = map(lane.parent);
@@ -408,15 +461,16 @@ WKDReadFlowValues(WKDFlow *flow)
 	}
 	self.document = document;
 	self.process = fresh.process;
+	self.processes = fresh.processes;
+	self.collaboration = fresh.collaboration;
 	self.plane = fresh.plane;
 	self.nodeList = [mapAll(fresh.nodeList) mutableCopy];
 	self.flowList = [mapAll(fresh.flowList) mutableCopy];
 	self.nodesById = nodes;
 	self.flowsById = flows;
 	self.lanesById = lanes;
-	self.pool = map(fresh.pool);
+	self.pools = mapAll(fresh.pools);
 	self.lanes = mapAll(fresh.lanes);
-	self.otherPools = mapAll(fresh.otherPools);
 	[self.changedElements removeAllObjects];
 	[self.deletedElements removeAllObjects];
 }

@@ -158,6 +158,26 @@ WKDCopyPrefix(NSXMLElement *element)
 		return nil;
 	}
 	NSXMLElement *fromPlane = [WKDDescendants([fragment rootElement], WKDBpmnDINamespace, @"BPMNPlane") firstObject];
+	/* Into the process of the pool the first of them lands in. */
+	NSXMLElement *into = self.model.process;
+	NSMutableSet *topIds = [NSMutableSet set];
+	for (NSXMLElement *element in top) {
+		[topIds addObject:WKDAttribute(element, @"id") ?: @""];
+	}
+	for (NSXMLElement *shape in WKDChildren(fromPlane, WKDBpmnDINamespace, @"BPMNShape")) {
+		NSXMLElement *bounds = WKDChild(shape, WKDDCNamespace, @"Bounds");
+		if (bounds == nil || ![topIds containsObject:WKDAttribute(shape, @"bpmnElement") ?: @""]) {
+			continue;
+		}
+		NSPoint centre = NSMakePoint(WKDNumber(bounds, @"x") + WKDNumber(bounds, @"width") / 2 + offset.width,
+		                             WKDNumber(bounds, @"y") + WKDNumber(bounds, @"height") / 2 + offset.height);
+		for (WKDLane *pool in self.model.pools) {
+			if (pool.process != nil && pool.hasBounds && NSPointInRect(centre, pool.bounds)) {
+				into = pool.process;
+			}
+		}
+		break;
+	}
 	NSMutableArray *added = [NSMutableArray array];
 	[self change:@"Paste" with:^{
 		NSXMLElement *rootElement = [self.document rootElement];
@@ -221,8 +241,7 @@ WKDCopyPrefix(NSXMLElement *element)
 					WKDLogText(self.model.journal, below, [ids objectForKey:[below stringValue]]);
 				}
 			}
-			NSXMLElement *adopted = WKDAdoptInto(document, copy, fragment, self.model.process,
-			                                     [self.model.process childCount]);
+			NSXMLElement *adopted = WKDAdoptInto(document, copy, fragment, into, [into childCount]);
 			[self.model.journal didInsert:adopted into:(NSXMLElement *)[adopted parent] at:[adopted index]];
 			[added addObject:WKDAttribute(adopted, @"id")];
 		}

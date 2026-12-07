@@ -547,6 +547,44 @@
 	XCTAssertTrue([self waitForTopic:@"stock-report" handler:handler]);
 }
 
+/* Two purchase orders, each starting a sales order at the supplier; the
+ * second's confirmation and invoice find their way back to it by its
+ * purchase order number, the conversation's key, and not to the first. */
+- (void)testPurchasing
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	[self deployExample:@"purchasing" engine:engine];
+	NSString *first = [self startExample:@"purchase-order" businessKey:nil
+	                           variables:@{ @"poNumber": @"PO-1", @"item": @"Desk", @"quantity": @1 } engine:engine];
+	NSString *second = [self startExample:@"purchase-order" businessKey:nil
+	                            variables:@{ @"poNumber": @"PO-2", @"item": @"Lamp", @"quantity": @4 } engine:engine];
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"awaitConfirmation" ]);
+	XCTAssertEqualObjects([self active:second engine:engine], @[ @"awaitConfirmation" ]);
+	NSArray<WFWorkItem *> *checks = [engine.taskService tasksForCandidateGroup:@"sales"];
+	XCTAssertEqual([checks count], (NSUInteger)2, @"a sales order for each");
+	NSString *sales = nil;
+	for (WFWorkItem *check in checks) {
+		if ([[[self variables:check.processInstanceId engine:engine] objectForKey:@"poNumber"] isEqual:@"PO-2"]) {
+			sales = check.processInstanceId;
+		}
+	}
+	XCTAssertNotNil(sales, @"the supplier keeps the key it was sent");
+	[self complete:@"checkStock" of:sales engine:engine variables:nil];
+	XCTAssertTrue([engine waitUntilSettled:second timeout:10.0]);
+	XCTAssertEqualObjects([self active:second engine:engine], @[ @"invoiceReceived" ], @"confirmed");
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"awaitConfirmation" ], @"not the other order");
+	[self complete:@"ship" of:sales engine:engine variables:nil];
+	XCTAssertTrue([self ended:sales engine:engine]);
+	XCTAssertTrue([engine waitUntilSettled:second timeout:10.0]);
+	XCTAssertEqualObjects([self active:second engine:engine], @[ @"pay" ], @"invoiced");
+	[self complete:@"pay" of:second engine:engine variables:nil];
+	XCTAssertTrue([self ended:second engine:engine]);
+	XCTAssertEqualObjects([self passed:second engine:engine],
+	                      (@[ @"needed", @"sendOrder", @"awaitConfirmation", @"invoiceReceived", @"pay", @"paid" ]));
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"awaitConfirmation" ]);
+}
+
 - (BOOL)waitForTopic:(NSString *)topic handler:(WFMapHandler *)handler
 {
 	for (int i = 0; i < 100; i++) {

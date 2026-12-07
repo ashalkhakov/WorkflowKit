@@ -523,6 +523,35 @@ WKDDrawAssociation(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor co
 }
 
 void
+WKDDrawMessageFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, NSString *name)
+{
+	if ([points count] < 2) {
+		return;
+	}
+	WKDStroke(surface, WKDPolyline(points), color, 1.5, DKStrokeDashed);
+	NSPoint start = [[points objectAtIndex:0] pointValue];
+	NSPoint next = [[points objectAtIndex:1] pointValue];
+	double out = atan2(next.y - start.y, next.x - start.x);
+	NSPoint centre = NSMakePoint(start.x + 4 * cos(out), start.y + 4 * sin(out));
+	DKPath *circle = [DKPath pathWithOvalInRect:NSMakeRect(centre.x - 4, centre.y - 4, 8, 8)];
+	[surface fillPath:circle color:WKDPaper()];
+	WKDStroke(surface, circle, color, 1.2, DKStrokeSolid);
+	NSPoint end = [[points lastObject] pointValue];
+	NSPoint before = [[points objectAtIndex:[points count] - 2] pointValue];
+	double angle = atan2(end.y - before.y, end.x - before.x);
+	DKPath *head = [DKPath path];
+	[head moveTo:end];
+	[head lineTo:NSMakePoint(end.x - 11 * cos(angle - 0.4), end.y - 11 * sin(angle - 0.4))];
+	[head lineTo:NSMakePoint(end.x - 11 * cos(angle + 0.4), end.y - 11 * sin(angle + 0.4))];
+	[head close];
+	[surface fillPath:head color:WKDPaper()];
+	WKDStroke(surface, head, color, 1.2, DKStrokeSolid);
+	if ([name length] > 0) {
+		WKDDrawLabel(surface, name, WKDFlowLabelRect(points));
+	}
+}
+
+void
 WKDDrawFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, BOOL isDefault,
             BOOL conditionalFromActivity, NSString *name)
 {

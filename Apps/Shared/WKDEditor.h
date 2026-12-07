@@ -148,11 +148,16 @@ extern NSString * const WKDEditorWillRenameNotification;
 /* The process in a pool: a collaboration whose participant it is, round
  * what the diagram shows. Its id; the pool's when it has one already. */
 - (NSString *)addPool;
-/* A lane after the lane, or at the bottom of the pool for the pool's id or
- * nil, what is below it moved down to make room; a process without a pool
- * is given one, and a pool without lanes a lane holding what it holds
- * first. The new lane's id; nil for another process's pool. */
+/* A lane after the lane, or at the bottom of the pool for the pool's id
+ * (the main process's for nil), what is below it moved down to make room;
+ * a process without a pool is given one, and a pool without lanes a lane
+ * holding what it holds first. The new lane's id; nil for a pool with no
+ * process. */
 - (NSString *)addLaneAfter:(NSString *)elementId;
+/* Another participant in the collaboration, below the lowest pool: a new
+ * process with a start event, in a pool of its own. The process is put in
+ * a pool first when it has none. The new pool's id. */
+- (NSString *)addParticipant;
 
 @end
 

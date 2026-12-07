@@ -129,6 +129,14 @@ static NSString * const WKDFragmentPasteboardType = @"local.workflowkit.bpmn-fra
 	}
 }
 
+- (IBAction)addParticipant:(id)sender
+{
+	NSString *pool = [[self editor] addParticipant];
+	if (pool != nil) {
+		[self select:@[ pool ]];
+	}
+}
+
 - (IBAction)addLane:(id)sender
 {
 	/* After the lane selected, else at the bottom of the pool. */
@@ -324,6 +332,14 @@ static NSString * const WKDFragmentPasteboardType = @"local.workflowkit.bpmn-fra
 	}
 	if (sel_isEqual(action, @selector(addPool:))) {
 		return [self editor].model.pool == nil;
+	}
+	if (sel_isEqual(action, @selector(addParticipant:))) {
+		return [self editor].model.process != nil;
+	}
+	if (sel_isEqual(action, @selector(addLane:))) {
+		/* Not into a pool with no process. */
+		WKDLane *band = [[self editor].model laneWithId:[self selectedId]];
+		return band == nil || band.process != nil;
 	}
 	if (sel_isEqual(action, @selector(copy:)) || sel_isEqual(action, @selector(cut:)) || sel_isEqual(action, @selector(duplicate:))) {
 		return [[self selection].selectedIds count] > 0;

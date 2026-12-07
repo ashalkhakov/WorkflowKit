@@ -22,6 +22,11 @@
                         <action selector="addPool:" target="-1" id="wkmn-ac-004" />
                     </connections>
                 </menuItem>
+                <menuItem title="Add Participant" id="wkmn-mi-071">
+                    <connections>
+                        <action selector="addParticipant:" target="-1" id="wkmn-ac-072" />
+                    </connections>
+                </menuItem>
                 <menuItem title="Add Lane" id="wkmn-mi-005">
                     <connections>
                         <action selector="addLane:" target="-1" id="wkmn-ac-006" />
