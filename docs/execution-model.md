@@ -187,10 +187,15 @@ the same way.
 
 ## How the engine advances
 
-Behaviour lives in one class per element type (`WFActivityBehavior`):
+Behaviour lives in objects, one class for each way an element works, made
+for the element and the command that runs it (`+behaviourOf:command:`):
+gateways (`WFGatewayBehaviour`), tasks (`WFTaskBehaviour`), events
+(`WFEventBehaviour`), subprocesses, call activities, and multi-instance
+bodies and loops. `docs/DESIGN.md` has a card for each.
 
-- `-execute:` enters the activity.
-- `-signal:` resumes a wait state.
+- `-execute:` enters the element; a gateway's `-arrive:` brings a path to it.
+- A wait state is resumed by what it waits for: an event's subscription
+  firing (`-triggeredOn:subscription:`), a task completed.
 - An activity is left by taking outgoing transitions.
 
 The engine never recurses through the graph. It keeps an **agenda** of small
@@ -233,7 +238,7 @@ keep the common case free of them.
 
 A service task is either of two kinds, as in the reference:
 
-- **Delegate.** An in-process `WFServiceDelegate` runs *inside* the command,
+- **Delegate.** An in-process `WFActivityDelegate` runs *inside* the command,
   synchronously, and its failure rolls the command back. It is meant for
   quick, local work. Combined with `asyncBefore`, it runs from a job with
   retries.
