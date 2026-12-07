@@ -201,7 +201,7 @@ WFMigrationError(WFErrorCode code, NSString *message)
 			WFExecutionEntity *execution = job.execution;
 			[command.history job:job loggedAs:WFJobLogStateDeleted];
 			[command remove:job];
-			[command timer:execution event:(WFEvent *)b];
+			[command.jobs timerFor:(WFEvent *)b on:execution];
 		}
 	}
 }

@@ -571,7 +571,7 @@ WFIsConflict(NSError *error)
 		if (job == nil || ![job.lockOwner isEqualToString:owner]) {
 			return YES;
 		}
-		[command runJob:job];
+		[command.jobs run:job];
 		return YES;
 	} error:&failure];
 	if (ran) {

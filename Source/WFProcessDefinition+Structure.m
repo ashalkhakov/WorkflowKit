@@ -152,6 +152,91 @@
 		&& ![self wf_isScopeActivity:node] && node.multiInstance == nil && !node.isAsyncBefore;
 }
 
+- (BOOL)wf_hasConditionalEvents
+{
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node trigger] == WFEventTriggerConditional) {
+			return YES;
+		}
+		if ([node isKindOfClass:[WFSubProcess class]]
+		    && [[(WFSubProcess *)node innerDefinition] wf_hasConditionalEvents]) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
+- (WFEvent *)wf_linkCatchNamed:(NSString *)linkName
+{
+	WFEvent *target = nil;
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node trigger] == WFEventTriggerLink
+		    && [(WFEvent *)node kind] == WFEventKindIntermediateCatch
+		    && [[(WFEvent *)node linkName] isEqualToString:linkName]) {
+			target = (WFEvent *)node;
+		}
+	}
+	return target;
+}
+
+- (NSArray<WFEvent *> *)wf_freeCatches
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (WFFlowNode *node in [self.nodes allValues]) {
+		if ([node wf_isFreeCatch]) {
+			[found addObject:node];
+		}
+	}
+	return found;
+}
+
+/* Whether a catching event's reference takes the code: the code itself,
+ * or none (a catch-all). */
+static BOOL
+WFCatchesAll(NSString *ref)
+{
+	return ref == nil || [ref length] == 0 || [ref isEqualToString:@"*"];
+}
+
+- (WFEvent *)wf_boundaryOn:(WFFlowNode *)node catching:(WFEventTrigger)trigger code:(NSString *)code
+{
+	WFEvent *catchAll = nil;
+	for (WFEvent *boundary in [self boundaryEventsAttachedTo:node.elementId]) {
+		if (boundary.trigger != trigger) {
+			continue;
+		}
+		if (WFCatchesAll(boundary.errorRef)) {
+			catchAll = catchAll ?: boundary;
+		} else if ([boundary.errorRef isEqualToString:code]) {
+			return boundary;
+		}
+	}
+	return catchAll;
+}
+
+- (WFSubProcess *)wf_eventSubProcessCatching:(WFEventTrigger)trigger code:(NSString *)code
+{
+	WFSubProcess *catchAll = nil;
+	for (WFSubProcess *handler in [self wf_eventSubProcesses]) {
+		WFEvent *start = [handler.innerDefinition startEvent];
+		if (start.trigger != trigger) {
+			continue;
+		}
+		if (WFCatchesAll(start.errorRef)) {
+			catchAll = catchAll ?: handler;
+		} else if ([start.errorRef isEqualToString:code]) {
+			return handler;
+		}
+	}
+	return catchAll;
+}
+
+- (BOOL)wf_isEventSubProcess:(NSString *)activityId
+{
+	WFFlowNode *node = activityId != nil ? [self nodeWithId:activityId] : nil;
+	return [node isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)node isTriggeredByEvent];
+}
+
 - (NSArray<WFFlowNode *> *)wf_allFlowNodes
 {
 	NSMutableArray *nodes = [NSMutableArray array];
@@ -167,6 +252,22 @@
 @end
 
 @implementation WFFlowNode (WFStructure)
+
+- (BOOL)wf_timerRepeats
+{
+	if (![self isKindOfClass:[WFEvent class]]) {
+		return NO;
+	}
+	WFEvent *event = (WFEvent *)self;
+	return [event wf_isFreeCatch] || (!event.isInterrupting && !event.isParallelMultiple
+		&& (event.kind == WFEventKindBoundary || event.kind == WFEventKindStart));
+}
+
+- (BOOL)wf_isFreeCatch
+{
+	return [self isKindOfClass:[WFEvent class]] && [(WFEvent *)self kind] == WFEventKindIntermediateCatch
+		&& [(WFEvent *)self trigger] != WFEventTriggerLink && [self.incomingFlowIds count] == 0;
+}
 
 - (BOOL)wf_isSameKindAs:(WFFlowNode *)other
 {

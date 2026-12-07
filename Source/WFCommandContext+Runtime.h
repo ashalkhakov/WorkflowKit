@@ -36,10 +36,6 @@
           on:(WFExecutionEntity *)execution
     activity:(NSString *)activityId
     canceled:(BOOL)canceled;
-- (WFJobEntity *)job:(NSString *)type
-          execution:(WFExecutionEntity *)execution
-               node:(WFFlowNode *)node
-                due:(NSDate *)due;
 /* Waits on the path for the catch event's trigger. */
 - (void)arm:(WFEvent *)event on:(WFExecutionEntity *)execution;
 - (void)subscribe:(WFExecutionEntity *)execution
@@ -48,6 +44,82 @@
 /* Whether a message started the instance with no start event, its
  * instantiating receive task to be done at once; answered once. */
 - (BOOL)takeMessageStartOf:(NSString *)processInstanceId;
+- (WFEventSubscriptionEntity *)subscribe:(WFExecutionEntity *)execution
+                                    type:(NSString *)eventType
+                                    name:(NSString *)eventName
+                                activity:(NSString *)activityId;
+/* What the path waits for at the node has come. */
+- (void)event:(WFFlowNode *)node
+  triggeredOn:(WFExecutionEntity *)execution
+ subscription:(WFEventSubscriptionEntity *)subscription;
+
+#pragma mark Events
+
+- (void)leave:(WFFlowNode *)node execution:(WFExecutionEntity *)execution;
+/* What came with an event set where it is; NO, with the command failed,
+ * when it cannot be. */
+- (BOOL)setPayload:(NSDictionary *)payload of:(WFFlowNode *)node on:(WFExecutionEntity *)execution;
+/* A message or signal throw, or each part of a multiple one. */
+- (void)throwParts:(WFEvent *)event execution:(WFExecutionEntity *)execution;
+- (void)throwEscalation:(WFEvent *)event execution:(WFExecutionEntity *)execution;
+- (void)throwCompensation:(WFEvent *)event execution:(WFExecutionEntity *)execution;
+- (void)cancelTransaction:(WFEvent *)event execution:(WFExecutionEntity *)execution;
+- (void)terminate:(WFExecutionEntity *)execution;
+/* The scope's work stops for an interrupting event subprocess. */
+- (void)interruptScope:(WFExecutionEntity *)scopeExecution;
+/* The path enters the node now, not after what is scheduled. */
+- (void)enterNow:(WFFlowNode *)node execution:(WFExecutionEntity *)execution;
+/* The event stops waiting on the execution. */
+- (void)disarm:(NSString *)activityId on:(WFExecutionEntity *)execution;
+- (void)boundary:(WFEvent *)boundary
+         firedOn:(WFExecutionEntity *)inner
+    subscription:(WFEventSubscriptionEntity *)subscription;
+- (void)eventSubProcessStarted:(WFEvent *)start on:(WFExecutionEntity *)scopeExecution;
+/* A new path beside what the scope execution holds, keeping the scope's
+ * waits on the scope execution. */
+- (WFExecutionEntity *)pathBeside:(WFExecutionEntity *)scopeExecution keeping:(NSSet *)scopeWaits;
+- (NSSet *)scopeWaitsOf:(WFProcessDefinition *)scope;
+/* The part of the definition whose flow runs directly in this scope
+ * execution; nil for an activity's own scope. */
+- (WFProcessDefinition *)definitionScopeOf:(WFExecutionEntity *)execution;
+
+#pragma mark Activities
+
+/* Runs the node's own behaviour on the path. */
+- (void)execute:(WFFlowNode *)node scope:(WFProcessDefinition *)scope execution:(WFExecutionEntity *)execution;
+/* The activity's boundary events wait on its scope execution. */
+- (void)armBoundaryEventsOf:(WFFlowNode *)node scope:(WFProcessDefinition *)scope on:(WFExecutionEntity *)inner;
+/* The node's input parameters set on the scope, from the outer
+ * execution; NO, with the command failed, when one cannot be. */
+- (BOOL)mapInputsOf:(WFFlowNode *)node from:(WFExecutionEntity *)outer into:(WFExecutionEntity *)scope;
+- (BOOL)mapOutputsOf:(WFFlowNode *)node from:(WFExecutionEntity *)scope to:(WFExecutionEntity *)outer;
+/* A subprocess's inside starts on its inner scope execution. */
+- (void)startInside:(WFSubProcess *)node on:(WFExecutionEntity *)inner;
+/* The variables the node sees from the execution: its own parameters'
+ * scope, then the execution's. */
+- (NSDictionary *)variablesOf:(WFFlowNode *)node seenFrom:(WFExecutionEntity *)execution;
+/* The message goes to the engine's delegate once the command commits. */
+- (void)throwMessage:(WFEvent *)event payload:(NSDictionary *)variables execution:(WFExecutionEntity *)execution;
+
+/* Everything in the subtree is about to be removed by an interruption:
+ * its activity instances canceled, its tasks, incidents and jobs gone. */
+- (void)cancelSubtree:(WFExecutionEntity *)root;
+
+#pragma mark Jobs
+
+/* An instance started at a start event, or at a part of a multiple one. */
+- (WFExecutionEntity *)startProcessInstance:(WFProcessDefinition *)definition
+                                businessKey:(NSString *)businessKey
+                                  variables:(NSDictionary *)variables
+                                 startEvent:(WFEvent *)startEvent
+                                       part:(WFEvent *)part
+                             superExecution:(WFExecutionEntity *)superExecution;
+/* The part of a multiple start that has that trigger and name. */
+- (WFEvent *)partOf:(WFEvent *)start trigger:(WFEventTrigger)trigger name:(NSString *)name;
+/* A canceled transaction's compensation, run in a job. */
+- (void)compensateTransaction:(WFEvent *)boundary on:(WFExecutionEntity *)path;
+/* The path leaves the node now, its asyncAfter done. */
+- (void)leaveNow:(WFFlowNode *)node execution:(WFExecutionEntity *)execution;
 
 #pragma mark Delegates and errors
 

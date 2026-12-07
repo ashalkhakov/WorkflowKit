@@ -38,4 +38,10 @@
 - (WFExecutionEntity *)executionOfActivityInstance:(NSString *)activityInstanceId;
 /* Whether this execution, or one above it, is that activity instance. */
 - (BOOL)isUnderActivityInstance:(NSString *)activityInstanceId;
+/* Whether the event still waits on it: a subscription or a timer of the
+ * event's. */
+- (BOOL)isWaitingFor:(NSString *)activityId;
+/* Whether it is one instance of the multi-instance activity: a scope
+ * under the activity's body. */
+- (BOOL)isInstanceOf:(NSString *)activityId;
 @end

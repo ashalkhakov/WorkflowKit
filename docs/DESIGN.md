@@ -13,9 +13,9 @@ objects carry out.
 |---|---|
 | **Information holder** | Knows and answers facts: the flow elements, a definition, a decision, the public values the services answer (`WFProcessInstance`, `WFJob`, `WFHistoric*`), the Core Data entities. |
 | **Structurer** | Keeps objects in relation and answers questions about the structure: `WFProcessDefinition` (nodes, flows, scopes, reach), the execution tree (`WFExecutionEntity`). |
-| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFMigration`, the gateway behaviours, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
+| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFJobScheduler`, `WFConditionWatcher`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
 | **Coordinator** | Hands work to others and keeps them in step without deciding it: `WFCommandContext`, `WFProcessEngine`. |
-| **Controller** | Decides what happens and directs others: the behaviours of the flow nodes, a modification's instructions. |
+| **Controller** | Decides what happens and directs others: the behaviours of the flow nodes (gateways, tasks, call activities, events, multi-instance bodies), a thrown error or escalation, a modification's instructions. |
 | **Interfacer** | Translates at a boundary: the services (the engine's API), `WFStore` (Core Data), `WFODataService` (HTTP), `WFBpmnReader`/`WFBpmnWriter` (XML). |
 
 ## Where responsibilities go
@@ -27,11 +27,14 @@ objects carry out.
   containers and reach; an execution answers its own subtree and ancestry.
 - **What a kind of node does with a path** is its behaviour object's:
   one class per kind, chosen once from the node (`WFGatewayBehaviour`,
-  `WFTaskBehaviour`, `WFCallActivityBehaviour`). The command never
-  switches on a gateway's or a task's kind.
+  `WFTaskBehaviour`, `WFCallActivityBehaviour`, `WFEventBehaviour`,
+  `WFMultiInstanceBehaviour`). The command never switches on a gateway's,
+  a task's or an event's kind.
 - **Making, finding and removing** is the class's, or the owning
   structure's: a definition is built by `WFDefinitionBuilder` and read by
   `WFBpmnReader`; rows are made and fetched through the command's context.
+- **Jobs** are made and run by `WFJobScheduler`; **conditions** that
+  wait on variables are watched by `WFConditionWatcher`.
 - **History** is written only by `WFHistoryRecorder`. Runtime code tells
   it what happened; it decides what the history level keeps.
 - **Services** check their arguments, run one command, and translate rows
@@ -71,16 +74,19 @@ objects carry out.
 ### WFCommandContext — coordinator
 
 - **Knows:** its Core Data context, the agenda, what to do after commit,
-  the definitions it has loaded, the failure, the variable changes not yet
-  dispatched.
+  the definitions it has loaded, the failure; its collaborators `history`,
+  `conditions` and `jobs`.
 - **Decides:** nothing about BPMN that a node's behaviour can decide; it
-  still holds the behaviour of events, multi-instance bodies, subprocesses
-  and compensation, which are to move to behaviour objects as gateways,
-  tasks and call activities have.
+  still holds subprocesses, event subprocesses, compensation and
+  transactions, which are to move to behaviour objects as the other nodes
+  have.
 - **Does:** runs the body and the agenda, then saves or rolls back; makes,
-  fetches and removes rows; offers the runtime operations behaviours use.
+  fetches and removes rows; enters and leaves nodes, handing each to its
+  behaviour; offers the runtime operations behaviours use (paths, waits,
+  listeners, variables, subscriptions).
 - **Collaborates with:** `WFProcessEngine`, `WFHistoryRecorder`,
-  the node behaviours, `WFStore`, the definitions.
+  `WFJobScheduler`, `WFConditionWatcher`, the node behaviours, `WFStore`,
+  the definitions.
 
 ### WFHistoryRecorder — service provider
 
@@ -91,6 +97,26 @@ objects carry out.
   instances, activity and plan item instances, tasks, variable updates,
   jobs, incidents, decisions.
 - **Collaborates with:** `WFCommandContext` (rows, the engine).
+
+### WFJobScheduler — service provider
+
+- **Knows:** its command.
+- **Decides:** when a timer is next due (date, duration, cycle, repeat),
+  and whether a timer start event goes on after it fires.
+- **Does:** makes jobs for timers, async continuations and timer start
+  events, with their history; runs a job that is due.
+- **Collaborates with:** `WFCommandContext`, `WFHistoryRecorder`, the
+  timer and duration values.
+
+### WFConditionWatcher — service provider
+
+- **Knows:** its command, the variable changes not yet dispatched, the
+  definitions with conditional events.
+- **Decides:** whether a condition holds on an execution; which waiting
+  conditional events a change concerns.
+- **Does:** evaluates conditions, records variable changes, and triggers
+  the conditional events they make true.
+- **Collaborates with:** `WFCommandContext`, the expressions.
 
 ### WFGatewayBehaviour — controller
 
@@ -117,6 +143,45 @@ decision (business rule), delegate, user, external.
   throw its BPMN error), make a user task, or make an external task.
 - **Collaborates with:** `WFCommandContext`, `WFHistoryRecorder`,
   `WFDecisionResult` (its mapping).
+
+### WFEventBehaviour — controller
+
+One subclass per place an event has: start, throw (intermediate throw,
+link), end, catch (intermediate and after an event-based gateway),
+boundary.
+
+- **Knows:** its event, the command.
+- **Decides:** what reaching the event does: wait (and on what
+  subscription, timer or condition), throw a message, signal, error,
+  escalation or compensation, jump to a link, end the path or the scope,
+  terminate; what its trigger does when it comes, interrupting or not.
+- **Collaborates with:** `WFCommandContext`, `WFJobScheduler`,
+  `WFConditionWatcher`, `WFGatewayBehaviour` (the event-based gateway),
+  `WFThrownEvent`.
+
+### WFThrownEvent — controller
+
+- **Knows:** what was thrown (BPMN error or escalation, its code), the
+  command.
+- **Decides:** who catches it: a boundary event, an event subprocess, a
+  call activity's caller up the chain, or no one.
+- **Does:** propagates it from the throwing execution outwards and hands
+  it to the catcher.
+- **Collaborates with:** `WFCommandContext`, `WFProcessDefinition`
+  (catchers in scope).
+
+### WFMultiInstanceBehaviour — controller
+
+One subclass per kind of loop: a multi-instance body (over a collection
+or a cardinality, parallel or sequential) and a standard loop.
+
+- **Knows:** its activity, the command; a collection's items.
+- **Decides:** how many instances to make, when the next starts, when the
+  completion condition ends the body, what each instance's loop variables
+  are, and what a complex behaviour throws as instances complete.
+- **Does:** enters the body, starts and completes instances, keeps the
+  instance counters, and leaves the body when it is done.
+- **Collaborates with:** `WFCommandContext`, `WFExecutionEntity`.
 
 ### WFCallActivityBehaviour — controller
 
@@ -198,7 +263,8 @@ decision (business rule), delegate, user, external.
 - **Knows:** its place in the execution tree and what it is at.
 - **Decides:** whether it is a process instance; its scope execution, its
   concurrent children, its subtree, the execution of an activity instance
-  under it, whether it is under one.
+  under it, whether it is under one, whether it waits for an activity,
+  whether it is one instance of a multi-instance activity.
 
 ### WFDecisionDefinition — information holder, service provider
 

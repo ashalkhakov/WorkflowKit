@@ -118,6 +118,41 @@ WFGone(NSManagedObject *object)
 	}
 }
 
++ (BOOL)event:(WFFlowNode *)node cameAfterGatewayOf:(WFExecutionEntity *)execution command:(WFCommandContext *)command
+{
+	WFFlowNode *at = [command node:execution.activityId of:execution];
+	if (![at isKindOfClass:[WFGateway class]] || [(WFGateway *)at kind] != WFGatewayKindEventBased) {
+		return NO;
+	}
+	/* Only the gateway's events stop: an event subprocess of the scope
+	 * may be waiting on the same execution. */
+	NSMutableSet *targets = [NSMutableSet set];
+	WFProcessDefinition *scope = [command scopeOf:at.elementId execution:execution];
+	for (WFSequenceFlow *flow in [scope outgoingFlowsFrom:at.elementId]) {
+		[targets addObject:flow.targetId];
+	}
+	for (WFEventSubscriptionEntity *other in [execution.eventSubscriptions allObjects]) {
+		if ([targets containsObject:other.activityId]) {
+			[command remove:other];
+		}
+	}
+	for (WFJobEntity *other in [execution.jobs allObjects]) {
+		if ([targets containsObject:other.activityId]) {
+			[command.history job:other loggedAs:WFJobLogStateDeleted];
+			[command remove:other];
+		}
+	}
+	if (![command fire:at.executionListeners event:WFListenerEventEnd on:execution activity:at.elementId
+	          canceled:NO]) {
+		return YES;
+	}
+	[command.history activityEnded:execution.activityInstanceId canceled:NO];
+	execution.activityId = node.elementId;
+	execution.activityInstanceId = [WFCommandContext newId];
+	[command.history activityStarted:node execution:execution];
+	return YES;
+}
+
 /* The path leaves the gateway, after any join: by its choice of flows, or,
  * with asyncAfter, by a job that makes that choice. */
 - (void)depart:(WFExecutionEntity *)execution
@@ -128,7 +163,7 @@ WFGone(NSManagedObject *object)
 	}
 	if (_gateway.isAsyncAfter) {
 		[_command.history activityEnded:execution.activityInstanceId canceled:NO];
-		[_command job:WFJobTypeAsyncAfter execution:execution node:_gateway due:[NSDate date]];
+		[_command.jobs job:WFJobTypeAsyncAfter execution:execution node:_gateway due:[NSDate date]];
 		return;
 	}
 	[self departNow:execution];

@@ -3,6 +3,8 @@
 #import "WFStore.h"
 #import "WFHistoryService.h"
 #import "WFHistoryRecorder.h"
+#import "WFConditionWatcher.h"
+#import "WFJobScheduler.h"
 
 @class WFProcessEngine;
 @protocol WFSpan;
@@ -42,6 +44,10 @@
 @property (nonatomic, strong) id<WFSpan> span;
 /* Writes the command's history: everything that happens is told to it. */
 @property (nonatomic, readonly, strong) WFHistoryRecorder *history;
+/* Watches the variables conditional events see. */
+@property (nonatomic, readonly, strong) WFConditionWatcher *conditions;
+/* Makes and runs the command's jobs. */
+@property (nonatomic, readonly, strong) WFJobScheduler *jobs;
 
 - (instancetype)initWithEngine:(WFProcessEngine *)engine;
 
@@ -100,10 +106,6 @@
 - (NSArray *)tenantsReachedFrom:(WFExecutionEntity *)execution;
 /* The tenant of a process instance, running or in history. */
 - (NSString *)tenantOfInstance:(NSString *)processInstanceId;
-/* Deletes the job and does what it was for: triggers its timer event,
- * starts an instance for a timer start event, or continues an async
- * continuation. */
-- (void)runJob:(WFJobEntity *)job;
 /* Suspension, of an instance with the instances it called, or of a
  * definition (its timer start too) and, optionally, its instances. */
 - (BOOL)isDefinitionSuspended:(NSString *)definitionId;
@@ -137,7 +139,6 @@
             variables:(NSDictionary *)variables;
 - (BOOL)completeAdHocSubProcess:(NSString *)activityInstanceId;
 /* What a migration asks of the command. */
-- (void)timer:(WFExecutionEntity *)execution event:(WFEvent *)event;
 /* Boundary events and event subprocesses the target has and the
  * executions do not wait on yet: armed where they run. */
 - (void)armWhatTheTargetAdds:(NSArray<WFExecutionEntity *> *)executions target:(WFProcessDefinition *)target;

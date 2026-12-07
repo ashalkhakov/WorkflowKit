@@ -32,6 +32,22 @@
 /* A receive task an event-based gateway can wait for: not a scope of its
  * own, since the gateway's path passes it without entering. */
 - (BOOL)wf_isPlainReceiveTask:(WFFlowNode *)node;
+/* Whether any event in it, or in its subprocesses, waits for a condition. */
+- (BOOL)wf_hasConditionalEvents;
+/* The link catch event of that name in this scope. */
+- (WFEvent *)wf_linkCatchNamed:(NSString *)linkName;
+/* Its intermediate catch events with no incoming flow, which in an ad-hoc
+ * subprocess wait on its scope execution while it is active. */
+- (NSArray<WFEvent *> *)wf_freeCatches;
+/* The boundary event on the node, one of this scope's, that catches an
+ * error or escalation with the code: one for that code, else a
+ * catch-all. */
+- (WFEvent *)wf_boundaryOn:(WFFlowNode *)node catching:(WFEventTrigger)trigger code:(NSString *)code;
+/* This scope's event subprocess whose error or escalation start catches
+ * the code: one for that code, else a catch-all. */
+- (WFSubProcess *)wf_eventSubProcessCatching:(WFEventTrigger)trigger code:(NSString *)code;
+/* Whether the activity is one of this scope's event subprocesses. */
+- (BOOL)wf_isEventSubProcess:(NSString *)activityId;
 /* Every node, inside subprocesses too. */
 - (NSArray<WFFlowNode *> *)wf_allFlowNodes;
 @end
@@ -40,4 +56,11 @@
 /* Of the same kind, as migration needs a source and a target activity to
  * be: one class, element type and trigger, multi-instance or not. */
 - (BOOL)wf_isSameKindAs:(WFFlowNode *)other;
+/* Whether a firing timer's cycle goes on: on a free catch event, a
+ * non-interrupting boundary event, or a non-interrupting event
+ * subprocess's start -- not a parallel multiple one, which waits for each
+ * part anew. */
+- (BOOL)wf_timerRepeats;
+/* An intermediate catch event, not a link's, with no incoming flow. */
+- (BOOL)wf_isFreeCatch;
 @end

@@ -56,6 +56,11 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFTaskBehaviour.m \
 	Source/WFCallActivityBehaviour.m \
 	Source/WFCallActivity+Mapping.m \
+	Source/WFConditionWatcher.m \
+	Source/WFEventBehaviour.m \
+	Source/WFThrownEvent.m \
+	Source/WFJobScheduler.m \
+	Source/WFMultiInstanceBehaviour.m \
 	Source/WFDecisionResult+Mapping.m \
 	Source/WFProcessDefinition+Structure.m \
 	Source/WFServices.m \

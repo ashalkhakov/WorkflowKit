@@ -107,6 +107,27 @@ NSString * const WFHistoricStateExternallyTerminated = @"EXTERNALLY_TERMINATED";
 	return nil;
 }
 
+- (BOOL)isInstanceOf:(NSString *)activityId
+{
+	return self.isScope && self.parent.isMultiInstanceBody && [self.parent.activityId isEqualToString:activityId];
+}
+
+- (BOOL)isWaitingFor:(NSString *)activityId
+{
+	for (WFEventSubscriptionEntity *subscription in self.eventSubscriptions) {
+		if (![subscription isDeleted] && [subscription.activityId isEqualToString:activityId]) {
+			return YES;
+		}
+	}
+	for (WFJobEntity *job in self.jobs) {
+		if (![job isDeleted] && [job.jobType isEqualToString:WFJobTypeTimer]
+		    && [job.activityId isEqualToString:activityId]) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
 - (BOOL)isUnderActivityInstance:(NSString *)activityInstanceId
 {
 	for (WFExecutionEntity *scope = self; scope != nil; scope = scope.parent) {

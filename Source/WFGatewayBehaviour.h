@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 @class WFGateway;
+@class WFFlowNode;
 @class WFProcessDefinition;
 @class WFCommandContext;
 @class WFExecutionEntity;
@@ -26,5 +27,10 @@
 /* One path fewer at the level may be what a gateway's join there waits
  * for: those that wait for what can still reach them look again. */
 + (void)retryJoinsAt:(WFExecutionEntity *)level command:(WFCommandContext *)command;
+
+/* What came was for the event, or receive task, after the event-based
+ * gateway the path waits at: it wins, and the others stop waiting. NO
+ * when the path is at no event-based gateway. */
++ (BOOL)event:(WFFlowNode *)node cameAfterGatewayOf:(WFExecutionEntity *)execution command:(WFCommandContext *)command;
 
 @end
