@@ -59,6 +59,16 @@
 
 @implementation WKDNode
 
+- (WKDElementType *)elementType
+{
+	return [WKDElementType named:_type];
+}
+
+- (BOOL)isContainer
+{
+	return self.elementType.isContainer;
+}
+
 - (instancetype)init
 {
 	if ((self = [super init])) {
@@ -84,6 +94,75 @@
 - (NSArray<WKDFlow *> *)incoming { return [_incomingList copy]; }
 - (NSArray<WKDFlow *> *)outgoing { return [_outgoingList copy]; }
 
+
+- (void)collectInto:(NSMutableSet *)ids
+{
+	if ([ids containsObject:self.elementId]) {
+		return;
+	}
+	[ids addObject:self.elementId];
+	for (WKDNode *other in [self.children arrayByAddingObjectsFromArray:self.attached]) {
+		[other collectInto:ids];
+	}
+}
+
+- (NSSet<NSString *> *)idsGoingWithIt
+{
+	NSMutableSet *ids = [NSMutableSet set];
+	[self collectInto:ids];
+	return ids;
+}
+
+- (NSString *)refusalToFlowTo:(WKDNode *)target except:(NSString *)flowId
+{
+	WKDNode *scope = self.host != nil ? self.host.parent : self.parent;
+	if (target == nil || self.kind == WKDShapeArtifact || target.kind == WKDShapeArtifact) {
+		return @"Sequence flows join flow nodes.";
+	}
+	if (self == target) {
+		return @"A flow cannot go back into the node it leaves.";
+	}
+	if ([self.type isEqualToString:@"endEvent"]) {
+		return @"Nothing flows out of an end event.";
+	}
+	if ([target.type isEqualToString:@"startEvent"] || [target.type isEqualToString:@"boundaryEvent"]) {
+		return @"Nothing flows into a start or boundary event.";
+	}
+	if (scope != target.parent) {
+		return @"A flow stays within its process or subprocess.";
+	}
+	for (WKDFlow *flow in self.outgoing) {
+		if (!flow.isAssociation && flow.target == target && ![flow.elementId isEqualToString:flowId ?: @""]) {
+			return @"The two are joined already.";
+		}
+	}
+	return nil;
+}
+
+- (NSString *)embeddedForm
+{
+	NSString *prefix = @"embedded:deployment:";
+	NSString *key = WKDQualifiedAttribute(self.model.document, self.element, WKDCamundaNamespace, @"formKey");
+	NSString *name = [key hasPrefix:prefix] ? [key substringFromIndex:[prefix length]] : nil;
+	return [name length] > 0 ? name : nil;
+}
+
+- (NSString *)decisionRef
+{
+	return WKDQualifiedAttribute(self.model.document, self.element, WKDCamundaNamespace, @"decisionRef");
+}
+
+- (BOOL)decidesByExpression
+{
+	NSString *ref = [self decisionRef];
+	return [ref hasPrefix:@"${"] || [ref hasPrefix:@"#{"] || [ref hasPrefix:@"="];
+}
+
+- (NSString *)decisionKey
+{
+	NSString *ref = [self decisionRef];
+	return [ref length] > 0 && ![self decidesByExpression] ? ref : nil;
+}
 @end
 
 @implementation WKDFlow
@@ -97,6 +176,13 @@
 - (BOOL)isDefault
 {
 	return self.source != nil && self.source.defaultFlow == self;
+}
+
+
+- (BOOL)isDirected
+{
+	NSString *direction = WKDAttribute(self.element, @"associationDirection");
+	return self.isAssociation && direction != nil && ![direction isEqualToString:@"None"];
 }
 
 @end
@@ -350,12 +436,11 @@
 - (WKDNode *)makeNodeOfType:(NSString *)type elementId:(NSString *)elementId in:(WKDNode *)container
 {
 	[self.journal willChangeModel];
-	BOOL flowNode = NO;
 	WKDNode *node = [[WKDNode alloc] init];
 	node.model = self;
 	node.elementId = elementId;
 	node.type = type;
-	node.kind = WKDKindOfType(type, &flowNode);
+	node.kind = [WKDElementType named:type].kind;
 	[node willChange];
 	if (container != nil) {
 		[container willChange];
@@ -530,4 +615,24 @@
 	node.defaultFlow = flow;
 }
 
+
+- (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value
+{
+	for (NSXMLElement *definition in WKDChildren([self.document rootElement], WKDBpmnNamespace, local)) {
+		if ([WKDAttribute(definition, key) isEqualToString:value]) {
+			return WKDAttribute(definition, @"id");
+		}
+	}
+	return nil;
+}
+
+- (NSString *)processId
+{
+	return WKDAttribute(self.process, @"id");
+}
+
+- (NSSet<NSString *> *)nodeIds
+{
+	return [NSSet setWithArray:[self.nodes valueForKey:@"elementId"]];
+}
 @end

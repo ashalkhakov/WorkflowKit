@@ -366,3 +366,70 @@ lists, where instances are on a diagram, a form with its instance.
   operation of a row, showing its answer or why it failed. They name no
   API operation and decide no rule.
 
+## The designer
+
+The designer's parts (`Apps/WorkflowDesigner`, `Apps/Shared/WKD*`) and
+UDCode's extension (`UDCodeExtension`) keep the same roles. The document's
+XML is the carrier: the models are read from it and written into it.
+
+### WKDElementType, WKDNodeType — information holders
+
+- **Know:** what BPMN says of an element type -- its kind, whether it is a
+  shape or a container, its size when first drawn, its title and id
+  prefix, the attributes and extensions only it has, whether it holds a
+  form or evaluates a decision; the types the palette makes.
+
+### WKDModel, WKDNode, WKDFlow, WKDLane — structurers, information holders
+
+- **Know:** the process as linked objects, with the diagram's bounds and
+  routes; a node's form and decision key; a top-level definition by value.
+- **Decide:** what a node may become (`-typesItMayBecome`), whether a
+  sequence flow may go from it to another (`-refusalToFlowTo:except:`),
+  what goes with it when it moves, is copied or removed
+  (`idsGoingWithIt`); whether a flow is directed.
+- **Collaborate with:** `WKDBpmnReader`, `WKDBpmnWriter` (interfacers).
+
+### WKDEditor — controller
+
+- **Does:** every change to a process, made to the model and written where
+  it changed, one undo step each: inserting, connecting, moving, deleting,
+  renaming, changing a type, a node's form and decision.
+- **Collaborates with:** the model, which it asks what is allowed;
+  `WKDJournal`, which takes a step back.
+
+### WKDDeployment — service provider
+
+- **Knows:** a process file's directory and the files open beside it.
+- **Does:** finds the forms and DMN files it deploys and is checked with,
+  and the file a node's form or decision is kept in, making it when there
+  is none.
+
+### WKDDmnModel, WKDDmnDecision — structurers, information holders; WKDDmnEditor — controller
+
+- **Know:** a DMN file's decisions, a table's hit policy letter.
+- **Decide:** whether a decision may require others
+  (`-refusalToRequire:of:`).
+- **Do** (the editor): every change to the decisions, one undo step each.
+
+### WKDProperty, WKDColumn, WKDSection, WKDInspection — information holders
+
+- **Know:** where each value the inspector shows lives in the XML, how it
+  is read and written as one change, and what is wrong with an expression
+  typed into it; `WKDInspection`, which properties each kind of element
+  shows.
+
+### WKDProcessEditor, WKDDecisionEditor — coordinators
+
+- **Know:** one document being edited: its text read into an editor, the
+  selection or chosen decision, the engine's problems.
+- **Do:** choose a decision, making it when the file has none of that id.
+
+### The parts and the extension — controllers, interfacers
+
+The view controllers, the canvas, the palette, `WKDProcessCommands`, and
+the extension's tabs (`WKUProcessEditorViewController`,
+`WKUDecisionEditorViewController`) with `WKUIssues` and `WKUTextEdits`.
+
+- **Do:** present the models and turn each gesture into one question or
+  change of a model, an editor or a deployment, showing its answer or why
+  it was refused. They decide no rule.

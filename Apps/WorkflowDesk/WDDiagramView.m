@@ -239,7 +239,7 @@ WDBadge(id<DKSurface> surface, NSPoint centre, NSUInteger count, DKColor colour)
 		} else {
 			WKDDrawNode(surface, [self lookOf:shape], shape.bounds, YES);
 		}
-		BOOL container = WKDIsContainerType(shape.type);
+		BOOL container = shape.isContainer;
 		NSRect outline = NSInsetRect(shape.bounds, -3, -3);
 		if ([self.finished containsObject:shape.elementId] && ![self.active containsObject:shape.elementId]
 		    && !container) {

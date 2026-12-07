@@ -60,6 +60,31 @@
 @property (nonatomic, readonly, weak) WKDFlow *defaultFlow;
 /* The innermost lane listing it; nil when none does. */
 @property (nonatomic, readonly, weak) WKDLane *lane;
+/* What its type is and says. */
+@property (nonatomic, readonly) WKDElementType *elementType;
+@property (nonatomic, readonly) BOOL isContainer;
+/* The form it names as camunda:formKey="embedded:deployment:<name>", the
+ * file deployed with the process; nil for none, or for a key the
+ * application resolves. */
+@property (nonatomic, readonly) NSString *embeddedForm;
+/* The decision a business rule task names by key; nil when it names none,
+ * or names it by an expression, which is known only as it runs. */
+@property (nonatomic, readonly) NSString *decisionKey;
+@property (nonatomic, readonly) BOOL decidesByExpression;
+/* Its id, and those of what it contains and what is attached to any of
+ * them: what moves, is copied and is removed with it. */
+@property (nonatomic, readonly) NSSet<NSString *> *idsGoingWithIt;
+/* Why a sequence flow cannot go from it to the target -- a flow other than
+ * `except` joining them already is one reason -- or nil when it can. */
+- (NSString *)refusalToFlowTo:(WKDNode *)target except:(NSString *)flowId;
+@end
+
+@interface WKDNode (WKDTypes)
+/* What it can be changed into in place: the other tasks for a task, the
+ * other gateways for a gateway, and for an event the other events its
+ * flows, its host and the scope it is in allow, each with the definitions
+ * BPMN gives it (WKDEditor+Types.m). */
+- (NSArray<WKDNodeType *> *)typesItMayBecome;
 @end
 
 @interface WKDFlow : WKDModelElement
@@ -67,6 +92,8 @@
 @property (nonatomic, readonly, weak) WKDNode *target;
 /* An association rather than a sequence flow: drawn dotted. */
 @property (nonatomic, readonly) BOOL isAssociation;
+/* An association with an arrow: its associationDirection is not None. */
+@property (nonatomic, readonly) BOOL isDirected;
 /* Its source's default flow. */
 @property (nonatomic, readonly) BOOL isDefault;
 @property (nonatomic, readonly) BOOL hasCondition;
@@ -102,16 +129,22 @@
 
 @property (nonatomic, readonly, strong) NSXMLDocument *document;
 @property (nonatomic, readonly, strong) NSXMLElement *process;
+@property (nonatomic, readonly) NSString *processId;
 /* The BPMNPlane that shows it; nil when the document has no diagram. */
 @property (nonatomic, readonly, strong) NSXMLElement *plane;
 
 /* Containers before what they contain, in document order. */
 @property (nonatomic, readonly, copy) NSArray<WKDNode *> *nodes;
+@property (nonatomic, readonly) NSSet<NSString *> *nodeIds;
 @property (nonatomic, readonly, copy) NSArray<WKDFlow *> *flows;
 /* The process's top-level nodes, boundary events aside. */
 @property (nonatomic, readonly, copy) NSArray<WKDNode *> *topNodes;
 - (WKDNode *)nodeWithId:(NSString *)elementId;
 - (WKDFlow *)flowWithId:(NSString *)elementId;
+/* The id of the document's top-level definition -- bpmn:message, signal,
+ * error, escalation -- whose attribute (name, errorCode, escalationCode)
+ * has the value; nil when there is none. */
+- (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value;
 /* The flows into and out of the node. */
 - (NSArray<WKDFlow *> *)flowsOf:(WKDNode *)node;
 /* The nodes directly in the container (nil: the process), boundary events

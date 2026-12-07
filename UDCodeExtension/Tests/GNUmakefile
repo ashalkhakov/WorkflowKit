@@ -25,6 +25,7 @@ WKUTests_OBJC_FILES = \
 	../WKUProcessEditorViewController.m \
 	../WKUDecisionEditorViewController.m \
 	../WKUTextEdits.m \
+	../WKUIssues.m \
 	$(addprefix $(WKD_DIR)/,$(WKD_OBJC_FILES))
 WKUTests_RESOURCE_FILES = \
 	../WKUProcessEditor.xib \

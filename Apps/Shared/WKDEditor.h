@@ -2,14 +2,6 @@
 #import "WKDModel.h"
 #import "WKDModel.h"
 
-/* A type a node can have: its BPMN name, its event's definition (nil for
- * none), and what to call it. */
-@interface WKDNodeType : NSObject
-@property (nonatomic, readonly, copy) NSString *type;
-@property (nonatomic, readonly, copy) NSString *eventDefinition;
-@property (nonatomic, readonly, copy) NSString *title;
-+ (instancetype)type:(NSString *)type eventDefinition:(NSString *)eventDefinition title:(NSString *)title;
-@end
 
 /* Posted, by the editor, after every change, undo and redo included. */
 extern NSString * const WKDEditorDidChangeNotification;
@@ -81,10 +73,14 @@ extern NSString * const WKDEditorWillRenameNotification;
 - (BOOL)renameElement:(NSString *)elementId to:(NSString *)newId error:(NSString **)reason;
 /* Why the element cannot have the id; nil when it can. */
 - (NSString *)refusalToRename:(NSString *)elementId to:(NSString *)newId;
+/* The form the node is done with, a file deployed with the process:
+ * camunda:formKey="embedded:deployment:<name>". */
+- (void)setEmbeddedForm:(NSString *)name of:(NSString *)elementId;
+/* The decision a business rule task evaluates, by key. */
+- (void)setDecisionKey:(NSString *)key of:(NSString *)elementId;
 /* An element of the document anywhere, by id. */
 - (NSXMLElement *)elementWithId:(NSString *)elementId;
-/* A top-level definition -- bpmn:message, signal, error, escalation --
- * whose attribute (name, errorCode, escalationCode) has the value: its id,
+/* The model's definition with the value (-[WKDModel definitionOf:key:value:]),
  * made with the value as its name too when there is none. For an edit. */
 - (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value;
 
@@ -102,8 +98,6 @@ extern NSString * const WKDEditorWillRenameNotification;
  * branches of a split. */
 + (NSArray<NSValue *> *)routeFrom:(NSRect)source to:(NSRect)target fromBoundary:(BOOL)fromBoundary
                       fromGateway:(BOOL)fromGateway toActivity:(BOOL)toActivity intoSide:(BOOL)intoSide;
-/* The default size of a node of the type. */
-+ (NSSize)sizeOfType:(NSString *)type;
 
 @end
 

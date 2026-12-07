@@ -24,17 +24,6 @@ static const double WKDAnnotationWidth = 200;
 
 @end
 
-/* The letter DMN heads a table with for its hit policy. */
-static NSString *
-WKDHitPolicyLetter(WKDDmnDecision *decision)
-{
-	NSDictionary *letters = @{ @"UNIQUE": @"U", @"FIRST": @"F", @"ANY": @"A", @"RULE ORDER": @"R",
-	                           @"COLLECT": @"C", @"PRIORITY": @"P", @"OUTPUT ORDER": @"O" };
-	NSDictionary *aggregations = @{ @"SUM": @"+", @"MIN": @"<", @"MAX": @">", @"COUNT": @"#" };
-	NSString *letter = [letters objectForKey:decision.hitPolicy] ?: @"?";
-	return [letter stringByAppendingString:[aggregations objectForKey:decision.aggregation ?: @""] ?: @""];
-}
-
 @implementation WKDRuleGridViewController
 {
 	/* What the grid's columns were made for: rebuilt when it changes. */
@@ -163,7 +152,7 @@ WKDHitPolicyLetter(WKDDmnDecision *decision)
 		_gridColumns = shape;
 	}
 	NSArray *columns = [self.grid tableColumns];
-	[[[columns firstObject] headerCell] setStringValue:WKDHitPolicyLetter(decision)];
+	[[[columns firstObject] headerCell] setStringValue:decision.hitPolicyLetter];
 	for (NSUInteger i = 0; i < [decision.columns count]; i++) {
 		[[[columns objectAtIndex:i + 1] headerCell] setStringValue:[self titleOf:[decision.columns objectAtIndex:i]]];
 	}

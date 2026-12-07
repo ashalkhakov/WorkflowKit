@@ -19,7 +19,7 @@
 
 - (WKDProperty *)table:(NSString *)label of:(NSString *)elementId in:(WKDEditor *)editor
 {
-	for (WKDSection *section in WKDSectionsFor(editor, elementId)) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:elementId]) {
 		for (WKDProperty *property in section.properties) {
 			if ([property.label isEqualToString:label]) {
 				XCTAssertEqual(property.kind, WKDPropertyTable);
@@ -196,7 +196,7 @@
 	[self add:@[ @[ @"reference", @"Reference", @"string", @"", @"true", @"false" ] ] to:@"Fields" of:@"start"
 	       in:editor master:NSNotFound];
 	WKDProperty *businessKey = nil;
-	for (WKDSection *section in WKDSectionsFor(editor, @"start")) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:@"start"]) {
 		for (WKDProperty *property in section.properties) {
 			if ([property.label isEqualToString:@"Business key"]) {
 				businessKey = property;
@@ -215,7 +215,7 @@
 	[editor connect:@"StartEvent_1" to:rule error:NULL];
 	[editor connect:rule to:end error:NULL];
 	NSMutableDictionary *properties = [NSMutableDictionary dictionary];
-	for (WKDSection *section in WKDSectionsFor(editor, rule)) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:rule]) {
 		for (WKDProperty *property in section.properties) {
 			if (property.label != nil) {
 				[properties setObject:property forKey:property.label];
@@ -238,7 +238,7 @@
 	[editor connect:call to:end error:NULL];
 	XCTAssertTrue([[self table:@"Inputs" of:call in:editor].columns count] == 2, @"a call activity maps parameters too");
 	NSMutableDictionary *properties = [NSMutableDictionary dictionary];
-	for (WKDSection *section in WKDSectionsFor(editor, call)) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:call]) {
 		for (WKDProperty *property in section.properties) {
 			if (property.label != nil) {
 				[properties setObject:property forKey:property.label];
@@ -284,7 +284,7 @@
 	[editor connect:@"StartEvent_1" to:call error:NULL];
 	[editor connect:call to:end error:NULL];
 	NSMutableDictionary *properties = [NSMutableDictionary dictionary];
-	for (WKDSection *section in WKDSectionsFor(editor, call)) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:call]) {
 		for (WKDProperty *property in section.properties) {
 			if (property.label != nil) {
 				[properties setObject:property forKey:property.label];
@@ -322,7 +322,7 @@
 	[editor connect:@"StartEvent_1" to:task error:NULL];
 	[editor connect:task to:end error:NULL];
 	WKDProperty *implementation = nil, *className = nil;
-	for (WKDSection *section in WKDSectionsFor(editor, task)) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:task]) {
 		for (WKDProperty *property in section.properties) {
 			if ([property.label isEqualToString:@"Implementation"]) {
 				implementation = property;

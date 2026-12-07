@@ -258,7 +258,7 @@ WKDByDiagramIndex(id a, id b, void *context)
 	} else if ([node.type isEqualToString:@"startEvent"] && node.parent.eventSubProcess) {
 		[self writeInterrupting:node.interrupting of:element attribute:@"isInterrupting"];
 	}
-	if (WKDIsContainerType(node.type)) {
+	if (node.isContainer) {
 		BOOL triggered = [WKDAttribute(element, @"triggeredByEvent") isEqualToString:@"true"];
 		if (triggered != node.eventSubProcess) {
 			WKDLogAttribute(self.journal, element, @"triggeredByEvent", node.eventSubProcess ? @"true" : nil);
@@ -450,7 +450,7 @@ WKDByDiagramIndex(id a, id b, void *context)
 	/* A container's shape is drawn expanded, as the editor has always
 	 * written it whenever it placed one. */
 	if (WKDWriteBounds(self.journal, box, bounds) && [element isKindOfClass:[WKDNode class]]
-	    && WKDIsContainerType(((WKDNode *)element).type)) {
+	    && ((WKDNode *)element).isContainer) {
 		WKDWriteAttribute(self.journal, shape, @"isExpanded", @"true");
 	}
 	[self writeLabelBounds:label of:shape];

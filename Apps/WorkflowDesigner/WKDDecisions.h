@@ -26,6 +26,9 @@ extern NSString * const WKDDmnEditorWillRenameNotification;
 
 /* A new DMN 1.3 file with one decision table: an input and an output. */
 + (NSXMLDocument *)newDecisionsDocument;
+/* One whose table is the decision, by key and name: for a business rule
+ * task naming one no file defines yet. */
++ (NSXMLDocument *)newDecisionsDocumentWithDecision:(NSString *)key named:(NSString *)name;
 
 - (instancetype)initWithDocument:(NSXMLDocument *)document undoManager:(NSUndoManager *)undoManager;
 
@@ -57,6 +60,8 @@ extern NSString * const WKDDmnEditorWillRenameNotification;
 /* The decisions it requires, which are evaluated first. NO, with why, for
  * one the file does not define, or one that requires it in turn. */
 - (BOOL)setRequired:(NSArray<NSString *> *)required of:(NSString *)decisionId error:(NSString **)reason;
+/* The other decision required, or no longer required. */
+- (BOOL)toggleRequirement:(NSString *)requiredId of:(NSString *)decisionId error:(NSString **)reason;
 
 #pragma mark Tables
 

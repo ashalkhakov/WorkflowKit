@@ -167,11 +167,7 @@ static const double WKDHandle = 7;
 
 - (IBAction)selectAll:(id)sender
 {
-	NSMutableSet *all = [NSMutableSet set];
-	for (WKDNode *shape in self.model.nodes) {
-		[all addObject:shape.elementId];
-	}
-	self.selection = all;
+	self.selection = [self.model.nodeIds mutableCopy] ?: [NSMutableSet set];
 }
 
 #pragma mark Labels
@@ -221,7 +217,7 @@ static const double WKDHandle = 7;
 		if (!shape.hasBounds) {
 			continue;
 		}
-		if (WKDIsContainerType(shape.type)) {
+		if (shape.isContainer) {
 			/* A subprocess by its border and title, not its inside. */
 			NSRect inner = NSInsetRect(shape.bounds, 8, 8);
 			inner.origin.y += 16;
@@ -318,7 +314,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	NSPoint centre = NSMakePoint(NSMidX(grabbed.bounds) + offset.width, NSMidY(grabbed.bounds) + offset.height);
 	NSSize snapped = offset;
 	for (WKDNode *other in self.model.nodes) {
-		if (!other.hasBounds || [self isMoving:other] || WKDIsContainerType(other.type)) {
+		if (!other.hasBounds || [self isMoving:other] || other.isContainer) {
 			continue;
 		}
 		double dx = NSMidX(other.bounds) - centre.x, dy = NSMidY(other.bounds) - centre.y;
@@ -566,8 +562,7 @@ WKDPointHandle(NSPoint point, double zoom)
 		NSArray *points = [self pointsOf:connection];
 		DKColor colour = interactive && [_picked containsObject:connection.elementId] ? WKDSelectionInk() : WKDInk();
 		if (connection.isAssociation) {
-			WKDDrawAssociation(surface, points, colour,
-			                   ![WKDAttribute(connection.element, @"associationDirection") ?: @"None" isEqualToString:@"None"]);
+			WKDDrawAssociation(surface, points, colour, connection.isDirected);
 		} else {
 			WKDDrawFlow(surface, points, colour, connection.isDefault,
 			            connection.hasCondition && connection.source.kind == WKDShapeActivity, nil);
@@ -636,7 +631,7 @@ WKDPointHandle(NSPoint point, double zoom)
 		[[NSColor whiteColor] setStroke];
 		[arrow setLineWidth:1.5];
 		[arrow stroke];
-		if (WKDIsContainerType(selected.type)) {
+		if (selected.isContainer) {
 			[WKDSelectionColor() setFill];
 			NSRectFill(WKDResizeHandle(selected.bounds));
 		}
@@ -772,7 +767,7 @@ WKDPointHandle(NSPoint point, double zoom)
 		_from = selected.elementId;
 		return;
 	}
-	if (selected.hasBounds && WKDIsContainerType(selected.type)
+	if (selected.hasBounds && selected.isContainer
 	    && NSPointInRect(point, NSInsetRect(WKDResizeHandle(selected.bounds), -3, -3))) {
 		_gesture = WKDGestureResize;
 		_from = selected.elementId;
@@ -1015,7 +1010,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	if (shape != nil) {
 		NSRect label = WKDNodeLabelRect(shape.type, shape.bounds);
 		if (NSIsEmptyRect(label)) {
-			return WKDIsContainerType(shape.type) || shape.kind == WKDShapeArtifact
+			return shape.isContainer || shape.kind == WKDShapeArtifact
 				? NSMakeRect(NSMinX(shape.bounds) + 4, NSMinY(shape.bounds) + 2, MAX(NSWidth(shape.bounds) - 8, 80), 22)
 				: NSInsetRect(shape.bounds, 4, MAX(4, NSHeight(shape.bounds) / 2 - 22));
 		}

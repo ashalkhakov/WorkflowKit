@@ -111,6 +111,17 @@ WKDReadDecisions(NSData *data, NSUndoManager *undoManager, NSError **error)
 	return _decisionId != nil ? [_editor decisionWithId:_decisionId] : nil;
 }
 
+- (void)chooseDecision:(NSString *)decisionId
+{
+	if (decisionId == nil) {
+		return;
+	}
+	if ([self.editor decisionWithId:decisionId] == nil) {
+		[self.editor addDecisionTable:YES withId:decisionId];
+	}
+	self.decisionId = decisionId;
+}
+
 - (void)setDecisionId:(NSString *)decisionId
 {
 	if ([_editor decisionWithId:decisionId] == nil || [decisionId isEqualToString:_decisionId]) {

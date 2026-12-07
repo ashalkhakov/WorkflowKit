@@ -44,6 +44,9 @@ typedef NS_ENUM(NSInteger, WKDPropertyKind) {
 @property (nonatomic) WFExpressionPlace place;
 /* Of the table's width. */
 @property (nonatomic) double share;
+/* What is wrong with the text as the column's expression; nil when nothing
+ * is, and for a column of literal text. */
+- (NSString *)problemWithText:(NSString *)text;
 @end
 
 /* A table's row: its values, a column each, and which entry it was read
@@ -76,6 +79,9 @@ typedef NS_ENUM(NSInteger, WKDPropertyKind) {
 @property (nonatomic, copy) NSString *(^refusal)(WKDEditor *editor, NSString *elementId, NSString *value);
 /* The element's id: set, the element is the same one under the new id. */
 @property (nonatomic) BOOL identifies;
+/* What is wrong with the text as the property's expression; nil when
+ * nothing is, and for a property of literal text. */
+- (NSString *)problemWithText:(NSString *)text;
 /* The value now, for the element of that id. */
 - (NSString *)valueIn:(WKDEditor *)editor of:(NSString *)elementId;
 /* A new value: one change, or nothing when it is the value already. NO,
@@ -102,5 +108,10 @@ typedef NS_ENUM(NSInteger, WKDPropertyKind) {
 @property (nonatomic, copy) NSArray<WKDProperty *> *properties;
 @end
 
+/* What the inspector shows of each kind of element -- a user task's
+ * assignment and form, a flow's condition, an event's definition, the
+ * process's history and models -- as sections of properties. */
+@interface WKDInspection : NSObject
 /* The sections for the element of that id: a node, a flow, the process. */
-NSArray<WKDSection *> *WKDSectionsFor(WKDEditor *editor, NSString *elementId);
++ (NSArray<WKDSection *> *)sectionsIn:(WKDEditor *)editor of:(NSString *)elementId;
+@end

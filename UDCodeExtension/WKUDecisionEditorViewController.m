@@ -18,6 +18,7 @@
 #import "WKDPane.h"
 #import "WKUEditorView.h"
 #import "WKUTextEdits.h"
+#import "WKUIssues.h"
 #if __has_include(<WorkflowKit/WorkflowKit.h>)
 #import <WorkflowKit/WorkflowKit.h>
 #else
@@ -58,8 +59,7 @@ static const CGFloat WKUListMinimum = 150;
 	BOOL _writing;
 	/* What the last change refused, or an expression's problem as it is typed. */
 	NSString *_note;
-	/* Each issue's decision, by its diagnostic's line and message. */
-	NSMutableDictionary<NSString *, NSString *> *_issueDecisions;
+	WKUIssues *_issues;
 }
 
 static NSHashTable *WKUOpenTabs;
@@ -86,7 +86,7 @@ static NSHashTable *WKUOpenTabs;
 	                            bundle:[NSBundle bundleForClass:[WKUDecisionEditorViewController class]]])) {
 		_document = document;
 		_workbench = workbench;
-		_issueDecisions = [NSMutableDictionary dictionary];
+		_issues = [[WKUIssues alloc] initWithDocument:document source:WKUIssueSource];
 		if (WKUOpenTabs == nil) {
 			WKUOpenTabs = [NSHashTable weakObjectsHashTable];
 		}
@@ -274,13 +274,9 @@ static NSHashTable *WKUOpenTabs;
 
 - (void)showDecision:(NSString *)decisionId
 {
-	if (self.decisionEditor == nil || self.problem != nil || decisionId == nil) {
-		return;
+	if (self.problem == nil) {
+		[self.decisionEditor chooseDecision:decisionId];
 	}
-	if ([self.decisionEditor.editor decisionWithId:decisionId] == nil) {
-		[self.decisionEditor.editor addDecisionTable:YES withId:decisionId];
-	}
-	self.decisionEditor.decisionId = decisionId;
 }
 
 - (void)updateStatus
@@ -324,29 +320,9 @@ static NSHashTable *WKUOpenTabs;
 	[self updateStatus];
 }
 
-/* Each problem at the line its element's id is written on; the problem's
- * own line when it is about no element the text has. */
 - (void)findIssues
 {
-	NSMutableArray *items = [NSMutableArray array];
-	[_issueDecisions removeAllObjects];
-	NSString *text = [_document.textModel getValue] ?: @"";
-	for (WFProblem *problem in self.problem == nil ? self.decisionEditor.problems : @[]) {
-		NSInteger line = MAX((NSInteger)problem.line, 1);
-		NSRange at = problem.elementId != nil
-			? [text rangeOfString:[NSString stringWithFormat:@"id=\"%@\"", problem.elementId]]
-			: NSMakeRange(NSNotFound, 0);
-		if (at.location != NSNotFound) {
-			line = [_document.textModel getPositionAt:(NSInteger)at.location].line;
-		}
-		[items addObject:[[UDDiagnosticItem alloc] initWithLine:line column:0 message:problem.message
-		                                               severity:UDDiagnosticSeverityError source:WKUIssueSource]];
-		if (problem.elementId != nil) {
-			[_issueDecisions setObject:problem.elementId
-			                    forKey:[NSString stringWithFormat:@"%ld %@", (long)line, problem.message]];
-		}
-	}
-	[_document.diagnosticStore setDiagnostics:items forSource:WKUIssueSource];
+	[_issues showProblems:self.problem == nil ? self.decisionEditor.problems : @[] fileName:nil];
 }
 
 #pragma mark The window's panes (UDEditorPanes)
@@ -372,8 +348,7 @@ static NSHashTable *WKUOpenTabs;
 /* An issue of a decision: that decision chosen. */
 - (void)revealDiagnostic:(UDDiagnosticItem *)diagnostic
 {
-	NSString *decisionId = [_issueDecisions objectForKey:[NSString stringWithFormat:@"%ld %@", (long)diagnostic.line,
-	                                                      diagnostic.message]];
+	NSString *decisionId = [_issues elementIdOf:diagnostic];
 	if (decisionId != nil && [self.decisionEditor.editor decisionWithId:decisionId] != nil) {
 		self.decisionEditor.decisionId = decisionId;
 	}

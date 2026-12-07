@@ -12,28 +12,10 @@
 @implementation WKDOutlineItem
 @end
 
-/* A node's type as words: userTask is "User task". */
-static NSString *
-WKDWords(NSString *type)
-{
-	NSMutableString *words = [NSMutableString string];
-	for (NSUInteger i = 0; i < [type length]; i++) {
-		unichar c = [type characterAtIndex:i];
-		if (i > 0 && [[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:c]) {
-			[words appendString:@" "];
-			[words appendString:[[NSString stringWithCharacters:&c length:1] lowercaseString]];
-		} else {
-			[words appendString:i == 0 ? [[NSString stringWithCharacters:&c length:1] uppercaseString]
-			                           : [NSString stringWithCharacters:&c length:1]];
-		}
-	}
-	return words;
-}
-
 static NSString *
 WKDTitle(WKDNode *shape)
 {
-	return [shape.name length] > 0 ? shape.name : WKDWords(shape.type);
+	return [shape.name length] > 0 ? shape.name : shape.elementType.title ?: shape.type;
 }
 
 @implementation WKDOutline
@@ -60,7 +42,7 @@ WKDTitle(WKDNode *shape)
 	item.title = WKDTitle(shape);
 	item.children = [NSMutableArray array];
 	NSMutableArray *inside = [NSMutableArray array];
-	if (WKDIsContainerType(shape.type)) {
+	if (shape.isContainer) {
 		[inside addObjectsFromArray:[diagram nodesIn:shape]];
 	}
 	for (WKDNode *other in diagram.nodes) {
@@ -88,7 +70,7 @@ WKDTitle(WKDNode *shape)
 - (void)showDiagram:(WKDModel *)diagram
 {
 	WKDOutlineItem *root = [[WKDOutlineItem alloc] init];
-	root.elementId = WKDAttribute(diagram.process, @"id");
+	root.elementId = diagram.processId;
 	root.title = WKDAttribute(diagram.process, @"name") ?: @"Process";
 	root.children = [NSMutableArray array];
 	for (WKDNode *shape in [diagram nodesIn:nil]) {

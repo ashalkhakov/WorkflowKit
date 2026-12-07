@@ -40,6 +40,9 @@ extern NSString * const WKDDecisionEditorProblemsDidChangeNotification;
  * neighbour; after one is renamed, it under its new id. */
 @property (nonatomic, copy) NSString *decisionId;
 @property (nonatomic, readonly, strong) WKDDmnDecision *decision;
+/* The decision chosen, made as a table when the file has none of that id:
+ * for a business rule task naming one there is not yet. */
+- (void)chooseDecision:(NSString *)decisionId;
 /* The column of its table chosen, among its columns; NSNotFound for none. */
 @property (nonatomic) NSUInteger column;
 

@@ -57,6 +57,8 @@
  * aggregation (SUM, MIN, MAX, COUNT) or nil. */
 @property (nonatomic, readonly, copy) NSString *hitPolicy;
 @property (nonatomic, readonly, copy) NSString *aggregation;
+/* What DMN heads a table with for them: U, F, A, R, C or C+, C<, C>, C#. */
+@property (nonatomic, readonly) NSString *hitPolicyLetter;
 @property (nonatomic, readonly, copy) NSArray<WKDDmnColumn *> *inputs;
 @property (nonatomic, readonly, copy) NSArray<WKDDmnColumn *> *outputs;
 /* The inputs, then the outputs: what a rule's entries are for. */
@@ -82,6 +84,9 @@
 @property (nonatomic, readonly, strong) NSXMLDocument *document;
 @property (nonatomic, readonly, copy) NSArray<WKDDmnDecision *> *decisions;
 - (WKDDmnDecision *)decisionWithId:(NSString *)decisionId;
+/* Why the decision cannot require those -- one the file does not define,
+ * or one that requires it in turn -- or nil when it can. */
+- (NSString *)refusalToRequire:(NSArray<NSString *> *)required of:(NSString *)decisionId;
 
 /* What changed since the last write, written into the carrier where it
  * differs from what is there. An unchanged model writes nothing. */

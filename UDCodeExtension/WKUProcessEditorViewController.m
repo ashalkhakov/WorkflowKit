@@ -21,6 +21,7 @@
 #import "WKUDecisionEditorViewController.h"
 #import "WKUEditorView.h"
 #import "WKUTextEdits.h"
+#import "WKUIssues.h"
 #if __has_include(<WorkflowKit/WorkflowKit.h>)
 #import <WorkflowKit/WorkflowKit.h>
 #else
@@ -63,8 +64,7 @@ static const CGFloat WKUOutlineMinimum = 160;
 	BOOL _writing;
 	/* What the last command refused or said, shown until the next. */
 	NSString *_note;
-	/* Each issue's element, by its diagnostic's line and message. */
-	NSMutableDictionary<NSString *, NSString *> *_issueElements;
+	WKUIssues *_issues;
 }
 
 - (instancetype)initWithDocument:(UDCodeDocument *)document workbench:(id<UDWorkbench>)workbench
@@ -73,7 +73,7 @@ static const CGFloat WKUOutlineMinimum = 160;
 	                            bundle:[NSBundle bundleForClass:[WKUProcessEditorViewController class]]])) {
 		_document = document;
 		_workbench = workbench;
-		_issueElements = [NSMutableDictionary dictionary];
+		_issues = [[WKUIssues alloc] initWithDocument:document source:WKUIssueSource];
 		[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(textDidChange:)
 		                                             name:UDTextModelDidChangeNotification
 		                                           object:document.textModel];
@@ -108,22 +108,13 @@ static const CGFloat WKUOutlineMinimum = 160;
 
 #pragma mark Reading
 
-/* The forms the process names, and the models and flows it imports (their
- * forms its tasks may be done with), from beside its file: what deploying it
- * sends with it, and so what it is checked with. */
+/* What it is checked with: the forms it names and the models and flows it
+ * imports, from beside its file. */
 - (NSDictionary<NSString *, NSData *> *)formsBeside
 {
-	NSURL *directory = [_document.fileURL URLByDeletingLastPathComponent];
-	NSMutableDictionary *forms = [NSMutableDictionary dictionary];
-	NSXMLDocument *document = self.processEditor.editor.document;
-	NSArray *names = [WKDEmbeddedForms(document) arrayByAddingObjectsFromArray:[WFModelForms importsOfProcess:[document XMLData]]];
-	for (NSString *name in directory != nil ? names : @[]) {
-		NSData *bytes = [NSData dataWithContentsOfURL:[directory URLByAppendingPathComponent:name]];
-		if (bytes != nil) {
-			[forms setObject:bytes forKey:name];
-		}
-	}
-	return forms;
+	return [[[WKDDeployment alloc] initWithModel:self.processEditor.editor.model
+	                                   directory:[_document.fileURL URLByDeletingLastPathComponent]
+	                                      edited:nil] formsBeside];
 }
 
 /* The parts, over the first text that is a process: the process editor
@@ -348,30 +339,10 @@ static const CGFloat WKUOutlineMinimum = 160;
 	[self updateStatus];
 }
 
-/* Each problem at the line its element's id is written on; the problem's
- * own line when it is about no element the text has. */
 - (void)findIssues
 {
-	NSMutableArray *items = [NSMutableArray array];
-	[_issueElements removeAllObjects];
-	NSString *text = [_document.textModel getValue] ?: @"";
-	for (WFProblem *problem in self.problem == nil ? self.processEditor.problems : @[]) {
-		NSInteger line = MAX((NSInteger)problem.line, 1);
-		NSRange at = problem.elementId != nil
-			? [text rangeOfString:[NSString stringWithFormat:@"id=\"%@\"", problem.elementId]]
-			: NSMakeRange(NSNotFound, 0);
-		if (at.location != NSNotFound) {
-			line = [_document.textModel getPositionAt:(NSInteger)at.location].line;
-		}
-		NSString *message = problem.resourceName != nil && ![problem.resourceName isEqualToString:self.processEditor.fileName ?: @"process.bpmn"]
-			? [NSString stringWithFormat:@"%@: %@", problem.resourceName, problem.message] : problem.message;
-		[items addObject:[[UDDiagnosticItem alloc] initWithLine:line column:0 message:message
-		                                               severity:UDDiagnosticSeverityError source:WKUIssueSource]];
-		if (problem.elementId != nil) {
-			[_issueElements setObject:problem.elementId forKey:[NSString stringWithFormat:@"%ld %@", (long)line, message]];
-		}
-	}
-	[_document.diagnosticStore setDiagnostics:items forSource:WKUIssueSource];
+	[_issues showProblems:self.problem == nil ? self.processEditor.problems : @[]
+	             fileName:self.processEditor.fileName ?: @"process.bpmn"];
 }
 
 #pragma mark The window's panes (UDEditorPanes)
@@ -405,13 +376,12 @@ static const CGFloat WKUOutlineMinimum = 160;
 
 - (void)revealDiagnostic:(UDDiagnosticItem *)diagnostic
 {
-	NSString *elementId = [_issueElements objectForKey:[NSString stringWithFormat:@"%ld %@", (long)diagnostic.line,
-	                                                    diagnostic.message]];
+	NSString *elementId = [_issues elementIdOf:diagnostic];
 	if (elementId == nil) {
 		return;
 	}
 	/* The process's own: its inspector; an element of it: selected. */
-	if ([elementId isEqualToString:WKDAttribute(self.processEditor.editor.model.process, @"id")]) {
+	if ([elementId isEqualToString:self.processEditor.editor.model.processId]) {
 		[self showInspector:self.processInspectorController];
 	} else if ([self.processEditor.editor elementWithId:elementId] != nil) {
 		self.processEditor.selection.selectedIds = @[ elementId ];

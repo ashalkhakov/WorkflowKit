@@ -94,7 +94,7 @@ WKDShapeOf(NSArray<WKDSection *> *sections)
 - (void)show
 {
 	NSString *elementId = [self wantedId];
-	NSArray *sections = elementId != nil ? WKDSectionsFor([self editor], elementId) : @[];
+	NSArray *sections = elementId != nil ? [WKDInspection sectionsIn:[self editor] of:elementId] : @[];
 	NSString *shape = WKDShapeOf(sections);
 	if (![shape isEqualToString:_shape] || ![elementId isEqualToString:_elementId ?: @""]
 	    || (elementId == nil) != (_elementId == nil) || [self editor] != _builtOn) {

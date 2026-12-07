@@ -48,7 +48,7 @@ WKDSelfAndBelow(NSXMLElement *element)
 	for (NSString *elementId in elementIds) {
 		WKDNode *shape = [diagram nodeWithId:elementId];
 		if (shape != nil && (shape.host == nil || [elementIds containsObject:shape.host.elementId])) {
-			[self collect:shape into:nodes];
+			[nodes unionSet:shape.idsGoingWithIt];
 		}
 	}
 	if ([nodes count] == 0) {
@@ -138,9 +138,7 @@ static NSString *
 WKDCopyPrefix(NSXMLElement *element)
 {
 	NSString *local = [element localName];
-	BOOL flowNode = NO;
-	WKDKindOfType(local, &flowNode);
-	if (flowNode) {
+	if ([WKDElementType named:local].isNode) {
 		return WKDIdPrefix(local);
 	}
 	if ([local isEqualToString:@"sequenceFlow"]) {

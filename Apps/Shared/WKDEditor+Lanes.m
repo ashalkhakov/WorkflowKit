@@ -457,7 +457,7 @@ WKDPointAt(double x, double y)
 			NSString *collaborationId = WKDAttribute(collaboration, @"id");
 			for (NSXMLElement *plane in WKDDescendants([self.document rootElement], WKDBpmnDINamespace, @"BPMNPlane")) {
 				if ([WKDAttribute(plane, @"bpmnElement") isEqualToString:collaborationId]) {
-					WKDLogAttribute(self.model.journal, plane, @"bpmnElement", WKDAttribute(self.model.process, @"id"));
+					WKDLogAttribute(self.model.journal, plane, @"bpmnElement", self.model.processId);
 				}
 			}
 			WKDLogDetach(self.model.journal, collaboration);
@@ -516,7 +516,7 @@ WKDPointAt(double x, double y)
 		for (NSString *nodeId in [held objectForKey:lane.elementId]) {
 			WKDNode *shape = [self.model nodeWithId:nodeId];
 			if (shape != nil && shape.host == nil) {
-				[self collect:shape into:ids];
+				[ids unionSet:shape.idsGoingWithIt];
 			}
 		}
 		NSRect box = NSZeroRect;

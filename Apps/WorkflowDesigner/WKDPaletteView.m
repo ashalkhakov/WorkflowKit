@@ -5,43 +5,16 @@
 
 static const double WKDCell = 44;
 
-/* Name, type, event definition: what the engine runs, the common first. */
+/* The pointer, then what the engine runs, the common first. */
 static NSArray *
 WKDTools(void)
 {
-	return @[
-		@[ @"Pointer", @"", @"" ],
-		@[ @"Start Event", @"startEvent", @"" ],
-		@[ @"Timer Start Event", @"startEvent", @"timerEventDefinition" ],
-		@[ @"Message Start Event", @"startEvent", @"messageEventDefinition" ],
-		@[ @"End Event", @"endEvent", @"" ],
-		@[ @"Error End Event", @"endEvent", @"errorEventDefinition" ],
-		@[ @"Terminate End Event", @"endEvent", @"terminateEventDefinition" ],
-		@[ @"Timer Catch Event", @"intermediateCatchEvent", @"timerEventDefinition" ],
-		@[ @"Message Catch Event", @"intermediateCatchEvent", @"messageEventDefinition" ],
-		@[ @"Signal Catch Event", @"intermediateCatchEvent", @"signalEventDefinition" ],
-		@[ @"Message Throw Event", @"intermediateThrowEvent", @"messageEventDefinition" ],
-		@[ @"Boundary Timer Event", @"boundaryEvent", @"timerEventDefinition" ],
-		@[ @"Boundary Message Event", @"boundaryEvent", @"messageEventDefinition" ],
-		@[ @"Boundary Error Event", @"boundaryEvent", @"errorEventDefinition" ],
-		@[ @"Task", @"task", @"" ],
-		@[ @"User Task", @"userTask", @"" ],
-		@[ @"Service Task", @"serviceTask", @"" ],
-		@[ @"Script Task", @"scriptTask", @"" ],
-		@[ @"Send Task", @"sendTask", @"" ],
-		@[ @"Receive Task", @"receiveTask", @"" ],
-		@[ @"Business Rule Task", @"businessRuleTask", @"" ],
-		@[ @"Manual Task", @"manualTask", @"" ],
-		@[ @"Call Activity", @"callActivity", @"" ],
-		@[ @"Subprocess", @"subProcess", @"" ],
-		@[ @"Transaction", @"transaction", @"" ],
-		@[ @"Ad-hoc Subprocess", @"adHocSubProcess", @"" ],
-		@[ @"Exclusive Gateway", @"exclusiveGateway", @"" ],
-		@[ @"Parallel Gateway", @"parallelGateway", @"" ],
-		@[ @"Inclusive Gateway", @"inclusiveGateway", @"" ],
-		@[ @"Event-based Gateway", @"eventBasedGateway", @"" ],
-		@[ @"Complex Gateway", @"complexGateway", @"" ],
-	];
+	static NSArray *tools;
+	if (tools == nil) {
+		tools = [@[ [WKDNodeType type:@"" eventDefinition:nil title:@"Pointer"] ]
+			arrayByAddingObjectsFromArray:[WKDNodeType paletteTypes]];
+	}
+	return tools;
 }
 
 @implementation WKDPaletteView
@@ -83,7 +56,7 @@ WKDTools(void)
 	[self removeAllToolTips];
 	NSArray *tools = WKDTools();
 	for (NSUInteger i = 0; i < [tools count]; i++) {
-		[self addToolTipRect:[self cellAt:i] owner:[[tools objectAtIndex:i] objectAtIndex:0] userData:NULL];
+		[self addToolTipRect:[self cellAt:i] owner:[[tools objectAtIndex:i] title] userData:NULL];
 	}
 }
 
@@ -94,9 +67,9 @@ WKDTools(void)
 }
 
 /* The tool in the cell, drawn in a box sized for the cell. */
-- (void)drawTool:(NSArray *)tool in:(NSRect)cell
+- (void)drawTool:(WKDNodeType *)tool in:(NSRect)cell
 {
-	NSString *type = [tool objectAtIndex:1];
+	NSString *type = tool.type;
 	NSRect box = NSInsetRect(cell, 8, 8);
 	if ([type length] == 0) {
 		NSBezierPath *arrow = [NSBezierPath bezierPath];
@@ -113,13 +86,12 @@ WKDTools(void)
 		[arrow fill];
 		return;
 	}
-	NSString *definition = [tool objectAtIndex:2];
-	WKDLook *look = [WKDLook lookOfType:type eventDefinition:[definition length] > 0 ? definition : nil];
-	NSSize size = [WKDEditor sizeOfType:type];
+	WKDLook *look = [WKDLook lookOfType:type eventDefinition:tool.eventDefinition];
+	NSSize size = tool.elementType.defaultSize;
 	double scale = MIN(NSWidth(box) / size.width, NSHeight(box) / size.height);
 	NSRect drawn = NSMakeRect(NSMidX(box) - size.width * scale / 2, NSMidY(box) - size.height * scale / 2,
 	                          size.width * scale, size.height * scale);
-	if (WKDIsContainerType(type) || [type isEqualToString:@"callActivity"] || WKDKindOfType(type, NULL) == WKDShapeActivity) {
+	if (tool.elementType.kind == WKDShapeActivity) {
 		drawn = NSInsetRect(box, 0, 4);
 	}
 	WKDDrawNode([DKAppKitSurface surface], look, drawn, NO);
@@ -157,11 +129,9 @@ WKDTools(void)
 		}
 		_chosen = i;
 		[self setNeedsDisplay:YES];
-		NSArray *tool = [tools objectAtIndex:i];
-		NSString *type = [tool objectAtIndex:1], *definition = [tool objectAtIndex:2];
-		WKDLook *look = [type length] > 0
-			? [WKDLook lookOfType:type eventDefinition:[definition length] > 0 ? definition : nil] : nil;
-		look.name = [tool objectAtIndex:0];
+		WKDNodeType *tool = [tools objectAtIndex:i];
+		WKDLook *look = [tool.type length] > 0 ? [WKDLook lookOfType:tool.type eventDefinition:tool.eventDefinition] : nil;
+		look.name = tool.title;
 		[self.delegate palette:self didChoose:look];
 		return;
 	}

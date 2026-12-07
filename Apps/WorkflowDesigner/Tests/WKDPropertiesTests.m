@@ -22,7 +22,7 @@
 /* The property of that label among the element's sections. */
 - (WKDProperty *)property:(NSString *)label of:(NSString *)elementId in:(WKDEditor *)editor
 {
-	for (WKDSection *section in WKDSectionsFor(editor, elementId)) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:elementId]) {
 		for (WKDProperty *property in section.properties) {
 			if ([property.label isEqualToString:label]) {
 				return property;
@@ -57,7 +57,7 @@
 {
 	WKDEditor *editor = [self editorOf:WKDModellerFile];
 	NSArray *(^titles)(NSString *) = ^NSArray *(NSString *elementId) {
-		return [WKDSectionsFor(editor, elementId) valueForKey:@"title"];
+		return [[WKDInspection sectionsIn:editor of:elementId] valueForKey:@"title"];
 	};
 	XCTAssertEqualObjects(titles(@"review"), (@[ @"General", @"Assignment", @"Form", @"Input/Output", @"Loop",
 	                                             @"Listeners", @"Continuation" ]));
@@ -76,7 +76,7 @@
 	WKDEditor *editor = [self editorOf:WKDModellerFile];
 	NSArray *(^labels)(NSString *) = ^NSArray *(NSString *elementId) {
 		NSMutableArray *found = [NSMutableArray array];
-		for (WKDSection *section in WKDSectionsFor(editor, elementId)) {
+		for (WKDSection *section in [WKDInspection sectionsIn:editor of:elementId]) {
 			[found addObjectsFromArray:[section.properties valueForKey:@"label"]];
 		}
 		return found;
@@ -231,7 +231,7 @@
 		XCTAssertEqual(property.place, WFExpressionPlaceExpression, @"%@", label);
 	}
 	for (NSString *elementId in @[ @"f3", @"review", @"late", @"start" ]) {
-		for (WKDSection *section in WKDSectionsFor(editor, elementId)) {
+		for (WKDSection *section in [WKDInspection sectionsIn:editor of:elementId]) {
 			for (WKDProperty *property in section.properties) {
 				if (property.holdsExpression && property.placeholder != nil) {
 					XCTAssertNil([WFFeelExpression problemInText:property.placeholder place:property.place],
@@ -359,7 +359,7 @@
 {
 	WKDEditor *editor = [self editorOf:WKDModellerFile];
 	NSArray *(^labels)(void) = ^NSArray *(void) {
-		for (WKDSection *section in WKDSectionsFor(editor, @"review")) {
+		for (WKDSection *section in [WKDInspection sectionsIn:editor of:@"review"]) {
 			if ([section.title isEqualToString:@"Loop"]) {
 				return [section.properties valueForKey:@"label"];
 			}

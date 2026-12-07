@@ -181,35 +181,10 @@ static BOOL WKDChecksAgreement = NO;
 NSString *
 WKDIdPrefix(NSString *type)
 {
-	BOOL flowNode = NO;
-	switch (WKDKindOfType(type, &flowNode)) {
-	case WKDShapeEvent:
-		return @"Event";
-	case WKDShapeGateway:
-		return @"Gateway";
-	case WKDShapeActivity:
-		return @"Activity";
-	default:
-		return @"Element";
-	}
+	return [WKDElementType named:type].idPrefix;
 }
 
 #pragma mark The diagram
-
-+ (NSSize)sizeOfType:(NSString *)type
-{
-	if (WKDIsContainerType(type)) {
-		return NSMakeSize(350, 200);
-	}
-	switch (WKDKindOfType(type, NULL)) {
-	case WKDShapeEvent:
-		return NSMakeSize(36, 36);
-	case WKDShapeGateway:
-		return NSMakeSize(50, 50);
-	default:
-		return NSMakeSize(100, 80);
-	}
-}
 
 /* The plane that shows the process, made when the document has none. */
 - (NSXMLElement *)plane
@@ -569,8 +544,8 @@ WKDIsSplit(WKDNode *node)
 	NSMutableArray<WKDNode *> *eventSubProcesses = [NSMutableArray array];
 	NSMutableSet *laidOut = [NSMutableSet set];
 	for (WKDNode *shape in shapes) {
-		NSSize size = [WKDEditor sizeOfType:shape.type];
-		if (WKDIsContainerType(shape.type)) {
+		NSSize size = shape.elementType.defaultSize;
+		if (shape.isContainer) {
 			NSSize inner = [self layOut:shape into:frames];
 			size = NSMakeSize(MAX(size.width, inner.width + 2 * WKDPadding),
 			                  MAX(size.height, inner.height + 2 * WKDPadding));
@@ -732,7 +707,7 @@ WKDIsSplit(WKDNode *node)
 {
 	WKDNode *found = nil;
 	for (WKDNode *shape in _model.nodes) {
-		if (WKDIsContainerType(shape.type) && shape.hasBounds && NSPointInRect(point, shape.bounds)) {
+		if (shape.isContainer && shape.hasBounds && NSPointInRect(point, shape.bounds)) {
 			found = shape;
 		}
 	}
@@ -792,9 +767,7 @@ WKDOnEdge(NSRect host, NSPoint point)
                             at:(NSPoint)point
                          error:(NSString **)reason
 {
-	BOOL flowNode = NO;
-	WKDKindOfType(type, &flowNode);
-	if (!flowNode || _model.process == nil) {
+	if (![WKDElementType named:type].isNode || _model.process == nil) {
 		if (reason != NULL) {
 			*reason = _model.process == nil ? @"The document has no process." : @"That is not a flow node.";
 		}
@@ -812,7 +785,7 @@ WKDOnEdge(NSRect host, NSPoint point)
 	}
 	WKDNode *container = host != nil ? host.parent : [self containerAt:point];
 	NSString *elementId = [self freshId:WKDIdPrefix(type)];
-	NSSize size = [WKDEditor sizeOfType:type];
+	NSSize size = [WKDElementType named:type].defaultSize;
 	NSPoint centre = host != nil ? WKDOnEdge(host.bounds, point) : point;
 	[self change:@"Add" with:^{
 		WKDModel *model = self->_model;
@@ -831,37 +804,10 @@ WKDOnEdge(NSRect host, NSPoint point)
 
 #pragma mark Connecting
 
-- (NSString *)refusalToConnect:(WKDNode *)source to:(WKDNode *)target except:(NSString *)flowId
-{
-	WKDNode *sourceScope = source.host != nil ? source.host.parent : source.parent;
-	if (source == nil || target == nil || source.kind == WKDShapeArtifact || target.kind == WKDShapeArtifact) {
-		return @"Sequence flows join flow nodes.";
-	}
-	if (source == target) {
-		return @"A flow cannot go back into the node it leaves.";
-	}
-	if ([source.type isEqualToString:@"endEvent"]) {
-		return @"Nothing flows out of an end event.";
-	}
-	if ([target.type isEqualToString:@"startEvent"] || [target.type isEqualToString:@"boundaryEvent"]) {
-		return @"Nothing flows into a start or boundary event.";
-	}
-	if (sourceScope != target.parent) {
-		return @"A flow stays within its process or subprocess.";
-	}
-	for (WKDFlow *connection in _model.flows) {
-		if (!connection.isAssociation && connection.source == source && connection.target == target
-		    && ![connection.elementId isEqualToString:flowId ?: @""]) {
-			return @"The two are joined already.";
-		}
-	}
-	return nil;
-}
-
 - (NSString *)connect:(NSString *)sourceId to:(NSString *)targetId error:(NSString **)reason
 {
 	WKDNode *source = [_model nodeWithId:sourceId], *target = [_model nodeWithId:targetId];
-	NSString *refusal = [self refusalToConnect:source to:target except:nil];
+	NSString *refusal = source != nil ? [source refusalToFlowTo:target except:nil] : @"Sequence flows join flow nodes.";
 	if (refusal != nil) {
 		if (reason != NULL) {
 			*reason = refusal;
@@ -880,18 +826,6 @@ WKDOnEdge(NSRect host, NSPoint point)
 }
 
 #pragma mark Moving
-
-/* The shape, what it contains, and what is attached to any of them. */
-- (void)collect:(WKDNode *)shape into:(NSMutableSet *)ids
-{
-	if ([ids containsObject:shape.elementId]) {
-		return;
-	}
-	[ids addObject:shape.elementId];
-	for (WKDNode *other in [shape.children arrayByAddingObjectsFromArray:shape.attached]) {
-		[self collect:other into:ids];
-	}
-}
 
 - (void)moveElements:(NSArray<NSString *> *)elementIds by:(NSSize)offset
 {
@@ -934,9 +868,7 @@ WKDOnEdge(NSRect host, NSPoint point)
 			[sliding setObject:offset forKey:shape.elementId];
 			continue;
 		}
-		NSMutableSet *held = [NSMutableSet set];
-		[self collect:shape into:held];
-		for (NSString *heldId in held) {
+		for (NSString *heldId in shape.idsGoingWithIt) {
 			if ([moving objectForKey:heldId] == nil) {
 				[moving setObject:offset forKey:heldId];
 			}
@@ -1096,14 +1028,28 @@ WKDOnEdge(NSRect host, NSPoint point)
 	return YES;
 }
 
+- (void)setEmbeddedForm:(NSString *)name of:(NSString *)elementId
+{
+	[self edit:elementId action:@"Form key" with:^(NSXMLElement *element, NSXMLDocument *document) {
+		WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, @"formKey",
+		                         [@"embedded:deployment:" stringByAppendingString:name]);
+	}];
+}
+
+- (void)setDecisionKey:(NSString *)key of:(NSString *)elementId
+{
+	[self edit:elementId action:@"Decision" with:^(NSXMLElement *element, NSXMLDocument *document) {
+		WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, @"decisionRef", key);
+	}];
+}
+
 - (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value
 {
-	NSXMLElement *root = [_document rootElement];
-	for (NSXMLElement *definition in WKDChildren(root, WKDBpmnNamespace, local)) {
-		if ([WKDAttribute(definition, key) isEqualToString:value]) {
-			return WKDAttribute(definition, @"id");
-		}
+	NSString *found = [_model definitionOf:local key:key value:value];
+	if (found != nil) {
+		return found;
 	}
+	NSXMLElement *root = [_document rootElement];
 	NSString *prefix = [[local substringToIndex:1] uppercaseString];
 	prefix = [prefix stringByAppendingString:[local substringFromIndex:1]];
 	NSXMLElement *definition = WKDNewElement(_document, WKDBpmnNamespace, local);
@@ -1201,7 +1147,7 @@ WKDOnEdge(NSRect host, NSPoint point)
 		WKDNode *shape = [_model nodeWithId:elementId];
 		WKDLane *band = [_model laneWithId:elementId];
 		if (shape != nil) {
-			[self collect:shape into:nodes];
+			[nodes unionSet:shape.idsGoingWithIt];
 		} else if ([_model flowWithId:elementId] != nil) {
 			[flows addObject:elementId];
 		} else if (band != nil && (!band.isPool || band == _model.pool)) {

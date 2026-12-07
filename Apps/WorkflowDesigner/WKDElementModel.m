@@ -180,11 +180,7 @@ WKDKeyOfLabel(NSString *label)
 
 - (NSString *)problemWithText:(NSString *)text forKey:(NSString *)key
 {
-	WKDProperty *property = [_properties objectForKey:key];
-	if (!property.holdsExpression) {
-		return nil;
-	}
-	return [[WFFeelExpression problemInText:text ?: @"" place:property.place] localizedDescription];
+	return [[_properties objectForKey:key] problemWithText:text];
 }
 
 - (void)reload

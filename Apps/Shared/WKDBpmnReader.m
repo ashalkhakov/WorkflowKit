@@ -136,10 +136,9 @@ WKDReadFlowValues(WKDFlow *flow)
 			[flows addObject:element];
 			continue;
 		}
-		BOOL flowNode = NO;
-		WKDShapeKind kind = WKDKindOfType(type, &flowNode);
+		WKDElementType *elementType = [WKDElementType named:type];
 		NSString *elementId = WKDAttribute(element, @"id");
-		if (!flowNode || elementId == nil || [self nodeWithId:elementId] != nil) {
+		if (!elementType.isNode || elementId == nil || [self nodeWithId:elementId] != nil) {
 			continue;
 		}
 		WKDNode *node = [[WKDNode alloc] init];
@@ -147,7 +146,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		node.element = element;
 		node.elementId = elementId;
 		node.type = type;
-		node.kind = kind;
+		node.kind = elementType.kind;
 		node.parent = parent;
 		NSXMLElement *shape = [shown objectForKey:elementId];
 		if (shape != nil && WKDIs(shape, WKDBpmnDINamespace, @"BPMNShape")) {
@@ -165,7 +164,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		if (WKDAttribute(element, @"attachedToRef") == nil) {
 			[parent.childList addObject:node];
 		}
-		if (WKDIsContainerType(type)) {
+		if (elementType.isContainer) {
 			[self readContainer:element parent:node shown:shown flows:flows];
 		}
 	}

@@ -28,7 +28,8 @@ WKU_OBJC_FILES = \
 	WKUEditorView.m \
 	WKUProcessEditorViewController.m \
 	WKUDecisionEditorViewController.m \
-	WKUTextEdits.m
+	WKUTextEdits.m \
+	WKUIssues.m
 WKU_RESOURCE_FILES = \
 	WKUProcessEditor.xib \
 	WKUDecisionEditor.xib \

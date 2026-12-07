@@ -176,7 +176,36 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 	return [self.name length] > 0 ? self.name : self.decisionId;
 }
 
+
+- (NSString *)hitPolicyLetter
+{
+	NSDictionary *letters = @{ @"UNIQUE": @"U", @"FIRST": @"F", @"ANY": @"A", @"RULE ORDER": @"R",
+	                           @"COLLECT": @"C", @"PRIORITY": @"P", @"OUTPUT ORDER": @"O" };
+	NSDictionary *aggregations = @{ @"SUM": @"+", @"MIN": @"<", @"MAX": @">", @"COUNT": @"#" };
+	NSString *letter = [letters objectForKey:self.hitPolicy] ?: @"?";
+	return [letter stringByAppendingString:[aggregations objectForKey:self.aggregation ?: @""] ?: @""];
+}
+
 @end
+
+/* Whether `from` requires `target`, directly or through others, with the
+ * requirements as they would be. */
+static BOOL
+WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *> *requirements, NSMutableSet *seen)
+{
+	for (NSString *required in [requirements objectForKey:from]) {
+		if ([required isEqualToString:target]) {
+			return YES;
+		}
+		if (![seen containsObject:required]) {
+			[seen addObject:required];
+			if (WKDRequires(required, target, requirements, seen)) {
+				return YES;
+			}
+		}
+	}
+	return NO;
+}
 
 @implementation WKDDmnModel
 {
@@ -513,6 +542,25 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 			&& [self containsElement:requirement.decision];
 	}
 	return NO;
+}
+
+
+- (NSString *)refusalToRequire:(NSArray<NSString *> *)required of:(NSString *)decisionId
+{
+	NSMutableDictionary *requirements = [NSMutableDictionary dictionary];
+	for (WKDDmnDecision *decision in self.decisions) {
+		[requirements setObject:decision.required forKey:decision.decisionId];
+	}
+	[requirements setObject:required forKey:decisionId];
+	for (NSString *other in required) {
+		if ([self decisionWithId:other] == nil) {
+			return [NSString stringWithFormat:@"The file defines no decision %@.", other];
+		}
+		if ([other isEqualToString:decisionId] || WKDRequires(other, decisionId, requirements, [NSMutableSet set])) {
+			return [NSString stringWithFormat:@"%@ requires %@ already.", other, decisionId];
+		}
+	}
+	return nil;
 }
 
 @end

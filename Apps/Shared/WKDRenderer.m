@@ -392,8 +392,9 @@ void
 WKDDrawNode(id<DKSurface> surface, WKDLook *look, NSRect rect, BOOL names)
 {
 	NSString *type = look.type;
-	BOOL container = WKDIsContainerType(type);
-	WKDShapeKind kind = WKDKindOfType(type, NULL);
+	WKDElementType *elementType = [WKDElementType named:type];
+	BOOL container = elementType.isContainer;
+	WKDShapeKind kind = elementType.kind;
 	if (kind == WKDShapeEvent) {
 		NSRect circle = NSInsetRect(rect, 1, 1);
 		DKPath *outline = [DKPath pathWithOvalInRect:circle];
@@ -567,7 +568,7 @@ WKDDrawFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, BO
 DKPath *
 WKDNodeOutline(NSString *type, NSRect rect)
 {
-	switch (WKDKindOfType(type, NULL)) {
+	switch ([WKDElementType named:type].kind) {
 	case WKDShapeEvent:
 		return [DKPath pathWithOvalInRect:rect];
 	case WKDShapeGateway:

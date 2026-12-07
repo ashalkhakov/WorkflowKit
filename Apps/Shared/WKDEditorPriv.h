@@ -43,14 +43,9 @@
 /* The router's way for the flow, round the shapes in the way. */
 - (NSArray<NSValue *> *)routeFor:(WKDFlow *)connection;
 - (void)reroute:(WKDFlow *)connection;
-/* The shape, what it contains, and what is attached to any of them. */
-- (void)collect:(WKDNode *)shape into:(NSMutableSet *)ids;
 /* An incoming or outgoing reference to the flow in the node, where BPMN
  * orders them. */
 - (void)addReference:(NSString *)local to:(NSString *)flowId in:(NSXMLElement *)node;
-/* Why a sequence flow cannot join the two -- a flow other than `except`
- * joining them already is one reason -- or nil when it can. */
-- (NSString *)refusalToConnect:(WKDNode *)source to:(WKDNode *)target except:(NSString *)flowId;
 @end
 
 /* What the lanes category does for the rest of the editor. */

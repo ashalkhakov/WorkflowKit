@@ -329,7 +329,8 @@ what it expected there. The field's tool tip says the same.
   engine reads.
 
 The properties are declared once each in `WKDProperties`, which says where
-each value lives in the XML. Their tests check the engine reads what they
+each value lives in the XML; `WKDInspection` says which each kind of
+element shows. Their tests check the engine reads what they
 write.
 
 ## How it is built
@@ -348,7 +349,9 @@ write.
   own, and the designer's parts over that editor, as the app's windows had
   them. Each change the editor reports is written back as one edit of the
   text (`WKUTextEdits`, over UDPieceTable's line diff). A change of the text
-  made some other way is read again (`-readData:error:`).
+  made some other way is read again (`-readData:error:`). The engine's
+  problems are the document's issues (`WKUIssues`), each at the line its
+  element's id is on.
 - **`Tests/`**, an XCTest bundle (WKUTests) against UDCode's own document
   and text model.
 

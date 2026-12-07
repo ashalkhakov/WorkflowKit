@@ -61,6 +61,14 @@ WKDTrimmed(NSString *text)
 	return editor.document;
 }
 
++ (NSXMLDocument *)newDecisionsDocumentWithDecision:(NSString *)key named:(NSString *)name
+{
+	WKDDmnEditor *editor = [[self alloc] initWithDocument:[self newDecisionsDocument] undoManager:nil];
+	[editor renameDecision:[editor.decisions firstObject].decisionId to:key error:NULL];
+	[editor setName:[name length] > 0 ? name : key of:key];
+	return editor.document;
+}
+
 - (instancetype)initWithDocument:(NSXMLDocument *)document undoManager:(NSUndoManager *)undoManager
 {
 	if ((self = [super init])) {
@@ -229,44 +237,9 @@ static BOOL WKDDmnChecksAgreement = NO;
 	}];
 }
 
-/* Whether `from` requires `target`, directly or through others, with the
- * requirements as they would be. */
-static BOOL
-WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *> *requirements, NSMutableSet *seen)
-{
-	for (NSString *required in [requirements objectForKey:from]) {
-		if ([required isEqualToString:target]) {
-			return YES;
-		}
-		if (![seen containsObject:required]) {
-			[seen addObject:required];
-			if (WKDRequires(required, target, requirements, seen)) {
-				return YES;
-			}
-		}
-	}
-	return NO;
-}
-
 - (BOOL)setRequired:(NSArray<NSString *> *)required of:(NSString *)decisionId error:(NSString **)reason
 {
-	NSMutableDictionary *requirements = [NSMutableDictionary dictionary];
-	for (WKDDmnDecision *decision in _model.decisions) {
-		[requirements setObject:decision.required forKey:decision.decisionId];
-	}
-	[requirements setObject:required forKey:decisionId];
-	NSString *refusal = nil;
-	for (NSString *other in required) {
-		if ([_model decisionWithId:other] == nil) {
-			refusal = [NSString stringWithFormat:@"The file defines no decision %@.", other];
-		} else if ([other isEqualToString:decisionId]
-		           || WKDRequires(other, decisionId, requirements, [NSMutableSet set])) {
-			refusal = [NSString stringWithFormat:@"%@ requires %@ already.", other, decisionId];
-		}
-		if (refusal != nil) {
-			break;
-		}
-	}
+	NSString *refusal = [_model refusalToRequire:required of:decisionId];
 	if (refusal != nil || [_model decisionWithId:decisionId] == nil) {
 		if (reason != NULL) {
 			*reason = refusal ?: @"There is no such decision.";
@@ -289,6 +262,17 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 			}
 		}
 	}];
+}
+
+- (BOOL)toggleRequirement:(NSString *)requiredId of:(NSString *)decisionId error:(NSString **)reason
+{
+	NSMutableArray *required = [[[_model decisionWithId:decisionId] required] mutableCopy] ?: [NSMutableArray array];
+	if ([required containsObject:requiredId]) {
+		[required removeObject:requiredId];
+	} else {
+		[required addObject:requiredId];
+	}
+	return [self setRequired:required of:decisionId error:reason];
 }
 
 #pragma mark Tables

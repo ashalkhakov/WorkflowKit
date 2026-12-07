@@ -50,7 +50,7 @@
 	} else if ((atSource ? flow.source : flow.target) == node) {
 		return YES;
 	} else {
-		refusal = [self refusalToConnect:atSource ? node : flow.source to:atSource ? flow.target : node except:flowId];
+		refusal = [atSource ? node : flow.source refusalToFlowTo:atSource ? flow.target : node except:flowId];
 	}
 	if (refusal != nil) {
 		if (reason != NULL) {
