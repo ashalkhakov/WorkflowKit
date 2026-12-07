@@ -431,7 +431,10 @@ wt_sources = phase("PBXSourcesBuildPhase", "WorkflowDeskTests", "Sources", names
     [buildfile("WorkflowDeskTests", desk_test_refs[t], t) for t in DESK_TESTS] +
     [buildfile("WorkflowDeskTests", app_file(desk_refs, f), os.path.basename(f)) for f in DESK_TESTED]))
 wt_frameworks = phase("PBXFrameworksBuildPhase", "WorkflowDeskTests", "Frameworks", names(
-    [buildfile("WorkflowDeskTests", odatakit, "ODataKit.framework")]))
+    [buildfile("WorkflowDeskTests", odatakit, "ODataKit.framework"),
+     buildfile("WorkflowDeskTests", odatastore, "ODataIncrementalStore.framework")]))
+# Its rows' tests open the engine's model.
+wt_model = model_phase("WorkflowDeskTests")
 
 # The parts' tests, and the extension, compile the parts' sources and carry
 # their XIBs: the bundles are what -bundleForClass: finds them in.
@@ -629,6 +632,8 @@ DESK_S = {
 }
 DESK_TESTS_S = {
     "PRODUCT_BUNDLE_IDENTIFIER": "local.workflowkit.WorkflowDeskTests",
+    # The model's compiling script writes into the bundle.
+    "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     "GENERATE_INFOPLIST_FILE": "YES",
     "MACOSX_DEPLOYMENT_TARGET": "11.0",
     "HEADER_SEARCH_PATHS": '("$(SRCROOT)/Apps/WorkflowDesk", "$(SRCROOT)/Apps/Shared")',
@@ -738,7 +743,7 @@ t_plugin = target("ExampleDelegates", cl_plugin, [pl_sources, pl_frameworks],
                   p_plugin, "com.apple.product-type.bundle")
 t_desk = target("WorkflowDesk", cl_desk, [w_model, w_sources, w_resources, w_frameworks, w_embed], [],
                 p_desk, "com.apple.product-type.application")
-t_desk_tests = target("WorkflowDeskTests", cl_desk_tests, [wt_sources, wt_frameworks], [],
+t_desk_tests = target("WorkflowDeskTests", cl_desk_tests, [wt_model, wt_sources, wt_frameworks], [],
                       p_desk_tests, "com.apple.product-type.bundle.unit-test")
 t_designer_tests = target("WorkflowDesignerTests", cl_designer_tests, [gt_sources, gt_frameworks, gt_resources],
                           [dependency("WorkflowDesignerTests", t_fw, "WorkflowKit")],

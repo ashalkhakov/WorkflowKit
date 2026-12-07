@@ -1,5 +1,6 @@
 #import "WDOperationsWindowController.h"
 #import "WDDiagramView.h"
+#import "WDEntities.h"
 #import "WDInterface.h"
 #import "WDSession.h"
 #import "WKDModel.h"
@@ -97,25 +98,16 @@ WDSort(NSString *key, BOOL ascending)
 	}
 }
 
-/* The rows of the entity, as the predicate picks them, into the controller. */
-- (void)read:(NSString *)entity where:(NSPredicate *)predicate into:(NSArrayController *)controller
-        then:(void (^)(void))then
+/* The rows read, into the controller; why they could not be, in the
+ * status line. */
+- (BOOL)show:(NSArray *)rows in:(NSArrayController *)controller error:(NSError *)error what:(NSString *)what
 {
-	NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entity];
-	[fetch setPredicate:predicate];
-	[self setLoading:YES];
-	[_session fetch:fetch completion:^(NSArray *objects, NSError *error) {
-		[self setLoading:NO];
-		if (objects == nil) {
-			self.status = [NSString stringWithFormat:@"Could not read %@: %@", entity, [error localizedDescription]];
-			objects = @[];
-		}
-		[controller setContent:objects];
-		[controller rearrangeObjects];
-		if (then != nil) {
-			then();
-		}
-	}];
+	if (rows == nil) {
+		self.status = [NSString stringWithFormat:@"Could not read %@: %@", what, [error localizedDescription]];
+	}
+	[controller setContent:rows ?: @[]];
+	[controller rearrangeObjects];
+	return rows != nil;
 }
 
 - (IBAction)refresh:(id)sender
@@ -123,13 +115,16 @@ WDSort(NSString *key, BOOL ascending)
 	self.status = @"";
 	[_diagrams removeAllObjects];
 	[_documents removeAllObjects];
-	[self read:@"WFDefinitionRecord" where:nil into:self.definitions then:^{
+	[self setLoading:YES];
+	[WDDefinition allIn:_session completion:^(NSArray *rows, NSError *error) {
+		[self setLoading:NO];
+		[self show:rows in:self.definitions error:error what:@"the process definitions"];
 		[self selectFirstOf:self.definitions];
 		[self definitionSelectionDidChange];
 	}];
 }
 
-- (NSManagedObject *)selectedOf:(NSArrayController *)controller
+- (id)selectedOf:(NSArrayController *)controller
 {
 	return [[controller selectedObjects] firstObject];
 }
@@ -145,7 +140,7 @@ WDSort(NSString *key, BOOL ascending)
 
 - (void)definitionSelectionDidChange
 {
-	NSManagedObject *definition = [self selectedOf:self.definitions];
+	WDDefinition *definition = [self selectedOf:self.definitions];
 	self.definitionSelected = definition != nil;
 	[self showDiagramOf:definition];
 	NSUInteger read = ++_instancesRead;
@@ -154,17 +149,15 @@ WDSort(NSString *key, BOOL ascending)
 		[self instanceSelectionDidChange];
 		return;
 	}
-	NSString *definitionId = [definition valueForKey:@"definitionId"];
-	/* Running: the engine's executions. Finished, or all: its history. */
-	NSString *entity = _instanceFilter == 0 ? @"WFExecution" : @"WFHistoricProcessInstance";
-	NSPredicate *predicate = _instanceFilter == 1
-		? [NSPredicate predicateWithFormat:@"definitionId == %@ AND endTime != nil", definitionId]
-		: [NSPredicate predicateWithFormat:@"definitionId == %@", definitionId];
-	[self read:entity where:predicate into:self.instances then:^{
-		if (read == self->_instancesRead) {
-			[self selectFirstOf:self.instances];
-			[self instanceSelectionDidChange];
+	[self setLoading:YES];
+	[definition instancesIn:_session shown:_instanceFilter completion:^(NSArray *rows, NSError *error) {
+		[self setLoading:NO];
+		if (read != self->_instancesRead) {
+			return;
 		}
+		[self show:rows in:self.instances error:error what:@"the instances"];
+		[self selectFirstOf:self.instances];
+		[self instanceSelectionDidChange];
 	}];
 }
 
@@ -172,101 +165,53 @@ WDSort(NSString *key, BOOL ascending)
 {
 	_instanceFilter = [[sender selectedItem] tag];
 	/* Running ones by business key; finished ones the latest first. */
-	[self.instances setSortDescriptors:_instanceFilter == 0
+	[self.instances setSortDescriptors:_instanceFilter == WDInstancesRunning
 		? @[ WDSort(@"businessKey", YES), WDSort(@"executionId", YES) ]
 		: @[ WDSort(@"startTime", NO), WDSort(@"businessKey", YES) ]];
 	[self definitionSelectionDidChange];
 }
 
-/* Of a finished instance's variable updates, each variable's last. */
-static NSArray *
-WDLastValues(NSArray *updates)
-{
-	if (updates == nil) {
-		return nil;
-	}
-	NSMutableDictionary *last = [NSMutableDictionary dictionary];
-	for (NSManagedObject *update in updates) {
-		NSString *name = [update valueForKey:@"name"];
-		NSManagedObject *known = name != nil ? [last objectForKey:name] : nil;
-		if (name != nil && (known == nil || [[update valueForKey:@"sequence"] compare:[known valueForKey:@"sequence"]]
-		                                      == NSOrderedDescending)) {
-			[last setObject:update forKey:name];
-		}
-	}
-	return [last allValues];
-}
-
-/* A row of the instances list that is running: an execution, or a
- * history row with no end yet. */
-static BOOL
-WDIsRunning(NSManagedObject *instance)
-{
-	if (instance == nil) {
-		return NO;
-	}
-	if ([[[instance entity] name] isEqualToString:@"WFExecution"]) {
-		return YES;
-	}
-	return [instance valueForKey:@"endTime"] == nil;
-}
-
 - (void)instanceSelectionDidChange
 {
-	NSManagedObject *instance = [self selectedOf:self.instances];
+	id<WDInstance> instance = [self selectedOf:self.instances];
 	self.instanceSelected = instance != nil;
 	self.incidentRetryable = NO;
-	BOOL running = WDIsRunning(instance);
-	self.instanceRunning = running;
+	self.instanceRunning = instance.isRunning;
 	NSUInteger read = ++_detailsRead;
-	/* A finished instance's are in the history: its variables' last
-	 * values, its incidents; it has no jobs. */
-	NSArray *lists = running
-		? @[ @[ @"WFVariable", self.variables ], @[ @"WFHistoricActivityInstance", self.activities ],
-		     @[ @"WFIncident", self.incidents ], @[ @"WFJob", self.jobs ] ]
-		: @[ @[ @"WFHistoricVariableUpdate", self.variables ], @[ @"WFHistoricActivityInstance", self.activities ],
-		     @[ @"WFHistoricIncident", self.incidents ], @[ @"", self.jobs ] ];
-	for (NSArray *list in lists) {
-		NSArrayController *controller = [list lastObject];
-		if (instance == nil || [[list firstObject] length] == 0) {
-			[controller setContent:@[]];
-			continue;
+	NSArray *lists = @[ self.variables, self.activities, self.incidents, self.jobs ];
+	if (instance == nil) {
+		for (NSArrayController *list in lists) {
+			[list setContent:@[]];
 		}
-		NSPredicate *predicate = [NSPredicate predicateWithFormat:@"processInstanceId == %@",
-			[instance valueForKey:@"executionId"]];
-
-		NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:[list firstObject]];
-		[fetch setPredicate:predicate];
-		[self setLoading:YES];
-		[_session fetch:fetch completion:^(NSArray *objects, NSError *error) {
-			[self setLoading:NO];
-			if (read != self->_detailsRead) {
-				return;
-			}
-			if ([[list firstObject] isEqualToString:@"WFHistoricVariableUpdate"]) {
-				objects = WDLastValues(objects);
-			}
-			[controller setContent:objects ?: @[]];
-			[controller rearrangeObjects];
-			if (objects == nil) {
-				self.status = [NSString stringWithFormat:@"Could not read the instance's %@.",
-					[[list firstObject] substringFromIndex:2]];
-			}
-			[self jobSelectionDidChange];
-			if (controller == self.activities || controller == self.incidents) {
-				[self markDiagram];
-			}
-		}];
+		[self jobSelectionDidChange];
+		[self markDiagram];
+		return;
 	}
-	[self jobSelectionDidChange];
-	[self markDiagram];
+	[self setLoading:YES];
+	[instance detailsIn:_session completion:^(WDInstanceDetails *details) {
+		[self setLoading:NO];
+		if (read != self->_detailsRead) {
+			return;
+		}
+		NSArray *rows = @[ details.variables, details.activities, details.incidents, details.jobs ];
+		for (NSUInteger i = 0; i < [lists count]; i++) {
+			[[lists objectAtIndex:i] setContent:[rows objectAtIndex:i]];
+			[[lists objectAtIndex:i] rearrangeObjects];
+		}
+		if (details.unread != nil) {
+			self.status = [NSString stringWithFormat:@"Could not read the instance's %@: %@", details.unread,
+				[details.error localizedDescription]];
+		}
+		[self jobSelectionDidChange];
+		[self markDiagram];
+	}];
 }
 
 #pragma mark The diagram
 
 /* The definition's diagram: read once through its Bpmn operation, laid
  * out as the designer lays out a file without one. */
-- (void)showDiagramOf:(NSManagedObject *)definition
+- (void)showDiagramOf:(WDDefinition *)definition
 {
 	NSString *definitionId = [definition valueForKey:@"definitionId"];
 	WKDModel *known = definitionId != nil ? [_diagrams objectForKey:definitionId] : nil;
@@ -279,13 +224,11 @@ WDIsRunning(NSManagedObject *instance)
 	self.diagramView.model = nil;
 	self.diagramView.placeholder = @"Reading the diagram…";
 	[self setLoading:YES];
-	[_session invoke:@"Bpmn" on:definition parameters:nil completion:^(id result, NSError *error) {
+	[definition bpmnIn:_session completion:^(NSXMLDocument *document, NSError *error) {
 		[self setLoading:NO];
-		NSXMLDocument *document = [result isKindOfClass:[NSString class]]
-			? [[NSXMLDocument alloc] initWithXMLString:result options:0 error:NULL] : nil;
 		if (document == nil) {
 			self.diagramView.placeholder = [NSString stringWithFormat:@"Could not read the diagram: %@",
-				[error localizedDescription] ?: @"the server sent no BPMN"];
+				[error localizedDescription]];
 			[self.diagramView setNeedsDisplay:YES];
 			return;
 		}
@@ -314,81 +257,32 @@ WDIsRunning(NSManagedObject *instance)
 {
 	NSUInteger read = ++_marksRead;
 	if (!self.showsAllInstances) {
-		NSCountedSet *active = [NSCountedSet set], *incidents = [NSCountedSet set];
-		NSMutableSet *finished = [NSMutableSet set];
-		for (NSManagedObject *activity in [self.activities arrangedObjects]) {
-			NSString *activityId = [activity valueForKey:@"activityId"];
-			if (activityId == nil) {
-				continue;
-			}
-			if ([activity valueForKey:@"endTime"] == nil) {
-				[active addObject:activityId];
-			} else if (![[activity valueForKey:@"canceled"] boolValue]) {
-				[finished addObject:activityId];
-			}
-		}
-		for (NSManagedObject *incident in [self.incidents arrangedObjects]) {
-			if ([incident valueForKey:@"activityId"] != nil) {
-				[incidents addObject:[incident valueForKey:@"activityId"]];
-			}
-		}
-		[self.diagramView setActive:active finished:finished incidents:incidents];
+		[self mark:[WDMarks marksOfActivities:[self.activities arrangedObjects]
+		                            incidents:[self.incidents arrangedObjects]]];
 		return;
 	}
-	NSString *definitionId = [[self selectedOf:self.definitions] valueForKey:@"definitionId"];
-	if (definitionId == nil) {
-		[self.diagramView setActive:nil finished:nil incidents:nil];
+	WDDefinition *definition = [self selectedOf:self.definitions];
+	if (definition == nil) {
+		[self mark:nil];
 		return;
 	}
-	/* The running instances, whatever the list shows. */
-	NSFetchRequest *executions = [NSFetchRequest fetchRequestWithEntityName:@"WFExecution"];
-	[executions setPredicate:[NSPredicate predicateWithFormat:@"definitionId == %@", definitionId]];
 	[self setLoading:YES];
-	[_session fetch:executions completion:^(NSArray *rows, NSError *executionsError) {
+	[definition marksOfRunningIn:_session completion:^(WDMarks *marks, NSError *error) {
 		[self setLoading:NO];
 		if (read != self->_marksRead) {
 			return;
 		}
-		[self markRunning:[rows valueForKey:@"executionId"] ?: @[] read:read];
+		if (error != nil) {
+			self.status = [NSString stringWithFormat:@"Could not read where the instances are: %@",
+				[error localizedDescription]];
+		}
+		[self mark:marks];
 	}];
 }
 
-/* Where the running instances of these ids are, and their incidents. */
-- (void)markRunning:(NSArray *)ids read:(NSUInteger)read
+- (void)mark:(WDMarks *)marks
 {
-	if ([ids count] == 0) {
-		[self.diagramView setActive:nil finished:nil incidents:nil];
-		return;
-	}
-	NSFetchRequest *running = [NSFetchRequest fetchRequestWithEntityName:@"WFHistoricActivityInstance"];
-	[running setPredicate:[NSPredicate predicateWithFormat:@"processInstanceId IN %@ AND endTime == nil", ids]];
-	NSFetchRequest *failing = [NSFetchRequest fetchRequestWithEntityName:@"WFIncident"];
-	[failing setPredicate:[NSPredicate predicateWithFormat:@"processInstanceId IN %@", ids]];
-	[self setLoading:YES];
-	[_session fetch:running completion:^(NSArray *activities, NSError *error) {
-		[self->_session fetch:failing completion:^(NSArray *incidentRows, NSError *incidentError) {
-			[self setLoading:NO];
-			if (read != self->_marksRead) {
-				return;
-			}
-			if (activities == nil || incidentRows == nil) {
-				self.status = [NSString stringWithFormat:@"Could not read where the instances are: %@",
-					[(error ?: incidentError) localizedDescription]];
-			}
-			NSCountedSet *active = [NSCountedSet set], *incidents = [NSCountedSet set];
-			for (NSManagedObject *activity in activities ?: @[]) {
-				if ([activity valueForKey:@"activityId"] != nil) {
-					[active addObject:[activity valueForKey:@"activityId"]];
-				}
-			}
-			for (NSManagedObject *incident in incidentRows ?: @[]) {
-				if ([incident valueForKey:@"activityId"] != nil) {
-					[incidents addObject:[incident valueForKey:@"activityId"]];
-				}
-			}
-			[self.diagramView setActive:active finished:nil incidents:incidents];
-		}];
-	}];
+	[self.diagramView setActive:marks.active finished:marks.finished incidents:marks.incidents];
 }
 
 /* What the diagram shows of the activity clicked, in the status line. */
@@ -422,18 +316,9 @@ WDIsRunning(NSManagedObject *instance)
 	self.jobSelected = [self selectedOf:self.jobs] != nil;
 }
 
-/* An open incident, not one in the history, of what a retry can fix. */
-static BOOL
-WDIsRetryable(NSManagedObject *incident)
-{
-	NSString *type = [incident valueForKey:@"incidentType"];
-	return [[[incident entity] name] isEqualToString:@"WFIncident"]
-		&& ([type isEqualToString:@"failedJob"] || [type isEqualToString:@"failedExternalTask"]);
-}
-
 - (void)incidentSelectionDidChange
 {
-	self.incidentRetryable = WDIsRetryable([self selectedOf:self.incidents]);
+	self.incidentRetryable = [[self selectedOf:self.incidents] isRetryable];
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)notification
@@ -452,131 +337,104 @@ WDIsRetryable(NSManagedObject *incident)
 
 #pragma mark Actions
 
-- (void)invoke:(NSString *)operation on:(NSManagedObject *)object parameters:(NSDictionary *)parameters
-       failure:(NSString *)failure
+/* What the row did, or why it could not, told as the failure. */
+- (WDDone)doneOr:(NSString *)failure
 {
-	if (object == nil) {
-		return;
-	}
 	[self setLoading:YES];
-	[_session invoke:operation on:object parameters:parameters completion:^(id result, NSError *error) {
+	return ^(NSError *error) {
 		[self setLoading:NO];
 		if (error != nil) {
 			WDAlert([self window], failure, error);
 		}
-	}];
+	};
 }
 
 - (IBAction)suspendDefinition:(id)sender
 {
-	[self invoke:@"Suspend" on:[self selectedOf:self.definitions] parameters:@{ @"IncludeInstances": @YES }
-	     failure:@"Could not suspend the process definition."];
+	[[self selectedOf:self.definitions] suspendIn:_session done:[self doneOr:@"Could not suspend the process definition."]];
 }
 
 - (IBAction)activateDefinition:(id)sender
 {
-	[self invoke:@"Activate" on:[self selectedOf:self.definitions] parameters:@{ @"IncludeInstances": @YES }
-	     failure:@"Could not resume the process definition."];
+	[[self selectedOf:self.definitions] activateIn:_session done:[self doneOr:@"Could not resume the process definition."]];
 }
 
-/* The execution of the running instance selected: the row itself, or, for
- * a row of the history, the execution read for it. */
-- (void)withSelectedExecution:(void (^)(NSManagedObject *execution))then
+/* The running instance selected's execution, or why there is none. */
+- (void)withSelectedExecution:(NSString *)failure then:(void (^)(WDExecution *execution))then
 {
-	NSManagedObject *instance = [self selectedOf:self.instances];
-	if (!WDIsRunning(instance)) {
+	id<WDInstance> instance = [self selectedOf:self.instances];
+	if (!instance.isRunning) {
 		return;
 	}
-	if ([[[instance entity] name] isEqualToString:@"WFExecution"]) {
-		then(instance);
-		return;
-	}
-	NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"WFExecution"];
-	[fetch setPredicate:[NSPredicate predicateWithFormat:@"executionId == %@", [instance valueForKey:@"executionId"]]];
 	[self setLoading:YES];
-	[_session fetch:fetch completion:^(NSArray *objects, NSError *error) {
+	[instance executionIn:_session completion:^(WDExecution *execution, NSError *error) {
 		[self setLoading:NO];
-		if ([objects firstObject] == nil) {
-			WDAlert([self window], @"The instance is no longer running.", error);
+		if (execution == nil) {
+			WDAlert([self window], failure, error);
 			return;
 		}
-		then([objects firstObject]);
+		then(execution);
 	}];
 }
 
 - (IBAction)suspendInstance:(id)sender
 {
-	[self withSelectedExecution:^(NSManagedObject *execution) {
-		[self invoke:@"Suspend" on:execution parameters:nil failure:@"Could not suspend the process instance."];
+	NSString *failure = @"Could not suspend the process instance.";
+	[self withSelectedExecution:failure then:^(WDExecution *execution) {
+		[execution suspendIn:self->_session done:[self doneOr:failure]];
 	}];
 }
 
 - (IBAction)activateInstance:(id)sender
 {
-	[self withSelectedExecution:^(NSManagedObject *execution) {
-		[self invoke:@"Activate" on:execution parameters:nil failure:@"Could not resume the process instance."];
+	NSString *failure = @"Could not resume the process instance.";
+	[self withSelectedExecution:failure then:^(WDExecution *execution) {
+		[execution activateIn:self->_session done:[self doneOr:failure]];
 	}];
 }
 
 - (IBAction)cancelInstance:(id)sender
 {
-	NSManagedObject *instance = [self selectedOf:self.instances];
+	id<WDInstance> instance = [self selectedOf:self.instances];
 	if (instance == nil) {
 		return;
 	}
 	NSAlert *alert = [[NSAlert alloc] init];
-	[alert setMessageText:[NSString stringWithFormat:@"Cancel the process instance %@?",
-		[instance valueForKey:@"businessKey"] ?: [instance valueForKey:@"executionId"]]];
+	[alert setMessageText:[NSString stringWithFormat:@"Cancel the process instance %@?", instance.displayName]];
 	[alert setInformativeText:@"It stops where it is, and its tasks and jobs go with it."];
 	[alert addButtonWithTitle:@"Cancel Instance"];
 	[alert addButtonWithTitle:@"Keep Running"];
 	[alert beginSheetModalForWindow:[self window] completionHandler:^(NSModalResponse response) {
-		if (response == NSAlertFirstButtonReturn) {
-			[self withSelectedExecution:^(NSManagedObject *execution) {
-				[self invoke:@"Cancel" on:execution parameters:@{ @"Reason": @"Cancelled in WorkflowDesk" }
-				     failure:@"Could not cancel the process instance."];
-			}];
+		if (response != NSAlertFirstButtonReturn) {
+			return;
 		}
+		NSString *failure = @"Could not cancel the process instance.";
+		[self withSelectedExecution:failure then:^(WDExecution *execution) {
+			[execution cancelIn:self->_session reason:@"Cancelled in WorkflowDesk" done:[self doneOr:failure]];
+		}];
 	}];
 }
 
 - (IBAction)retryJob:(id)sender
 {
-	[self invoke:@"SetRetries" on:[self selectedOf:self.jobs] parameters:@{ @"Retries": @1 }
-	     failure:@"Could not retry the job."];
+	[[self selectedOf:self.jobs] retryIn:_session done:[self doneOr:@"Could not retry the job."]];
 }
 
 - (IBAction)retryIncident:(id)sender
 {
-	NSManagedObject *incident = [self selectedOf:self.incidents];
-	NSString *failed = [incident valueForKey:@"configuration"];
-	if (!WDIsRetryable(incident) || failed == nil) {
+	WDIncident *incident = [self selectedOf:self.incidents];
+	if (!incident.isRetryable) {
 		return;
 	}
-	/* The incident names what failed by its id: a job's, or an external
-	 * task's. */
-	BOOL job = [[incident valueForKey:@"incidentType"] isEqualToString:@"failedJob"];
-	NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:job ? @"WFJob" : @"WFExternalTask"];
-	[fetch setPredicate:[NSPredicate predicateWithFormat:job ? @"jobId == %@" : @"externalTaskId == %@", failed]];
 	[self setLoading:YES];
-	[_session fetch:fetch completion:^(NSArray *objects, NSError *error) {
-		NSManagedObject *target = [objects firstObject];
-		if (target == nil) {
-			[self setLoading:NO];
-			WDAlert([self window], job ? @"The job is no longer there." : @"The external task is no longer there.", error);
+	[incident retryIn:_session done:^(NSError *error) {
+		[self setLoading:NO];
+		if (error != nil) {
+			WDAlert([self window], @"Could not retry what failed.", error);
 			return;
 		}
-		[self->_session invoke:@"SetRetries" on:target parameters:@{ @"Retries": @1 }
-		            completion:^(id result, NSError *invokeError) {
-			[self setLoading:NO];
-			if (invokeError != nil) {
-				WDAlert([self window], job ? @"Could not retry the job." : @"Could not retry the external task.",
-				        invokeError);
-				return;
-			}
-			/* Resolved: the instance read again, its incidents too. */
-			[self instanceSelectionDidChange];
-		}];
+		/* Resolved: the instance read again, its incidents too. */
+		[self instanceSelectionDidChange];
 	}];
 }
 
@@ -602,8 +460,7 @@ WDIsRetryable(NSManagedObject *incident)
 	}
 	NSString *name = [[[[panel URLs] firstObject] lastPathComponent] stringByDeletingPathExtension];
 	[self setLoading:YES];
-	[_session invoke:@"Deploy" on:nil parameters:@{ @"Name": name ?: @"deployment", @"Resources": resources }
-	      completion:^(id result, NSError *error) {
+	[WDDefinition deploy:resources named:name in:_session completion:^(id result, NSError *error) {
 		[self setLoading:NO];
 		if (error != nil) {
 			WDAlert([self window], @"Could not deploy.", error);

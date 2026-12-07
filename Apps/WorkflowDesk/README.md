@@ -39,7 +39,8 @@ XForms form; the form is sent with its button, or ⌘Return.
 | `../Shared/WDSession` | Core Data over `ODataIncrementalStore`, with the engine's own model on its `API` configuration. Fetches and operations run on a private-queue context; the windows bind to the main queue's context. |
 | `../Shared/WDSignIn` | OpenID Connect sign-in: the authorization code flow with PKCE, in the system browser, back to a loopback redirect. It is the store's credential provider. |
 | `../Shared/WDConnectWindowController` | The connect window. |
-| `WDFormDocument` | Puts the task's instance into its form. |
+| `../Shared/WDEntities` | The rows as the desk has them -- tasks, definitions, instances, incidents, jobs, variables: what each decides (claimed, running, retryable, the latest version), the rows it goes with, and the API's operations on it. The windows present the rows and ask them. |
+| `../Shared/WDForm` | A form and the instance it opens with, put together for the form view. |
 | `WDDiagramView` | The diagram with where instances are, drawn by the designer's renderer (`../Shared/WKDRenderer`) from its process model (`../Shared/WKDModel`). |
 | `Resources/*.xib` | The windows. Each list is an `NSArrayController` with Cocoa Bindings. |
 

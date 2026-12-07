@@ -1,13 +1,9 @@
 #import "WDTasksWindowController.h"
-#import "WDFormDocument.h"
+#import "WDEntities.h"
+#import "WDForm.h"
 #import "WDFormWindowController.h"
 #import "WDInterface.h"
 #import "WDSession.h"
-#if __has_include(<ODataIncrementalStore/ODataIncrementalStore.h>)
-#import <ODataIncrementalStore/ODataIncrementalStore.h>
-#else
-#import "ODataIncrementalStore.h"
-#endif
 
 /* The Show pop-up's items, by tag. */
 enum { WDShowAll = 0, WDShowMine = 1, WDShowUnassigned = 2 };
@@ -84,10 +80,8 @@ enum { WDShowAll = 0, WDShowMine = 1, WDShowUnassigned = 2 };
 
 - (IBAction)refresh:(id)sender
 {
-	NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"WFTask"];
-	[fetch setRelationshipKeyPathsForPrefetching:@[ @"processInstance" ]];
 	[self setLoading:YES];
-	[_session fetch:fetch completion:^(NSArray *objects, NSError *error) {
+	[WDTask allIn:_session completion:^(NSArray *objects, NSError *error) {
 		[self setLoading:NO];
 		if (objects == nil) {
 			self.status = @"";
@@ -126,17 +120,17 @@ enum { WDShowAll = 0, WDShowMine = 1, WDShowUnassigned = 2 };
 	[self selectionDidChange];
 }
 
-- (NSManagedObject *)selectedTask
+- (WDTask *)selectedTask
 {
 	return [[self.tasks selectedObjects] firstObject];
 }
 
 - (void)selectionDidChange
 {
-	NSManagedObject *task = [self selectedTask];
+	WDTask *task = [self selectedTask];
 	self.canOpen = task != nil;
-	self.canClaim = task != nil && [task valueForKey:@"assignee"] == nil;
-	self.canUnclaim = task != nil && [task valueForKey:@"assignee"] != nil;
+	self.canClaim = task != nil && !task.isClaimed;
+	self.canUnclaim = task.isClaimed;
 	NSUInteger shown = [[self.tasks arrangedObjects] count], all = [[self.tasks content] count];
 	self.status = shown == all ? [NSString stringWithFormat:@"%lu tasks", (unsigned long)all]
 	                           : [NSString stringWithFormat:@"%lu of %lu tasks", (unsigned long)shown, (unsigned long)all];
@@ -149,28 +143,26 @@ enum { WDShowAll = 0, WDShowMine = 1, WDShowUnassigned = 2 };
 	}
 }
 
-- (void)invoke:(NSString *)operation on:(NSManagedObject *)object failure:(NSString *)failure
+/* What the row did, or why it could not, told as the failure. */
+- (WDDone)doneOr:(NSString *)failure
 {
-	if (object == nil) {
-		return;
-	}
 	[self setLoading:YES];
-	[_session invoke:operation on:object parameters:nil completion:^(id result, NSError *error) {
+	return ^(NSError *error) {
 		[self setLoading:NO];
 		if (error != nil) {
 			WDAlert([self window], failure, error);
 		}
-	}];
+	};
 }
 
 - (IBAction)claim:(id)sender
 {
-	[self invoke:@"Claim" on:[self selectedTask] failure:@"Could not claim the task."];
+	[[self selectedTask] claimIn:_session done:[self doneOr:@"Could not claim the task."]];
 }
 
 - (IBAction)unclaim:(id)sender
 {
-	[self invoke:@"Unclaim" on:[self selectedTask] failure:@"Could not give the task back."];
+	[[self selectedTask] unclaimIn:_session done:[self doneOr:@"Could not give the task back."]];
 }
 
 #pragma mark Forms
@@ -184,61 +176,35 @@ enum { WDShowAll = 0, WDShowMine = 1, WDShowUnassigned = 2 };
 	[form showWindow:self];
 }
 
-/* The form's document and instance, read on the session's context:
- * {document, instance}, or an empty dictionary for none. */
-static NSDictionary *
-WDFormParts(NSString *document, id instance)
-{
-	if (document == nil) {
-		return @{};
-	}
-	return @{ @"document": document, @"instance": [instance isKindOfClass:[NSString class]] ? instance : @"" };
-}
-
 - (IBAction)openTask:(id)sender
 {
-	NSManagedObject *task = [self selectedTask];
+	WDTask *task = [self selectedTask];
 	if (task == nil) {
 		return;
 	}
-	NSString *name = [task valueForKey:@"name"] ?: [task valueForKey:@"taskDefinitionKey"];
-	NSManagedObjectID *taskID = [task objectID];
+	NSString *name = task.displayName;
 	[self setLoading:YES];
-	[_session perform:^id(NSManagedObjectContext *context, NSError **error) {
-		NSManagedObject *row = [context existingObjectWithID:taskID error:error];
-		NSString *document = [[row valueForKey:@"form"] valueForKey:@"document"];
-		if (row == nil) {
-			return nil;
-		}
-		if (document == nil) {
-			return @{};
-		}
-		id instance = [[ODataOperationCall callOfOperation:@"FormInstance" onObject:row] invoke:error];
-		return instance != nil ? WDFormParts(document, instance) : nil;
-	} completion:^(NSDictionary *parts, NSError *error) {
+	[task formIn:_session completion:^(WDForm *form, NSError *error) {
 		[self setLoading:NO];
-		if (parts == nil) {
+		if (error != nil) {
 			WDAlert([self window], @"Could not open the task.", error);
 			return;
 		}
-		if ([parts count] == 0) {
+		if (form == nil) {
 			[self completeWithoutForm:task name:name];
 			return;
 		}
-		[self openForm:parts title:name submitTitle:@"Complete" submitter:^(NSString *instance, void (^done)(NSError *)) {
-			[self->_session invoke:@"SubmitForm" on:task parameters:@{ @"Instance": instance }
-			            completion:^(id result, NSError *submitError) {
-				done(submitError);
-			}];
+		[self open:form title:name submitTitle:@"Complete" submitter:^(NSString *instance, void (^done)(NSError *)) {
+			[task submitForm:instance in:self->_session done:done];
 		}];
 	}];
 }
 
-- (void)openForm:(NSDictionary *)parts title:(NSString *)title submitTitle:(NSString *)submitTitle
-       submitter:(WDFormSubmitter)submitter
+- (void)open:(WDForm *)form title:(NSString *)title submitTitle:(NSString *)submitTitle
+   submitter:(WDFormSubmitter)submitter
 {
 	NSError *error = nil;
-	NSString *document = WDFormDocumentWithInstance([parts objectForKey:@"document"], [parts objectForKey:@"instance"], &error);
+	NSString *document = [form documentToShow:&error];
 	if (document == nil) {
 		WDAlert([self window], @"The form cannot be shown.", error);
 		return;
@@ -248,7 +214,7 @@ WDFormParts(NSString *document, id instance)
 }
 
 /* A task without a form is done when the user says so. */
-- (void)completeWithoutForm:(NSManagedObject *)task name:(NSString *)name
+- (void)completeWithoutForm:(WDTask *)task name:(NSString *)name
 {
 	NSAlert *alert = [[NSAlert alloc] init];
 	[alert setMessageText:[NSString stringWithFormat:@"Complete “%@”?", name ?: @"the task"]];
@@ -257,7 +223,7 @@ WDFormParts(NSString *document, id instance)
 	[alert addButtonWithTitle:@"Cancel"];
 	[alert beginSheetModalForWindow:[self window] completionHandler:^(NSModalResponse response) {
 		if (response == NSAlertFirstButtonReturn) {
-			[self invoke:@"Complete" on:task failure:@"Could not complete the task."];
+			[task completeIn:self->_session done:[self doneOr:@"Could not complete the task."]];
 		}
 	}];
 }
@@ -266,24 +232,14 @@ WDFormParts(NSString *document, id instance)
 
 - (IBAction)startProcess:(id)sender
 {
-	NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"WFDefinitionRecord"];
 	[self setLoading:YES];
-	[_session fetch:fetch completion:^(NSArray *objects, NSError *error) {
+	[WDDefinition allIn:_session completion:^(NSArray *objects, NSError *error) {
 		[self setLoading:NO];
 		if (objects == nil) {
 			WDAlert([self window], @"Could not read the processes.", error);
 			return;
 		}
-		/* The latest version of each, which is what a key starts. */
-		NSMutableDictionary *latest = [NSMutableDictionary dictionary];
-		for (NSManagedObject *definition in objects) {
-			NSString *key = [definition valueForKey:@"key"];
-			NSManagedObject *seen = [latest objectForKey:key];
-			if (seen == nil || [[seen valueForKey:@"version"] compare:[definition valueForKey:@"version"]] == NSOrderedAscending) {
-				[latest setObject:definition forKey:key];
-			}
-		}
-		[self.definitions setContent:[latest allValues]];
+		[self.definitions setContent:[WDDefinition latestOf:objects]];
 		[self.definitions rearrangeObjects];
 		self.businessKey = @"";
 		[[self window] beginSheet:self.startSheet completionHandler:nil];
@@ -305,60 +261,30 @@ WDFormParts(NSString *document, id instance)
 
 - (IBAction)startSelectedDefinition:(id)sender
 {
-	NSManagedObject *definition = [[self.definitions selectedObjects] firstObject];
+	WDDefinition *definition = [[self.definitions selectedObjects] firstObject];
 	if (definition == nil) {
 		NSBeep();
 		return;
 	}
 	[self.startSheet makeFirstResponder:nil];
 	[self endStartSheet];
-	NSString *key = [definition valueForKey:@"key"];
-	NSString *definitionId = [definition valueForKey:@"definitionId"];
-	NSString *title = [definition valueForKey:@"name"] ?: key;
 	NSString *businessKey = [self.businessKey length] > 0 ? self.businessKey : nil;
+	WDSession *session = _session;
 	[self setLoading:YES];
-	[_session perform:^id(NSManagedObjectContext *context, NSError **error) {
-		NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"WFFormRecord"];
-		[fetch setPredicate:[NSPredicate predicateWithFormat:@"definitionId == %@ AND startForm == %@",
-			definitionId, @YES]];
-		[fetch setFetchLimit:1];
-		NSArray *forms = [context executeFetchRequest:fetch error:error];
-		if (forms == nil) {
-			return nil;
-		}
-		NSString *document = [[forms firstObject] valueForKey:@"document"];
-		if (document == nil) {
-			return @{};
-		}
-		ODataOperationCall *call = [ODataOperationCall callOfOperation:@"StartFormInstance" inContext:context];
-		call.parameters = @{ @"Key": key };
-		id instance = [call invoke:error];
-		return instance != nil ? WDFormParts(document, instance) : nil;
-	} completion:^(NSDictionary *parts, NSError *error) {
+	[definition startFormIn:session completion:^(WDForm *form, NSError *error) {
 		[self setLoading:NO];
-		if (parts == nil) {
+		if (error != nil) {
 			WDAlert([self window], @"Could not start the process.", error);
 			return;
 		}
-		NSMutableDictionary *parameters = [NSMutableDictionary dictionaryWithObject:key forKey:@"Key"];
-		if (businessKey != nil) {
-			[parameters setObject:businessKey forKey:@"BusinessKey"];
-		}
-		if ([parts count] == 0) {
-			[self->_session invoke:@"StartProcessInstance" on:nil parameters:parameters
-			            completion:^(id result, NSError *startError) {
-				if (startError != nil) {
-					WDAlert([self window], @"Could not start the process.", startError);
-				}
-			}];
+		if (form == nil) {
+			[definition startIn:session businessKey:businessKey formInstance:nil
+			               done:[self doneOr:@"Could not start the process."]];
 			return;
 		}
-		[self openForm:parts title:title submitTitle:@"Start" submitter:^(NSString *instance, void (^done)(NSError *)) {
-			[parameters setObject:instance forKey:@"Instance"];
-			[self->_session invoke:@"SubmitStartForm" on:nil parameters:parameters
-			            completion:^(id result, NSError *submitError) {
-				done(submitError);
-			}];
+		[self open:form title:definition.displayName submitTitle:@"Start"
+		 submitter:^(NSString *instance, void (^done)(NSError *)) {
+			[definition startIn:session businessKey:businessKey formInstance:instance done:done];
 		}];
 	}];
 }

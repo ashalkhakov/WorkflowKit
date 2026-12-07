@@ -1,4 +1,4 @@
-#import "WDFormDocument.h"
+#import "WDForm.h"
 
 NSString * const WDXFormsNamespace = @"http://www.w3.org/2002/xforms";
 
@@ -32,8 +32,8 @@ WDFirst(NSXMLNode *node, NSString *localName)
 	return nil;
 }
 
-NSString *
-WDFormDocumentWithInstance(NSString *document, NSString *instance, NSError **error)
+static NSString *
+WDMerged(NSString *document, NSString *instance, NSError **error)
 {
 	NSError *parseError = nil;
 	NSXMLDocument *form = [document length] > 0
@@ -80,3 +80,21 @@ WDFormDocumentWithInstance(NSString *document, NSString *instance, NSError **err
 	[target setChildren:@[ root ]];
 	return [form XMLString];
 }
+
+@implementation WDForm
+
+- (instancetype)initWithDocument:(NSString *)document instance:(NSString *)instance
+{
+	if ((self = [super init])) {
+		_document = [document copy];
+		_instance = [instance copy] ?: @"";
+	}
+	return self;
+}
+
+- (NSString *)documentToShow:(NSError **)error
+{
+	return WDMerged(_document, _instance, error);
+}
+
+@end

@@ -35,7 +35,7 @@ WorkflowDesk_OBJC_FILES = \
 	../Shared/WKDEditor+Canvas.m \
 	../Shared/WKDEditor+Lanes.m \
 	../Shared/WDEntities.m \
-	WDFormDocument.m \
+	../Shared/WDForm.m \
 	WDFormWindowController.m \
 	WDInterface.m \
 	WDOperationsWindowController.m \

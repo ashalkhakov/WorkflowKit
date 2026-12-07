@@ -328,3 +328,41 @@ a parser to an AST, and the AST's evaluation.
 
 - **Do:** serve the services over OData, with the scopes each set and
   action needs; run the engine as an HTTP server.
+
+## The desk
+
+WorkflowDesk (`Apps/WorkflowDesk`, `Apps/Shared/WD*`) is a client of the
+API; its objects keep the same roles.
+
+### The rows (`WDEntities`) — information holders, interfacers
+
+`WDTask`, `WDDefinition`, `WDExecution`, `WDHistoricInstance`
+(`WDInstance`), `WDIncident`, `WDJob`, `WDVariable`: the engine's rows as
+the API serves them.
+
+- **Know:** what the row says, in the words the desk shows.
+- **Decide:** whether a task is claimed, an instance running, an incident
+  retryable; a definition's latest version; a variable's last value.
+- **Do:** find the rows they go with (a definition's instances, an
+  instance's details, a task's form) and call the API's operations on
+  themselves (claim, complete, suspend, cancel, retry, start, deploy).
+- **Collaborate with:** `WDSession`.
+
+`WDInstanceDetails`, `WDMarks` and `WDForm` are values: an instance's
+lists, where instances are on a diagram, a form with its instance.
+
+### WDSession — interfacer
+
+- **Knows:** the server, the model, its contexts.
+- **Does:** fetches and calls operations off the main queue, and tells the
+  windows when an operation changed something.
+
+### The windows — controllers
+
+`WDTasksWindowController`, `WDOperationsWindowController`,
+`WDFormWindowController`, `WDConnectWindowController`.
+
+- **Do:** present the rows and turn each control into one question or
+  operation of a row, showing its answer or why it failed. They name no
+  API operation and decide no rule.
+
