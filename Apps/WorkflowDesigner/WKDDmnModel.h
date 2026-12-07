@@ -1,4 +1,9 @@
 #import <Foundation/Foundation.h>
+#if __has_include(<WorkflowKit/WFFeel.h>)
+#import <WorkflowKit/WFFeel.h>
+#else
+#import "WFFeel.h"
+#endif
 
 /*
  * A DMN file's decisions, as objects: each decision with its table -- its
@@ -59,6 +64,12 @@
 @property (nonatomic, readonly, copy) NSString *aggregation;
 /* What DMN heads a table with for them: U, F, A, R, C or C+, C<, C>, C#. */
 @property (nonatomic, readonly) NSString *hitPolicyLetter;
+/* How the engine reads a rule's entry in the column: an input's as unary
+ * tests, an output's as an expression. */
+- (WFExpressionPlace)placeOfEntryAt:(NSUInteger)column;
+/* What is wrong with the text as an entry in the column; nil when nothing
+ * is. */
+- (NSString *)problemWithEntry:(NSString *)text at:(NSUInteger)column;
 @property (nonatomic, readonly, copy) NSArray<WKDDmnColumn *> *inputs;
 @property (nonatomic, readonly, copy) NSArray<WKDDmnColumn *> *outputs;
 /* The inputs, then the outputs: what a rule's entries are for. */

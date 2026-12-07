@@ -177,6 +177,16 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 }
 
 
+- (WFExpressionPlace)placeOfEntryAt:(NSUInteger)column
+{
+	return column < [self.inputs count] ? WFExpressionPlaceUnaryTests : WFExpressionPlaceExpression;
+}
+
+- (NSString *)problemWithEntry:(NSString *)text at:(NSUInteger)column
+{
+	return [[WFFeelExpression problemInText:text ?: @"" place:[self placeOfEntryAt:column]] localizedDescription];
+}
+
 - (NSString *)hitPolicyLetter
 {
 	NSDictionary *letters = @{ @"UNIQUE": @"U", @"FIRST": @"F", @"ANY": @"A", @"RULE ORDER": @"R",

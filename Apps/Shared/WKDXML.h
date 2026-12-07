@@ -48,6 +48,9 @@ NSString *WKDChildText(NSXMLElement *parent, NSString *uri, NSString *local);
 /* Sets the child's text, making the child; nil or empty removes it. */
 NSXMLElement *WKDSetChildText(NSXMLDocument *document, NSXMLElement *parent, NSString *uri, NSString *local,
                               NSString *text);
+/* An expression as BPMN writes one: a bpmn child of type tFormalExpression,
+ * its text the value; nil or empty removes it. */
+void WKDSetExpression(NSXMLDocument *document, NSXMLElement *parent, NSString *local, NSString *value);
 /* An element of another document made again in this one, under the parent
  * at the index: each element and qualified attribute -- an xsi:type's value
  * too -- in the prefix this document gives its namespace, declared on its

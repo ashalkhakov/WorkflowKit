@@ -78,6 +78,14 @@ extern NSString * const WKDEditorWillRenameNotification;
 - (void)setEmbeddedForm:(NSString *)name of:(NSString *)elementId;
 /* The decision a business rule task evaluates, by key. */
 - (void)setDecisionKey:(NSString *)key of:(NSString *)elementId;
+/* The flow its source's default, or no longer: written on the source. */
+- (BOOL)setFlow:(NSString *)flowId isDefault:(BOOL)isDefault;
+/* An activity's loop: "" none, parallel or sequential instances, or a
+ * standard loop. It has one kind or the other, never both. */
+- (BOOL)setLoop:(NSString *)loop of:(NSString *)elementId;
+/* A timer event's kind -- timeDuration, timeDate, timeCycle -- its value
+ * kept under the new one. */
+- (BOOL)setTimerKind:(NSString *)kind of:(NSString *)elementId;
 /* An element of the document anywhere, by id. */
 - (NSXMLElement *)elementWithId:(NSString *)elementId;
 /* The model's definition with the value (-[WKDModel definitionOf:key:value:]),
@@ -99,6 +107,12 @@ extern NSString * const WKDEditorWillRenameNotification;
 + (NSArray<NSValue *> *)routeFrom:(NSRect)source to:(NSRect)target fromBoundary:(BOOL)fromBoundary
                       fromGateway:(BOOL)fromGateway toActivity:(BOOL)toActivity intoSide:(BOOL)intoSide;
 
+@end
+
+@interface WKDFlow (WKDRouting)
+/* Its route were its ends' shapes at those bounds, as the editor's router
+ * starts from: what a gesture under way shows. */
+- (NSArray<NSValue *> *)routeBetween:(NSRect)source and:(NSRect)target;
 @end
 
 /* What the canvas changes directly (WKDEditor+Canvas.m). */

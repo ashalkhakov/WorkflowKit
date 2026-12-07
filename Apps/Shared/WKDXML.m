@@ -222,6 +222,15 @@ WKDSetChildText(NSXMLDocument *document, NSXMLElement *parent, NSString *uri, NS
 	return child;
 }
 
+void
+WKDSetExpression(NSXMLDocument *document, NSXMLElement *parent, NSString *local, NSString *value)
+{
+	NSXMLElement *child = WKDSetChildText(document, parent, WKDBpmnNamespace, local, value);
+	if (child != nil && WKDQualifiedAttribute(document, child, WKDXSINamespace, @"type") == nil) {
+		WKDSetQualifiedAttribute(document, child, WKDXSINamespace, @"type", @"bpmn:tFormalExpression");
+	}
+}
+
 NSXMLElement *
 WKDElementWithId(NSXMLDocument *document, NSString *elementId)
 {

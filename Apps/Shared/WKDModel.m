@@ -106,6 +106,18 @@
 	}
 }
 
+- (BOOL)isSplit
+{
+	if (self.kind != WKDShapeGateway) {
+		return NO;
+	}
+	NSUInteger branches = 0;
+	for (WKDFlow *flow in self.outgoing) {
+		branches += !flow.isAssociation;
+	}
+	return branches > 1;
+}
+
 - (NSSet<NSString *> *)idsGoingWithIt
 {
 	NSMutableSet *ids = [NSMutableSet set];

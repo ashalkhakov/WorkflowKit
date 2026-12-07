@@ -459,31 +459,14 @@ WKDCrossings(NSArray<NSValue *> *route, NSArray<NSValue *> *obstacles)
 	return obstacles;
 }
 
-/* A gateway with branches: what comes into it takes its side corner,
- * the branches its top and bottom. */
-static BOOL
-WKDIsSplit(WKDNode *node)
-{
-	if (node.kind != WKDShapeGateway) {
-		return NO;
-	}
-	NSUInteger branches = 0;
-	for (WKDFlow *flow in node.outgoing) {
-		branches += !flow.isAssociation;
-	}
-	return branches > 1;
-}
-
 /* The route the router would take, unless it passes through other
  * shapes: then the first of the other ways round that does not, or that
  * passes through fewest. */
 - (NSArray<NSValue *> *)routeFor:(WKDFlow *)connection
 {
 	NSRect s = connection.source.bounds, t = connection.target.bounds;
-	BOOL fromBoundary = connection.source.host != nil, fromGateway = connection.source.kind == WKDShapeGateway;
-	NSArray *primary = [WKDEditor routeFrom:s to:t fromBoundary:fromBoundary fromGateway:fromGateway
-	                             toActivity:connection.target.kind == WKDShapeActivity
-	                               intoSide:WKDIsSplit(connection.target)];
+	BOOL fromBoundary = connection.source.host != nil;
+	NSArray *primary = [connection routeBetween:s and:t];
 	NSArray *obstacles = [self obstaclesFor:connection];
 	if (WKDCrossings(primary, obstacles) == 0) {
 		return primary;
@@ -1043,6 +1026,57 @@ WKDOnEdge(NSRect host, NSPoint point)
 	}];
 }
 
+- (BOOL)setFlow:(NSString *)flowId isDefault:(BOOL)isDefault
+{
+	WKDFlow *flow = [_model flowWithId:flowId];
+	if (flow == nil || flow.source == nil) {
+		return NO;
+	}
+	return [self edit:flow.source.elementId action:@"Default Flow" with:^(NSXMLElement *source, NSXMLDocument *document) {
+		if (isDefault) {
+			WKDSetAttribute(source, @"default", flowId);
+		} else if ([WKDAttribute(source, @"default") isEqualToString:flowId]) {
+			WKDSetAttribute(source, @"default", nil);
+		}
+	}];
+}
+
+- (BOOL)setLoop:(NSString *)loop of:(NSString *)elementId
+{
+	return [self edit:elementId action:@"Loop" with:^(NSXMLElement *element, NSXMLDocument *document) {
+		BOOL standard = [loop isEqualToString:@"standard"];
+		[WKDChild(element, WKDBpmnNamespace, standard ? @"multiInstanceLoopCharacteristics"
+		                                              : @"standardLoopCharacteristics") detach];
+		if ([loop length] == 0) {
+			[WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics") detach];
+			return;
+		}
+		if (standard) {
+			WKDEnsureChild(document, element, WKDBpmnNamespace, @"standardLoopCharacteristics");
+			return;
+		}
+		NSXMLElement *characteristics = WKDEnsureChild(document, element, WKDBpmnNamespace,
+		                                               @"multiInstanceLoopCharacteristics");
+		WKDSetAttribute(characteristics, @"isSequential", [loop isEqualToString:@"sequential"] ? @"true" : nil);
+	}];
+}
+
+- (BOOL)setTimerKind:(NSString *)kind of:(NSString *)elementId
+{
+	return [self edit:elementId action:@"Timer" with:^(NSXMLElement *element, NSXMLDocument *document) {
+		NSXMLElement *timer = WKDEnsureChild(document, element, WKDBpmnNamespace, @"timerEventDefinition");
+		NSString *text = nil;
+		for (NSString *other in @[ @"timeDuration", @"timeDate", @"timeCycle" ]) {
+			NSXMLElement *child = WKDChild(timer, WKDBpmnNamespace, other);
+			if (child != nil) {
+				text = [child stringValue];
+				[child detach];
+			}
+		}
+		WKDSetExpression(document, timer, kind, text ?: @"");
+	}];
+}
+
 - (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value
 {
 	NSString *found = [_model definitionOf:local key:key value:value];
@@ -1175,6 +1209,18 @@ WKDOnEdge(NSRect host, NSPoint point)
 		}
 		[model write];
 	}];
+}
+
+@end
+
+@implementation WKDFlow (WKDRouting)
+
+- (NSArray<NSValue *> *)routeBetween:(NSRect)source and:(NSRect)target
+{
+	return [WKDEditor routeFrom:source to:target fromBoundary:self.source.host != nil
+	                fromGateway:self.source.kind == WKDShapeGateway
+	                 toActivity:self.target.kind == WKDShapeActivity
+	                   intoSide:self.target.isSplit];
 }
 
 @end

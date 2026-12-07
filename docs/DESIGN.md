@@ -386,14 +386,16 @@ XML is the carrier: the models are read from it and written into it.
 - **Decide:** what a node may become (`-typesItMayBecome`), whether a
   sequence flow may go from it to another (`-refusalToFlowTo:except:`),
   what goes with it when it moves, is copied or removed
-  (`idsGoingWithIt`); whether a flow is directed.
+  (`idsGoingWithIt`); whether a gateway is a split, a flow directed, and
+  a flow's route between its ends' shapes.
 - **Collaborate with:** `WKDBpmnReader`, `WKDBpmnWriter` (interfacers).
 
 ### WKDEditor — controller
 
 - **Does:** every change to a process, made to the model and written where
   it changed, one undo step each: inserting, connecting, moving, deleting,
-  renaming, changing a type, a node's form and decision.
+  renaming, changing a type, a node's form and decision, a default flow,
+  a loop, a timer's kind.
 - **Collaborates with:** the model, which it asks what is allowed;
   `WKDJournal`, which takes a step back.
 
@@ -406,7 +408,8 @@ XML is the carrier: the models are read from it and written into it.
 
 ### WKDDmnModel, WKDDmnDecision — structurers, information holders; WKDDmnEditor — controller
 
-- **Know:** a DMN file's decisions, a table's hit policy letter.
+- **Know:** a DMN file's decisions, a table's hit policy letter, how the
+  engine reads a column's entries and what is wrong with one.
 - **Decide:** whether a decision may require others
   (`-refusalToRequire:of:`).
 - **Do** (the editor): every change to the decisions, one undo step each.

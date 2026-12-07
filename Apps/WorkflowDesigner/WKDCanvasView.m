@@ -454,9 +454,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	NSRect source = [self movedBounds:connection.source], target = [self movedBounds:connection.target];
 	NSArray *kept = resized ? nil : [WKDEditor keptRoute:points source:source target:target sourceMoved:from
 	                                         targetMoved:to];
-	return kept ?: [WKDEditor routeFrom:source to:target fromBoundary:connection.source.host != nil
-	                        fromGateway:connection.source.kind == WKDShapeGateway
-	                         toActivity:connection.target.kind == WKDShapeActivity];
+	return kept ?: [connection routeBetween:source and:target];
 }
 
 #pragma mark The canvas's data source

@@ -176,11 +176,6 @@ static const double WKDAnnotationWidth = 200;
 	return index != NSNotFound && index >= 1 && index <= count ? index - 1 : NSNotFound;
 }
 
-- (WFExpressionPlace)placeOfColumn:(NSUInteger)column
-{
-	return column < [[self decision].inputs count] ? WFExpressionPlaceUnaryTests : WFExpressionPlaceExpression;
-}
-
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView
 {
 	return [self decision].isTable ? (NSInteger)[[self decision].rules count] : 0;
@@ -210,7 +205,7 @@ static const double WKDAnnotationWidth = 200;
 	if (edited || [text length] == 0) {
 		return text;
 	}
-	return WKDColouredExpression(text, [self placeOfColumn:column], [NSFont systemFontOfSize:11]);
+	return WKDColouredExpression(text, [[self decision] placeOfEntryAt:column], [NSFont systemFontOfSize:11]);
 }
 
 - (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn
@@ -275,7 +270,7 @@ static const double WKDAnnotationWidth = 200;
 		return nil;
 	}
 	NSString *text = [[decision.rules objectAtIndex:(NSUInteger)row].entries objectAtIndex:column];
-	return [[WFFeelExpression problemInText:text place:[self placeOfColumn:column]] localizedDescription];
+	return [decision problemWithEntry:text at:column];
 }
 
 /* An entry being typed: what the engine says of it. */
@@ -288,9 +283,9 @@ static const double WKDAnnotationWidth = 200;
 	if (column == NSNotFound || ![text isKindOfClass:[NSText class]] || self.explained == nil) {
 		return;
 	}
-	NSError *problem = [WFFeelExpression problemInText:[text string] place:[self placeOfColumn:column]];
+	NSString *problem = [[self decision] problemWithEntry:[text string] at:column];
 	self.explained(problem != nil ? [NSString stringWithFormat:@"%@: %@",
-		[[self decision].columns objectAtIndex:column].title, [problem localizedDescription]] : nil);
+		[[self decision].columns objectAtIndex:column].title, problem] : nil);
 }
 
 #pragma mark Rules

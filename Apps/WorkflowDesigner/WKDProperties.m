@@ -218,17 +218,6 @@ WKDEditing(NSString *label, void (^edit)(NSXMLElement *element, NSXMLDocument *d
 	};
 }
 
-/* An expression as BPMN writes one: a child element of type
- * tFormalExpression. */
-static void
-WKDSetExpression(NSXMLDocument *document, NSXMLElement *parent, NSString *local, NSString *value)
-{
-	NSXMLElement *child = WKDSetChildText(document, parent, WKDBpmnNamespace, local, value);
-	if (child != nil && WKDQualifiedAttribute(document, child, WKDXSINamespace, @"type") == nil) {
-		WKDSetQualifiedAttribute(document, child, WKDXSINamespace, @"type", @"bpmn:tFormalExpression");
-	}
-}
-
 /* The definition child's local name, if the event has one. */
 static NSString *
 WKDDefinitionOf(NSXMLElement *element)
@@ -609,15 +598,7 @@ WKDSetFlagConstraint(NSXMLDocument *document, NSXMLElement *field, NSString *nam
 		NSXMLElement *source = WKDElementWithId(document, WKDAttribute(element, @"sourceRef"));
 		return [WKDAttribute(source, @"default") isEqualToString:WKDAttribute(element, @"id")] ? @"true" : @"false";
 	} write:^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
-		NSXMLElement *flow = [editor elementWithId:elementId];
-		NSString *sourceId = WKDAttribute(flow, @"sourceRef");
-		return [editor edit:sourceId action:@"Default Flow" with:^(NSXMLElement *source, NSXMLDocument *document) {
-			if ([value isEqualToString:@"true"]) {
-				WKDSetAttribute(source, @"default", elementId);
-			} else if ([WKDAttribute(source, @"default") isEqualToString:elementId]) {
-				WKDSetAttribute(source, @"default", nil);
-			}
-		}];
+		return [editor setFlow:elementId isDefault:[value isEqualToString:@"true"]];
 	}];
 	return @[ [WKDSection sectionTitled:@"Flow" properties:@[ condition, isDefault ]] ];
 }
@@ -867,23 +848,9 @@ WKDSetFlagConstraint(NSXMLDocument *document, NSXMLElement *field, NSString *nam
 			return @"";
 		}
 		return [WKDAttribute(characteristics, @"isSequential") isEqualToString:@"true"] ? @"sequential" : @"parallel";
-	} write:WKDEditing(@"Loop", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		BOOL standard = [value isEqualToString:@"standard"];
-		/* An activity has one loop or the other. */
-		[WKDChild(element, WKDBpmnNamespace, standard ? @"multiInstanceLoopCharacteristics"
-		                                              : @"standardLoopCharacteristics") detach];
-		if ([value length] == 0) {
-			[WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics") detach];
-			return;
-		}
-		if (standard) {
-			WKDEnsureChild(document, element, WKDBpmnNamespace, @"standardLoopCharacteristics");
-			return;
-		}
-		NSXMLElement *characteristics = WKDEnsureChild(document, element, WKDBpmnNamespace,
-		                                               @"multiInstanceLoopCharacteristics");
-		WKDSetAttribute(characteristics, @"isSequential", [value isEqualToString:@"sequential"] ? @"true" : nil);
-	})];
+	} write:^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
+		return [editor setLoop:value of:elementId];
+	}];
 	loop.values = @[ @"", @"parallel", @"sequential", @"standard" ];
 	loop.titles = @[ @"None", @"Parallel instances", @"Sequential instances", @"Standard loop" ];
 	WKDProperty *condition = [WKDProperty labelled:@"Loop condition" expressionIn:@"standardLoopCharacteristics" child:@"loopCondition" formal:YES];
@@ -969,18 +936,9 @@ WKDSetFlagConstraint(NSXMLDocument *document, NSXMLElement *field, NSString *nam
 		}
 		return @"timeDuration";
 	};
-	WKDProperty *kind = [WKDProperty propertyLabelled:@"Timer" kind:WKDPropertyChoice read:currentKind write:WKDEditing(@"Timer", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-			NSXMLElement *timer = WKDEnsureChild(document, element, WKDBpmnNamespace, @"timerEventDefinition");
-			NSString *text = nil;
-			for (NSString *other in kinds) {
-				NSXMLElement *child = WKDChild(timer, WKDBpmnNamespace, other);
-				if (child != nil) {
-					text = [child stringValue];
-					[child detach];
-				}
-			}
-			WKDSetExpression(document, timer, value, text ?: @"");
-		})];
+	WKDProperty *kind = [WKDProperty propertyLabelled:@"Timer" kind:WKDPropertyChoice read:currentKind write:^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
+		return [editor setTimerKind:value of:elementId];
+	}];
 	kind.values = kinds;
 	kind.titles = @[ @"Duration", @"Date", @"Cycle" ];
 	WKDProperty *value = [WKDProperty propertyLabelled:@"When" kind:WKDPropertyText read:^NSString *(NSXMLElement *element, NSXMLDocument *document) {

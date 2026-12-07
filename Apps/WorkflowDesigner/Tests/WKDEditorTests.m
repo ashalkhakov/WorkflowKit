@@ -123,6 +123,41 @@ WKDReferences(NSXMLElement *node, NSString *local)
 	XCTAssertEqualObjects([definition nodeWithId:taskId].incomingFlowIds, @[ flowId ]);
 }
 
+/* What the inspector changes by name: a default flow, a loop, a timer's
+ * kind; and the route a flow takes, into a split gateway's side. */
+- (void)testNamedChangesOfFlowsLoopsAndTimers
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	XCTAssertTrue([editor setFlow:@"f4" isDefault:YES]);
+	XCTAssertEqualObjects(WKDAttribute([editor elementWithId:@"ok"], @"default"), @"f4");
+	XCTAssertTrue([editor setFlow:@"f3" isDefault:NO]);
+	XCTAssertEqualObjects(WKDAttribute([editor elementWithId:@"ok"], @"default"), @"f4", @"another's default stays");
+	XCTAssertTrue([editor setFlow:@"f4" isDefault:NO]);
+	XCTAssertNil(WKDAttribute([editor elementWithId:@"ok"], @"default"));
+	XCTAssertFalse([editor setFlow:@"nothing" isDefault:YES]);
+
+	XCTAssertTrue([editor setLoop:@"sequential" of:@"review"]);
+	XCTAssertEqualObjects([editor.model nodeWithId:@"review"].loop, @"sequential");
+	XCTAssertTrue([editor setLoop:@"standard" of:@"review"]);
+	XCTAssertEqualObjects([editor.model nodeWithId:@"review"].loop, @"standard", @"one kind or the other");
+	XCTAssertNil(WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
+	XCTAssertTrue([editor setLoop:@"" of:@"review"]);
+	XCTAssertNil([editor.model nodeWithId:@"review"].loop);
+
+	XCTAssertTrue([editor setTimerKind:@"timeCycle" of:@"late"]);
+	NSXMLElement *timer = WKDChild([editor elementWithId:@"late"], WKDBpmnNamespace, @"timerEventDefinition");
+	XCTAssertNil(WKDChild(timer, WKDBpmnNamespace, @"timeDuration"));
+	XCTAssertEqualObjects(WKDChildText(timer, WKDBpmnNamespace, @"timeCycle"), @"PT1H", @"the value kept");
+
+	WKDNode *gateway = [editor.model nodeWithId:@"ok"];
+	XCTAssertTrue(gateway.isSplit);
+	XCTAssertFalse([editor.model nodeWithId:@"review"].isSplit);
+	WKDFlow *into = [editor.model flowWithId:@"f2"];
+	NSArray *route = [into routeBetween:into.source.bounds and:gateway.bounds];
+	NSPoint end = [[route lastObject] pointValue];
+	XCTAssertEqualWithAccuracy(end.y, NSMidY(gateway.bounds), 0.5, @"into the split's side corner");
+}
+
 - (void)testFlowsTheEngineWouldRefuseAreNotMade
 {
 	WKDEditor *editor = [self editorOf:WKDModellerFile];

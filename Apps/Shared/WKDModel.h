@@ -74,6 +74,9 @@
 /* Its id, and those of what it contains and what is attached to any of
  * them: what moves, is copied and is removed with it. */
 @property (nonatomic, readonly) NSSet<NSString *> *idsGoingWithIt;
+/* A gateway with branches: what comes into it takes its side corner, the
+ * branches its top and bottom. */
+@property (nonatomic, readonly) BOOL isSplit;
 /* Why a sequence flow cannot go from it to the target -- a flow other than
  * `except` joining them already is one reason -- or nil when it can. */
 - (NSString *)refusalToFlowTo:(WKDNode *)target except:(NSString *)flowId;
