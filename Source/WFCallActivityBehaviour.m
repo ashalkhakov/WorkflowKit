@@ -1,4 +1,5 @@
 #import "WFCallActivityBehaviour.h"
+#import "WFCaseRuntime.h"
 #import "WFCommandContext+Runtime.h"
 #import "WFCallActivity+Mapping.h"
 #import "WFEntities.h"
@@ -33,7 +34,7 @@ WFCallError(WFErrorCode code, NSString *message)
 - (void)execute:(WFExecutionEntity *)execution
 {
 	if (_call.callsCase) {
-		[_command callCase:_call execution:execution];
+		[_command.cases callCase:_call execution:execution];
 		return;
 	}
 	WFProcessDefinition *called = [_command calledDefinition:_call

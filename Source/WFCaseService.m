@@ -1,4 +1,5 @@
 #import "WFCaseService.h"
+#import "WFCaseRuntime.h"
 #import "WFProcessEngine+Internal.h"
 #import "WFCommandContext.h"
 #import "WFEntities.h"
@@ -116,7 +117,7 @@
 	__block WFCaseExecution *created = nil;
 	BOOL ok = [_engine wf_runCommand:method of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
-		WFCaseExecutionEntity *root = [command createCaseInstance:definition businessKey:businessKey
+		WFCaseExecutionEntity *root = [command.cases createCaseInstance:definition businessKey:businessKey
 		                                                variables:variables superExecution:nil superCaseExecution:nil];
 		created = root != nil ? [WFCaseExecution wf_executionWithEntity:root] : nil;
 		return root != nil;
@@ -176,7 +177,7 @@
 	__block WFCaseExecution *found = nil;
 	BOOL ok = [_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
-		WFCaseExecutionEntity *row = [command caseExecutionWithId:caseExecutionId];
+		WFCaseExecutionEntity *row = [command.cases caseExecutionWithId:caseExecutionId];
 		found = row != nil ? [WFCaseExecution wf_executionWithEntity:row] : nil;
 		return row != nil;
 	} error:error];
@@ -238,12 +239,12 @@
 	}
 	return [_engine wf_runCommand:method of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
-		WFCaseExecutionEntity *execution = [command caseExecutionWithId:caseExecutionId];
+		WFCaseExecutionEntity *execution = [command.cases caseExecutionWithId:caseExecutionId];
 		if (execution == nil) {
 			return NO;
 		}
 		[command.span setAttribute:execution.caseInstanceId forKey:@"workflow.case_instance.id"];
-		if ([variables count] > 0 && ![command setCaseVariables:variables on:execution]) {
+		if ([variables count] > 0 && ![command.cases setCaseVariables:variables on:execution]) {
 			return NO;
 		}
 		return step(command, execution);
@@ -256,7 +257,7 @@
 {
 	return [self on:caseExecutionId variables:variables method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		return [command manuallyStartCaseExecution:execution];
+		return [command.cases manuallyStartCaseExecution:execution];
 	} error:error];
 }
 
@@ -264,7 +265,7 @@
 {
 	return [self on:caseExecutionId variables:nil method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		return [command disableCaseExecution:execution];
+		return [command.cases disableCaseExecution:execution];
 	} error:error];
 }
 
@@ -272,7 +273,7 @@
 {
 	return [self on:caseExecutionId variables:nil method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		return [command reenableCaseExecution:execution];
+		return [command.cases reenableCaseExecution:execution];
 	} error:error];
 }
 
@@ -282,7 +283,7 @@
 {
 	return [self on:caseExecutionId variables:variables method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		return [command completeCaseExecution:execution];
+		return [command.cases completeCaseExecution:execution];
 	} error:error];
 }
 
@@ -290,7 +291,7 @@
 {
 	return [self on:caseExecutionId variables:nil method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		return [command terminateCaseExecution:execution];
+		return [command.cases terminateCaseExecution:execution];
 	} error:error];
 }
 
@@ -298,7 +299,7 @@
 {
 	return [self on:caseInstanceId variables:nil method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		return [command closeCaseInstance:execution];
+		return [command.cases closeCaseInstance:execution];
 	} error:error];
 }
 
@@ -307,7 +308,7 @@
 	__block NSDictionary *variables = nil;
 	BOOL ok = [self on:caseExecutionId variables:nil method:_cmd
 	              step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		variables = [command caseVariablesOfInstance:execution.caseInstanceId];
+		variables = [command.cases caseVariablesOfInstance:execution.caseInstanceId];
 		return YES;
 	} error:error];
 	return ok ? variables : nil;
@@ -331,7 +332,7 @@
 {
 	return [self on:caseExecutionId variables:nil method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		[command removeCaseVariables:names from:execution];
+		[command.cases removeCaseVariables:names from:execution];
 		return ![command failed];
 	} error:error];
 }

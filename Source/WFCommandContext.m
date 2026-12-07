@@ -1,4 +1,5 @@
 #import "WFCommandContext+Runtime.h"
+#import "WFCaseRuntime.h"
 #import "WFGatewayBehaviour.h"
 #import "WFTaskBehaviour.h"
 #import "WFConditionWatcher.h"
@@ -186,6 +187,7 @@ WFCommandError(WFErrorCode code, NSString *message)
 		_history = [[WFHistoryRecorder alloc] initWithCommand:self];
 		_conditions = [[WFConditionWatcher alloc] initWithCommand:self];
 		_jobs = [[WFJobScheduler alloc] initWithCommand:self];
+		_cases = [[WFCaseRuntime alloc] initWithCommand:self];
 		_compensation = [[WFCompensation alloc] initWithCommand:self];
 	}
 	return self;
@@ -909,7 +911,7 @@ WFGone(NSManagedObject *object)
 	[self fire:node.executionListeners event:WFListenerEventEnd on:execution activity:node.elementId canceled:YES];
 }
 
-#pragma mark - Conditional events
+#pragma mark - Subscriptions, incidents and triggers
 
 - (void)subscribe:(WFExecutionEntity *)execution
           message:(NSString *)messageName
@@ -1254,7 +1256,7 @@ WFGone(NSManagedObject *object)
 	return called;
 }
 
-#pragma mark - Event subprocesses
+#pragma mark - Scopes
 
 /* The part of the definition whose flow runs directly in this scope
  * execution: the process for an instance, a subprocess's inside for its
@@ -1492,7 +1494,7 @@ WFGone(NSManagedObject *object)
 	NSString *caseCaller = root.superCaseExecutionId;
 	[self remove:root];
 	if (caseCaller != nil) {
-		[self calledInstanceOfTerminated:caseCaller];
+		[_cases calledInstanceOfTerminated:caseCaller];
 	}
 }
 
@@ -2025,7 +2027,7 @@ WFGone(NSManagedObject *object)
 - (BOOL)assign:(WFTask *)task to:(WFTaskEntity *)row
 {
 	NSDictionary *variables = row.execution != nil ? [self visibleVariables:row.execution]
-		: [self caseVariablesOfInstance:row.caseInstanceId];
+		: [_cases caseVariablesOfInstance:row.caseInstanceId];
 	id (^date)(id) = ^id(id value) {
 		if ([value isKindOfClass:[NSDate class]]) {
 			return value;
@@ -2433,7 +2435,7 @@ WFGone(NSManagedObject *object)
 		[WFCallActivityBehaviour returnFrom:calledVariables to:caller command:self];
 	}
 	if (caseCaller != nil) {
-		[self calledInstanceOf:caseCaller completedWith:calledVariables];
+		[_cases calledInstanceOf:caseCaller completedWith:calledVariables];
 	}
 	WFProcessEngine *engine = self.engine;
 	[self afterCommit:^{
@@ -2491,7 +2493,7 @@ WFGone(NSManagedObject *object)
 		WFCallActivity *call = execution.activityId != nil
 			? (WFCallActivity *)[[self definitionForExecution:execution] flowNodeWithId:execution.activityId] : nil;
 		if ([call isKindOfClass:[WFCallActivity class]] && call.callsCase) {
-			[self terminateCasesCalledBy:execution];
+			[_cases terminateCasesCalledBy:execution];
 		}
 		WFExecutionEntity *calledInstance = execution.subProcessInstance;
 		if (calledInstance != nil && ![calledInstance isDeleted]) {

@@ -76,15 +76,15 @@ objects carry out.
 
 - **Knows:** its Core Data context, the agenda, what to do after commit,
   the definitions it has loaded, the failure; its collaborators `history`,
-  `conditions`, `jobs` and `compensation`.
+  `conditions`, `jobs`, `compensation` and `cases`.
 - **Decides:** nothing about BPMN that a node's behaviour can decide.
 - **Does:** runs the body and the agenda, then saves or rolls back; makes,
   fetches and removes rows; enters and leaves nodes, handing each to its
   behaviour; offers the runtime operations behaviours use (paths, waits,
   listeners, variables, subscriptions, scopes).
 - **Collaborates with:** `WFProcessEngine`, `WFHistoryRecorder`,
-  `WFJobScheduler`, `WFConditionWatcher`, `WFCompensation`, the node
-  behaviours, `WFStore`, the definitions.
+  `WFJobScheduler`, `WFConditionWatcher`, `WFCompensation`,
+  `WFCaseRuntime`, the node behaviours, `WFStore`, the definitions.
 
 ### WFHistoryRecorder — service provider
 
@@ -304,11 +304,20 @@ or a cardinality, parallel or sequential) and a standard loop.
 - **Does:** evaluates itself over variables. Its result maps itself as a
   business rule task asks (`WFDecisionResult (WFMapping)`).
 
-### WFCaseDefinition and the case commands — information holder, controller
+### WFCaseDefinition — information holder
 
 - **Knows:** its case plan model, plan items and sentries.
-- The case commands (`WFCaseCommands.m`, a category of the command) decide
-  when plan items become enabled, active, completed or terminated.
+
+### WFCaseRuntime — controller
+
+- **Knows:** its command; how often each plan item has repeated in it.
+- **Decides:** when sentries are satisfied, and so when plan items become
+  enabled, active, completed or terminated; when a stage or case completes.
+- **Does:** makes case instances and plan item executions, moves them
+  through their lifecycle, does their work (human tasks, called processes
+  and cases, decisions), and keeps the case variables.
+- **Collaborates with:** `WFCommandContext` (rows, processes it starts),
+  `WFHistoryRecorder`, `WFCallActivityBehaviour`, the case services.
 
 ### FEEL — service providers
 

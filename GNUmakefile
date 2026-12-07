@@ -46,6 +46,8 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFBuiltDeployment.m \
 	Source/WFDuration.m \
 	Source/WFBpmn.m \
+	Source/WFBpmnWriter.m \
+	Source/WFBpmnReader.m \
 	Source/WFDmn.m \
 	Source/WFCmmn.m \
 	Source/WFEntities.m \
@@ -66,8 +68,13 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFSubProcessBehaviour.m \
 	Source/WFDecisionResult+Mapping.m \
 	Source/WFProcessDefinition+Structure.m \
-	Source/WFServices.m \
-	Source/WFCaseCommands.m \
+	Source/WFServiceValues.m \
+	Source/WFRuntimeService.m \
+	Source/WFTaskService.m \
+	Source/WFHistoryService.m \
+	Source/WFDecisionService.m \
+	Source/WFManagementService.m \
+	Source/WFCaseRuntime.m \
 	Source/WFCaseService.m \
 	Source/WFTaskQuery.m \
 	Source/WFIdentity.m \
