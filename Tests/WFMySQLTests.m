@@ -213,6 +213,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFCollaborationMySQLTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionMySQLTests : WFMySQLTestCase
 @end
 

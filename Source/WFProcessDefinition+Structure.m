@@ -175,7 +175,7 @@
 - (BOOL)wf_hasConditionalEvents
 {
 	for (WFFlowNode *node in [self.nodes allValues]) {
-		if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node trigger] == WFEventTriggerConditional) {
+		if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node wf_part:WFEventTriggerConditional] != nil) {
 			return YES;
 		}
 		if ([node isKindOfClass:[WFSubProcess class]]
@@ -317,6 +317,77 @@ WFCatchesAll(NSString *ref)
 		return nil;
 	}
 	return [[(WFSubProcess *)self innerDefinition] wf_compensationEventSubProcess];
+}
+
+- (NSArray<NSString *> *)wf_messages:(BOOL)sent
+{
+	if ([self isKindOfClass:[WFTask class]]) {
+		WFTask *task = (WFTask *)self;
+		NSString *name = task.messageName;
+		return name != nil && (task.kind == WFTaskKindSend) == sent ? @[ name ] : @[];
+	}
+	if (![self isKindOfClass:[WFEvent class]]) {
+		return @[];
+	}
+	WFEvent *event = (WFEvent *)self;
+	BOOL throwing = event.kind == WFEventKindEnd || event.kind == WFEventKindIntermediateThrow;
+	if (throwing != sent) {
+		return @[];
+	}
+	NSMutableArray *names = [NSMutableArray array];
+	for (WFEvent *part in event.trigger == WFEventTriggerMultiple ? event.parts : @[ event ]) {
+		if (part.trigger == WFEventTriggerMessage && part.messageName != nil) {
+			[names addObject:part.messageName];
+		}
+	}
+	return names;
+}
+
+- (NSArray<NSString *> *)wf_messagesSent
+{
+	return [self wf_messages:YES];
+}
+
+- (NSArray<NSString *> *)wf_messagesReceived
+{
+	return [self wf_messages:NO];
+}
+
+@end
+
+@implementation WFEvent (WFStructure)
+
+- (WFEvent *)wf_part:(WFEventTrigger)trigger
+{
+	if (self.trigger == trigger) {
+		return self;
+	}
+	for (WFEvent *part in self.parts) {
+		if (part.trigger == trigger) {
+			return part;
+		}
+	}
+	return nil;
+}
+
+- (WFEventTrigger)wf_actingTrigger
+{
+	if (self.trigger != WFEventTriggerMultiple) {
+		return self.trigger;
+	}
+	for (WFEvent *part in self.parts) {
+		switch (part.trigger) {
+		case WFEventTriggerEscalation:
+		case WFEventTriggerCompensation:
+		case WFEventTriggerError:
+		case WFEventTriggerTerminate:
+		case WFEventTriggerCancel:
+			return part.trigger;
+		default:
+			break;
+		}
+	}
+	return WFEventTriggerMultiple;
 }
 
 @end

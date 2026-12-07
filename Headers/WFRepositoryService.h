@@ -93,6 +93,10 @@
 - (WFDecisionDefinition *)decisionForKey:(NSString *)key
                                  version:(NSInteger)version
                                    error:(NSError **)error;
+/* The version of the process deployed in that deployment. */
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                             inDeployment:(NSString *)deploymentId
+                                    error:(NSError **)error;
 /* The version of the decision deployed in that deployment. */
 - (WFDecisionDefinition *)decisionForKey:(NSString *)key
                              inDeployment:(NSString *)deploymentId

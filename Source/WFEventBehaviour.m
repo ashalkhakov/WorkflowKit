@@ -139,7 +139,11 @@ WFGone(NSManagedObject *object)
 
 - (void)execute:(WFExecutionEntity *)execution
 {
-	switch (_event.trigger) {
+	if (_event.trigger == WFEventTriggerMultiple) {
+		/* Its messages and signals first; then what its other part does. */
+		[_command throwParts:_event execution:execution];
+	}
+	switch ([_event wf_actingTrigger]) {
 	case WFEventTriggerEscalation:
 		[_command throwEscalation:_event execution:execution];
 		return;
@@ -148,6 +152,9 @@ WFGone(NSManagedObject *object)
 		return;
 	case WFEventTriggerLink:
 		[self jump:execution];
+		return;
+	case WFEventTriggerMultiple:
+		[_command leave:_event execution:execution];
 		return;
 	default:
 		[_command throwParts:_event execution:execution];
@@ -185,7 +192,11 @@ WFGone(NSManagedObject *object)
 	           activity:_event.elementId canceled:NO]) {
 		return;
 	}
-	switch (_event.trigger) {
+	if (_event.trigger == WFEventTriggerMultiple) {
+		/* Its messages and signals first; then what its other part does. */
+		[_command throwParts:_event execution:execution];
+	}
+	switch ([_event wf_actingTrigger]) {
 	case WFEventTriggerTerminate:
 		[_command terminate:execution];
 		return;
@@ -200,11 +211,16 @@ WFGone(NSManagedObject *object)
 		return;
 	case WFEventTriggerError:
 		[_command.history activityEnded:execution.activityInstanceId canceled:NO];
-		if (![[WFThrownEvent throwing:WFEventTriggerError code:_event.errorRef command:_command]
+		if (![[WFThrownEvent throwing:WFEventTriggerError code:[_event wf_part:WFEventTriggerError].errorRef
+		                      command:_command]
 		        propagateFrom:execution]) {
 			/* Uncaught, as an end event its path ends all the same. */
 			[_command endPath:execution];
 		}
+		return;
+	case WFEventTriggerMultiple:
+		[_command.history activityEnded:execution.activityInstanceId canceled:NO];
+		[_command endPath:execution];
 		return;
 	default:
 		[_command throwParts:_event execution:execution];

@@ -23,7 +23,7 @@ WFGone(NSManagedObject *object)
 
 - (BOOL)concerns:(WFEvent *)event on:(WFExecutionEntity *)execution
 {
-	WFEventCondition *condition = event.condition;
+	WFEventCondition *condition = [event wf_part:WFEventTriggerConditional].condition;
 	if ((condition.variableName != nil && ![condition.variableName isEqualToString:self.name])
 	    || (condition.variableEvents != nil && ![condition.variableEvents containsObject:self.change])) {
 		return NO;
@@ -60,7 +60,7 @@ WFGone(NSManagedObject *object)
 - (BOOL)conditionOf:(WFEvent *)event holdsOn:(WFExecutionEntity *)execution
 {
 	NSError *error = nil;
-	BOOL holds = [event.condition.expression evaluateWithVariables:[_command visibleVariables:execution]
+	BOOL holds = [[event wf_part:WFEventTriggerConditional].condition.expression evaluateWithVariables:[_command visibleVariables:execution]
 	                                                          error:&error];
 	if (error != nil) {
 		[_command fail:[NSError errorWithDomain:WFErrorDomain code:WFErrorInvalidState
@@ -77,7 +77,9 @@ WFGone(NSManagedObject *object)
 		[_command subscribe:execution type:WFEventTypeConditional name:event.elementId activity:event.elementId];
 	[_command schedule:^{
 		if (!WFGone(subscription) && !WFGone(execution) && [self conditionOf:event holdsOn:execution]) {
-			[self->_command event:event triggeredOn:execution subscription:subscription];
+			/* A multiple event's conditional part fires the event. */
+			WFFlowNode *whole = [self->_command node:event.elementId of:execution] ?: event;
+			[self->_command event:whole triggeredOn:execution subscription:subscription];
 		}
 	}];
 }

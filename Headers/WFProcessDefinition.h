@@ -43,6 +43,10 @@
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, WFFlowNode *> *nodes;
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, WFSequenceFlow *> *flows;
 @property (nonatomic, readonly, copy) NSArray<NSString *> *flowOrder;
+/* The message flows from its elements to the other processes of its
+ * collaboration, and the correlation properties of its conversations. */
+@property (nonatomic, readonly, copy) NSArray<WFMessageFlow *> *messageFlows;
+@property (nonatomic, readonly, copy) NSArray<WFCorrelationProperty *> *correlationProperties;
 
 - (instancetype)init NS_UNAVAILABLE;
 /* Where an instance starts: the start event, or nil for a process that
@@ -61,6 +65,10 @@
 - (WFFlowNode *)flowNodeWithId:(NSString *)elementId;
 /* The definition, this one or a subprocess's, whose nodes include it. */
 - (WFProcessDefinition *)scopeOfFlowNode:(NSString *)elementId;
+- (NSArray<WFMessageFlow *> *)messageFlowsFrom:(NSString *)elementId;
+/* What the message gives the correlation properties, by name: empty when
+ * it gives none. */
+- (NSDictionary<NSString *, id> *)correlationKeysOfMessage:(NSString *)messageName payload:(NSDictionary *)payload;
 
 @end
 
@@ -119,6 +127,9 @@
  * service task is. */
 - (instancetype)addSendTask:(NSString *)elementId action:(NSString *)topic;
 - (instancetype)addBusinessRuleTask:(NSString *)elementId action:(NSString *)topic;
+/* A send task's messageRef: the message it sends as it completes -- at
+ * once with neither a topic nor a delegate, else once its work is done. */
+- (instancetype)setMessage:(NSString *)messageName forSendTask:(NSString *)elementId;
 /* A business rule task evaluating the latest version of the decision,
  * its result kept in the variable as the mapping says (none when
  * resultVariable is nil); the binding picks another version. */
@@ -356,6 +367,10 @@
 - (instancetype)setHistoryTimeToLive:(NSInteger)days;
 /* camunda:versionTag on the process. */
 - (instancetype)setProcessVersionTag:(NSString *)versionTag;
+/* What the process's collaboration says of it: the message flows from
+ * its elements, and its conversations' correlation properties. */
+- (instancetype)addMessageFlow:(WFMessageFlow *)flow;
+- (instancetype)addCorrelationProperty:(WFCorrelationProperty *)property;
 /* A data object (or property) of the process or subprocess being built. */
 - (instancetype)addDataObject:(NSString *)name;
 - (instancetype)setCandidateStarterUsers:(NSArray<NSString *> *)users groups:(NSArray<NSString *> *)groups;

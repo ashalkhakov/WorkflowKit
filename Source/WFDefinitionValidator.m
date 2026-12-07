@@ -1,6 +1,7 @@
 #import "WFDefinitionValidator.h"
 #import "WFProcessDefinition.h"
 #import "WFFlowElements.h"
+#import "WFProcessDefinition+Structure.h"
 #import "WFDuration.h"
 
 @implementation WFDefinitionValidator
@@ -94,7 +95,7 @@
 	BOOL cancels = NO;
 	for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
 		if ([inner isKindOfClass:[WFEvent class]] && [(WFEvent *)inner kind] == WFEventKindEnd
-		    && [(WFEvent *)inner trigger] == WFEventTriggerCancel) {
+		    && [(WFEvent *)inner wf_part:WFEventTriggerCancel] != nil) {
 			cancels = YES;
 		}
 	}
@@ -139,7 +140,7 @@
 	 * own. */
 	for (WFFlowNode *inner in [node.innerDefinition.nodes allValues]) {
 		NSString *target = [inner isKindOfClass:[WFEvent class]]
-			&& [(WFEvent *)inner trigger] == WFEventTriggerCompensation ? [(WFEvent *)inner activityRef] : nil;
+			? [[(WFEvent *)inner wf_part:WFEventTriggerCompensation] activityRef] : nil;
 		if (target != nil && [node.innerDefinition nodeWithId:target] == nil && [_nodes objectForKey:target] == nil) {
 			return [self fail:error message:[NSString stringWithFormat:
 				@"%@ compensates %@, which is not in its scope", inner.elementId, target]];
@@ -344,32 +345,60 @@
 	return valid;
 }
 
-/* A multiple event: catching or starting, of message, signal and timer
- * parts -- parallel ones on a start, an intermediate catch or an
- * interrupting boundary; throwing, of message and signal parts. */
+/* A multiple event. Catching or starting: of message, signal, timer and
+ * conditional parts -- one conditional at most, and none in a parallel
+ * multiple start of a process -- parallel ones on a start, an
+ * intermediate catch or an interrupting boundary. Throwing: of message and
+ * signal parts, with at most one part that decides how the path goes on --
+ * an escalation or compensation, and on an end event an error, terminate
+ * or cancel. */
 - (BOOL)validateMultiple:(WFEvent *)event error:(NSError **)error
 {
 	BOOL catching = event.kind == WFEventKindIntermediateCatch || event.kind == WFEventKindBoundary
 		|| event.kind == WFEventKindStart;
-	BOOL throwing = event.kind == WFEventKindIntermediateThrow || event.kind == WFEventKindEnd;
+	BOOL ending = event.kind == WFEventKindEnd;
 	if ([event.parts count] < 2) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a multiple event has two event definitions or more", event.elementId]];
 	}
-	if (event.isParallelMultiple && (throwing || (event.kind == WFEventKindBoundary && !event.isInterrupting))) {
+	if (event.isParallelMultiple && (!catching || (event.kind == WFEventKindBoundary && !event.isInterrupting))) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: parallel multiple is for a catch event or an interrupting boundary event", event.elementId]];
 	}
+	NSUInteger conditions = 0, consequences = 0;
 	for (WFEvent *part in event.parts) {
-		BOOL allowed = part.trigger == WFEventTriggerMessage || part.trigger == WFEventTriggerSignal
-			|| (catching && part.trigger == WFEventTriggerTimer);
+		WFEventTrigger trigger = part.trigger;
+		BOOL instant = trigger == WFEventTriggerMessage || trigger == WFEventTriggerSignal;
+		BOOL consequence = trigger == WFEventTriggerEscalation || trigger == WFEventTriggerCompensation
+			|| (ending && (trigger == WFEventTriggerError || trigger == WFEventTriggerTerminate
+			               || trigger == WFEventTriggerCancel));
+		BOOL allowed = catching
+			? instant || trigger == WFEventTriggerTimer || trigger == WFEventTriggerConditional
+			: instant || consequence;
+		conditions += trigger == WFEventTriggerConditional;
+		consequences += !catching && consequence;
 		if (!allowed || part.kind != event.kind
 		    || (event.kind == WFEventKindBoundary && (![part.attachedToId isEqualToString:event.attachedToId]
 		                                              || part.isInterrupting != event.isInterrupting))) {
-			return [self fail:error message:[NSString stringWithFormat:
-				@"%@: a multiple event %@ messages, signals%@", event.elementId,
-				catching ? @"catches" : @"throws", catching ? @" and timers" : @""]];
+			return [self fail:error message:[NSString stringWithFormat:@"%@: a multiple %@ event %@",
+				event.elementId, catching ? @"catching" : ending ? @"end" : @"throw",
+				catching ? @"catches messages, signals, timers and conditions"
+				: ending ? @"throws messages, signals, an escalation or compensation, or an error, terminate or cancel"
+				: @"throws messages, signals, an escalation or compensation"]];
 		}
+	}
+	if (conditions > 1) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a multiple event has one condition at most", event.elementId]];
+	}
+	if (consequences > 1) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a multiple event throws one escalation, compensation, error, terminate or cancel at most",
+			event.elementId]];
+	}
+	if (conditions > 0 && event.kind == WFEventKindStart && event.isParallelMultiple && !_eventSubProcess) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a parallel multiple start event of a process has no condition", event.elementId]];
 	}
 	if (event.kind == WFEventKindStart && event.isParallelMultiple) {
 		/* Which part has come is told by its name: one timer, and no
@@ -404,7 +433,7 @@
 			@"%@: a link throw event has no outgoing flow, and a link catch event no incoming one",
 			node.elementId]];
 	}
-	if (event.trigger == WFEventTriggerConditional && event.condition == nil) {
+	if ([event wf_part:WFEventTriggerConditional] != nil && [event wf_part:WFEventTriggerConditional].condition == nil) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a conditional event needs its condition", node.elementId]];
 	}
@@ -416,6 +445,12 @@
 	    && [(WFTask *)node kind] != WFTaskKindBusinessRule) {
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: only service, send and business rule tasks run a delegate", node.elementId]];
+	}
+	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindSend
+	    && [[(WFTask *)node actionKey] length] == 0 && [(WFTask *)node delegate] == nil
+	    && [(WFTask *)node messageName] == nil) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a send task needs a message, an external task's topic or a delegate", node.elementId]];
 	}
 	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindBusinessRule
 	    && [[(WFTask *)node decisionRef] length] == 0 && [(WFTask *)node decisionRefExpression] == nil
@@ -576,8 +611,9 @@
 		return YES;
 	}
 
-	if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node trigger] == WFEventTriggerCompensation) {
-		NSString *target = [(WFEvent *)node activityRef];
+	if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node wf_part:WFEventTriggerCompensation] != nil
+	    && [(WFEvent *)node kind] != WFEventKindBoundary) {
+		NSString *target = [[(WFEvent *)node wf_part:WFEventTriggerCompensation] activityRef];
 		if (target != nil && [_nodes objectForKey:target] == nil
 		    /* an event subprocess's may name its parent's: validateSubProcess: */
 		    && !_eventSubProcess) {

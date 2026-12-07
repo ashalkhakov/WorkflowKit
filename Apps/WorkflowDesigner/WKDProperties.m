@@ -1407,6 +1407,12 @@ WKDSetFlagConstraint(NSXMLDocument *document, NSXMLElement *field, NSString *nam
 		[sections addObject:[WKDSection sectionTitled:@"Form" properties:[[@[ [self modelFormIn:editor] ] arrayByAddingObjectsFromArray:[self form]]
 			arrayByAddingObject:[self formFields]]]];
 	} else if ([type isEqualToString:@"serviceTask"] || [type isEqualToString:@"sendTask"]) {
+		/* A send task sends its message as it completes: at once without
+		 * an implementation. */
+		if ([type isEqualToString:@"sendTask"]) {
+			[sections addObject:[WKDSection sectionTitled:@"Message" properties:@[
+				[WKDProperty labelled:@"Message" in:nil reference:@"messageRef" to:@"message" key:@"name"] ]]];
+		}
 		[sections addObject:[WKDSection sectionTitled:@"Implementation" properties:[[self implementation] arrayByAddingObject:[self fieldsInExtensions:YES]]]];
 	} else if ([type isEqualToString:@"businessRuleTask"]) {
 		[sections addObject:[WKDSection sectionTitled:@"Decision" properties:[self businessRule]]];

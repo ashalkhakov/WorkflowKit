@@ -481,6 +481,22 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	return [self decisionForRecord:record error:error];
 }
 
+- (WFProcessDefinition *)definitionForKey:(NSString *)key
+                             inDeployment:(NSString *)deploymentId
+                                    error:(NSError **)error
+{
+	for (WFDefinitionRecord *record in [_store definitionRecordsInDeployment:deploymentId]) {
+		if ([record.key isEqualToString:key]) {
+			return [self definitionForRecord:record error:error];
+		}
+	}
+	if (error != NULL) {
+		*error = WFRepositoryError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+			@"process %@ is not in deployment %@", key, deploymentId]);
+	}
+	return nil;
+}
+
 - (WFDecisionDefinition *)decisionForKey:(NSString *)key
                              inDeployment:(NSString *)deploymentId
                                     error:(NSError **)error

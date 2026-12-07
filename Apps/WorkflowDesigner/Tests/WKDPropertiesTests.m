@@ -403,6 +403,25 @@
 	XCTAssertNil(WKDAttribute([editor elementWithId:receive], @"instantiate"));
 }
 
+/* A send task's message, which it sends as it completes: with no
+ * implementation the engine takes it as it is. */
+- (void)testASendTasksMessage
+{
+	WKDEditor *editor = [self editorOf:WKDModellerFile];
+	NSString *send = [editor insertNodeOfType:@"sendTask" eventDefinition:nil at:NSMakePoint(1000, 300) error:NULL];
+	XCTAssertNotNil(send);
+	[self set:@"Message" of:send to:@"order" in:editor];
+	XCTAssertEqualObjects([self get:@"Message" of:send in:editor], @"order");
+	NSString *ref = WKDAttribute([editor elementWithId:send], @"messageRef");
+	XCTAssertNotNil(ref);
+	BOOL named = NO;
+	for (NSXMLElement *message in WKDChildren([editor.document rootElement], WKDBpmnNamespace, @"message")) {
+		named = named || ([WKDAttribute(message, @"id") isEqualToString:ref]
+		                  && [WKDAttribute(message, @"name") isEqualToString:@"order"]);
+	}
+	XCTAssertTrue(named);
+}
+
 - (void)testTheProcessItself
 {
 	WKDEditor *editor = [self editorOf:WKDUndrawnFile];

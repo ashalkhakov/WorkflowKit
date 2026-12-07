@@ -5,6 +5,7 @@
 #import "WFHistoryRecorder.h"
 #import "WFConditionWatcher.h"
 #import "WFJobScheduler.h"
+#import "WFMessageCorrelation.h"
 
 @class WFProcessEngine;
 @class WFCaseRuntime;
@@ -47,6 +48,8 @@
 @property (nonatomic, readonly, strong) WFHistoryRecorder *history;
 /* Watches the variables conditional events see. */
 @property (nonatomic, readonly, strong) WFConditionWatcher *conditions;
+/* Finds who a message reaches, delivers and sends it. */
+@property (nonatomic, readonly, strong) WFMessageCorrelation *messages;
 /* Makes and runs the command's jobs. */
 @property (nonatomic, readonly, strong) WFJobScheduler *jobs;
 /* Runs the command's cases. */

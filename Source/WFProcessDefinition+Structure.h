@@ -70,4 +70,21 @@
 /* An embedded subprocess's compensation event subprocess; nil for any
  * other node, or one without. */
 - (WFSubProcess *)wf_compensationEventSubProcess;
+/* The messages it sends: a message throw or end event's (each message
+ * part's, for a multiple one), a send task's. */
+- (NSArray<NSString *> *)wf_messagesSent;
+/* The messages it waits for: a message start, catch or boundary event's
+ * (each message part's), a receive task's. */
+- (NSArray<NSString *> *)wf_messagesReceived;
+@end
+
+@interface WFEvent (WFStructure)
+/* The event itself when it has the trigger; for a multiple event, its part
+ * that has it; else nil. */
+- (WFEvent *)wf_part:(WFEventTrigger)trigger;
+/* What decides how the path goes on at a throw or end event: its trigger;
+ * for a multiple one, the trigger of its escalation, compensation, error,
+ * terminate or cancel part, or WFEventTriggerMultiple when it has none
+ * (its message and signal parts are thrown first). */
+- (WFEventTrigger)wf_actingTrigger;
 @end

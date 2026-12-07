@@ -187,6 +187,7 @@ WFCommandError(WFErrorCode code, NSString *message)
 		_history = [[WFHistoryRecorder alloc] initWithCommand:self];
 		_conditions = [[WFConditionWatcher alloc] initWithCommand:self];
 		_jobs = [[WFJobScheduler alloc] initWithCommand:self];
+		_messages = [[WFMessageCorrelation alloc] initWithCommand:self];
 		_cases = [[WFCaseRuntime alloc] initWithCommand:self];
 		_compensation = [[WFCompensation alloc] initWithCommand:self];
 	}
@@ -716,7 +717,8 @@ WFGone(NSManagedObject *object)
 	}
 	for (WFEvent *part in event.trigger == WFEventTriggerMultiple ? event.parts : @[ event ]) {
 		if (part.trigger == WFEventTriggerMessage) {
-			[self throwMessage:part payload:inputs ?: [self visibleVariables:execution] execution:execution];
+			[_messages send:part.messageName from:part payload:inputs ?: [self visibleVariables:execution]
+			      execution:execution];
 		} else if (part.trigger == WFEventTriggerSignal) {
 			[self broadcastSignal:part.signalName variables:inputs processInstanceId:nil
 			              tenants:[self tenantsReachedFrom:execution]];
@@ -752,16 +754,6 @@ WFGone(NSManagedObject *object)
 }
 
 #pragma mark - Events
-
-- (void)throwMessage:(WFEvent *)event payload:(NSDictionary *)variables execution:(WFExecutionEntity *)execution
-{
-	NSString *name = event.messageName;
-	NSString *processInstanceId = execution.processInstanceId;
-	WFProcessEngine *engine = self.engine;
-	[self afterCommit:^{
-		[engine wf_messageThrown:name variables:variables processInstanceId:processInstanceId];
-	}];
-}
 
 #pragma mark - Delegates and listeners
 
@@ -1111,7 +1103,8 @@ WFGone(NSManagedObject *object)
 {
 	NSString *instance = execution.activityInstanceId;
 	WFExecutionEntity *level = execution;
-	[[WFThrownEvent throwing:WFEventTriggerEscalation code:event.escalationCode command:self] propagateFrom:execution];
+	[[WFThrownEvent throwing:WFEventTriggerEscalation code:[event wf_part:WFEventTriggerEscalation].escalationCode
+	                  command:self] propagateFrom:execution];
 	/* A non-interrupting catch in this scope may have moved the throwing
 	 * path into a concurrent child; an interrupting one removed it. */
 	WFExecutionEntity *thrower = nil;
@@ -2171,6 +2164,15 @@ WFGone(NSManagedObject *object)
 	WFFlowNode *node = [self node:execution.activityId of:execution];
 	if (node == nil) {
 		return;
+	}
+	/* A send task sends its message as its work is done. */
+	if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node kind] == WFTaskKindSend
+	    && [(WFTask *)node messageName] != nil) {
+		[_messages send:[(WFTask *)node messageName] from:node payload:[self visibleVariables:execution]
+		      execution:execution];
+		if ([self failed]) {
+			return;
+		}
 	}
 	if ([self isActivityScope:execution node:node]) {
 		WFExecutionEntity *host = execution.parent;

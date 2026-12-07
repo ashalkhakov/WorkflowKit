@@ -48,6 +48,7 @@
 - (void)setDecisionRefTenantIdExpression:(WFFeelExpression *)expression;
 - (void)setResultVariable:(NSString *)resultVariable;
 - (void)setMapDecisionResult:(WFDecisionResultMapping)mapping;
+- (void)setSentMessage:(NSString *)messageName;
 - (void)setAssigneeExpression:(WFFeelExpression *)expression;
 - (void)setCandidateUsers:(WFFeelExpression *)expression;
 - (void)setCandidateGroups:(WFFeelExpression *)expression;
@@ -107,6 +108,8 @@
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterUsers;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *candidateStarterGroups;
 @property (nonatomic, readwrite, copy) NSArray<WFListener *> *executionListeners;
+@property (nonatomic, readwrite, copy) NSArray<WFMessageFlow *> *messageFlows;
+@property (nonatomic, readwrite, copy) NSArray<WFCorrelationProperty *> *correlationProperties;
 /* Node id to @[node, scope definition], for the whole tree. */
 @property (nonatomic, strong) NSDictionary *nodeIndex;
 - (instancetype)initWithProcessId:(NSString *)processId
@@ -186,7 +189,32 @@
 	copy.candidateStarterUsers = self.candidateStarterUsers;
 	copy.candidateStarterGroups = self.candidateStarterGroups;
 	copy.executionListeners = self.executionListeners;
+	copy.messageFlows = self.messageFlows;
+	copy.correlationProperties = self.correlationProperties;
 	return copy;
+}
+
+- (NSArray<WFMessageFlow *> *)messageFlowsFrom:(NSString *)elementId
+{
+	NSMutableArray *flows = [NSMutableArray array];
+	for (WFMessageFlow *flow in self.messageFlows) {
+		if ([flow.sourceId isEqualToString:elementId]) {
+			[flows addObject:flow];
+		}
+	}
+	return flows;
+}
+
+- (NSDictionary<NSString *, id> *)correlationKeysOfMessage:(NSString *)messageName payload:(NSDictionary *)payload
+{
+	NSMutableDictionary *keys = [NSMutableDictionary dictionary];
+	for (WFCorrelationProperty *property in self.correlationProperties) {
+		id value = [property valueOfMessage:messageName payload:payload];
+		if (value != nil) {
+			[keys setObject:value forKey:property.name];
+		}
+	}
+	return keys;
 }
 
 - (BOOL)isStartableBy:(WFIdentity *)identity
@@ -293,6 +321,8 @@
 @property (nonatomic, copy) NSArray<NSString *> *starterUsers;
 @property (nonatomic, copy) NSArray<NSString *> *starterGroups;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *processListeners;
+@property (nonatomic, strong) NSMutableArray<WFMessageFlow *> *outgoingMessageFlows;
+@property (nonatomic, strong) NSMutableArray<WFCorrelationProperty *> *conversationProperties;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, WFFlowNode *> *nodes;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, WFSequenceFlow *> *flows;
 @property (nonatomic, strong) NSMutableArray<NSString *> *flowOrder;
@@ -578,6 +608,18 @@
 - (instancetype)addSendTask:(NSString *)elementId action:(NSString *)topic
 {
 	return [self addTask:elementId kind:WFTaskKindSend actionKey:topic];
+}
+
+- (instancetype)setMessage:(NSString *)messageName forSendTask:(NSString *)elementId
+{
+	WFTask *task = (WFTask *)[self.nodes objectForKey:elementId];
+	if (![task isKindOfClass:[WFTask class]] || task.kind != WFTaskKindSend) {
+		[self noteError:[NSError errorWithDomain:WFErrorDomain code:WFErrorInvalidDefinition
+			userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@ is not a send task", elementId] }]];
+		return self;
+	}
+	[task setSentMessage:messageName];
+	return self;
 }
 
 - (instancetype)addBusinessRuleTask:(NSString *)elementId action:(NSString *)topic
@@ -1293,6 +1335,24 @@
 	return self;
 }
 
+- (instancetype)addMessageFlow:(WFMessageFlow *)flow
+{
+	if (self.outgoingMessageFlows == nil) {
+		self.outgoingMessageFlows = [NSMutableArray array];
+	}
+	[self.outgoingMessageFlows addObject:flow];
+	return self;
+}
+
+- (instancetype)addCorrelationProperty:(WFCorrelationProperty *)property
+{
+	if (self.conversationProperties == nil) {
+		self.conversationProperties = [NSMutableArray array];
+	}
+	[self.conversationProperties addObject:property];
+	return self;
+}
+
 - (instancetype)setProcessVersionTag:(NSString *)versionTag
 {
 	self.tagOfProcess = versionTag;
@@ -1488,6 +1548,8 @@
 	definition.defaultTaskPriority = self.processTaskPriority;
 	definition.historyTimeToLive = self.processTimeToLive;
 	definition.versionTag = self.tagOfProcess;
+	definition.messageFlows = self.outgoingMessageFlows ?: @[];
+	definition.correlationProperties = self.conversationProperties ?: @[];
 	definition.dataObjects = self.scopeDataObjects ?: @[];
 	definition.adHoc = self.adHoc;
 	definition.candidateStarterUsers = self.starterUsers ?: @[];

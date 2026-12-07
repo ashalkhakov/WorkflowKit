@@ -318,7 +318,8 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 /* The topic a service, send or business rule task's external task has,
  * and the action a script task runs. */
 @property (nonatomic, readonly, copy) NSString *actionKey;
-/* The message a receive task waits for: the actionKey it was made with. */
+/* The message a receive task waits for (the actionKey it was made with),
+ * or a send task sends. */
 @property (nonatomic, readonly, copy) NSString *messageName;
 /* instantiate="true": the receive task, with no incoming flow, is where
  * its process starts, in place of a start event. Its message starts an
@@ -539,3 +540,48 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
                       defaultFlow:(BOOL)defaultFlow NS_DESIGNATED_INITIALIZER;
 
 @end
+
+/*
+ * A message flow of a collaboration from an element of the process (a
+ * message throw or end event, or a send task) to another process of the
+ * same file: as the element sends its message, the engine correlates it
+ * to the target in the same command. The target is a message catch,
+ * boundary or start event or a receive task, or, for a pool, the
+ * process's message start.
+ */
+@interface WFMessageFlow : NSObject
+@property (nonatomic, readonly, copy) NSString *flowId;
+@property (nonatomic, readonly, copy) NSString *sourceId;
+@property (nonatomic, readonly, copy) NSString *targetProcessKey;
+/* nil: the target process's pool. */
+@property (nonatomic, readonly, copy) NSString *targetId;
+/* The flow's messageRef; nil, the message its source sends. */
+@property (nonatomic, readonly, copy) NSString *messageName;
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithId:(NSString *)flowId
+                    source:(NSString *)sourceId
+             targetProcess:(NSString *)targetProcessKey
+                    target:(NSString *)targetId
+                   message:(NSString *)messageName NS_DESIGNATED_INITIALIZER;
+@end
+
+/*
+ * A correlation property of the conversations a process takes part in,
+ * and how each message gives it: its correlationPropertyRetrievalExpression's
+ * messagePath, evaluated over what the message carries. In an instance
+ * the property is the root variable of its name, set the first time the
+ * instance sends or receives a message that gives it; a message reaches
+ * an instance whose variables are what the message gives.
+ */
+@interface WFCorrelationProperty : NSObject
+@property (nonatomic, readonly, copy) NSString *name;
+/* By message name. */
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, WFFeelExpression *> *retrievals;
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithName:(NSString *)name
+                  retrievals:(NSDictionary<NSString *, WFFeelExpression *> *)retrievals NS_DESIGNATED_INITIALIZER;
+/* What the message gives the property: nil when the message has no
+ * retrieval for it, or it evaluates to null. */
+- (id)valueOfMessage:(NSString *)messageName payload:(NSDictionary *)payload;
+@end
+

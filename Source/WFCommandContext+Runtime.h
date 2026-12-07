@@ -105,8 +105,6 @@
 /* The variables the node sees from the execution: its own parameters'
  * scope, then the execution's. */
 - (NSDictionary *)variablesOf:(WFFlowNode *)node seenFrom:(WFExecutionEntity *)execution;
-/* The message goes to the engine's delegate once the command commits. */
-- (void)throwMessage:(WFEvent *)event payload:(NSDictionary *)variables execution:(WFExecutionEntity *)execution;
 
 /* Everything in the subtree is about to be removed by an interruption:
  * its activity instances canceled, its tasks, incidents and jobs gone. */

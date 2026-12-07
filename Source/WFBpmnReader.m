@@ -1,4 +1,5 @@
 #import "WFBpmn+Internal.h"
+#import "WFProcessDefinition+Structure.h"
 
 static NSString * const WFXPathLanguage = @"http://www.w3.org/1999/XPath";
 
@@ -220,6 +221,8 @@ WFIgnoredElements(void)
 	NSMutableDictionary *signals = [NSMutableDictionary dictionary];
 	NSMutableDictionary *escalations = [NSMutableDictionary dictionary];
 	NSMutableArray *processes = [NSMutableArray array];
+	NSMutableArray *collaborations = [NSMutableArray array];
+	NSMutableDictionary *properties = [NSMutableDictionary dictionary];
 	for (NSXMLElement *element in [self children:root of:WFBpmnNamespace]) {
 		NSString *name = [element localName];
 		NSString *elementId = [self attr:@"id" of:element];
@@ -239,7 +242,12 @@ WFIgnoredElements(void)
 		} else if ([name isEqualToString:@"process"]
 		           && [[self attr:@"isExecutable" of:element] isEqualToString:@"true"]) {
 			[processes addObject:element];
+		} else if ([name isEqualToString:@"collaboration"]) {
+			[collaborations addObject:element];
+		} else if ([name isEqualToString:@"correlationProperty"] && elementId != nil) {
+			[properties setObject:element forKey:elementId];
 		}
+		/* Choreographies are accepted and not run. */
 	}
 	context.messages = messages;
 	context.errors = errors;
@@ -272,6 +280,10 @@ WFIgnoredElements(void)
 		[problems addObject:WFBpmnError(@"no executable process (isExecutable=\"true\")")];
 		return @[];
 	}
+	NSDictionary *messageFlows = nil;
+	NSDictionary *conversations = nil;
+	[self readCollaborations:collaborations processes:processes properties:properties
+	            messageFlows:&messageFlows conversations:&conversations context:context];
 	NSMutableArray *definitions = [NSMutableArray array];
 	for (NSXMLElement *process in processes) {
 		NSString *processId = [self attr:@"id" of:process];
@@ -321,15 +333,225 @@ WFIgnoredElements(void)
 		[builder setProcessVersionTag:[self attr:@"versionTag" namespace:WFCamundaNamespace of:process]];
 		[self readScope:process into:builder context:context];
 		[self readListenersOf:process id:processId into:builder context:context];
+		for (WFMessageFlow *flow in [messageFlows objectForKey:processId]) {
+			[builder addMessageFlow:flow];
+		}
+		for (WFCorrelationProperty *property in [conversations objectForKey:processId]) {
+			[builder addCorrelationProperty:property];
+		}
 		WFProcessDefinition *definition = [builder buildCollecting:problems unread:context.unread];
 		if (definition != nil) {
 			[definitions addObject:definition];
 		}
 	}
+	[self checkMessageFlowsOf:definitions context:context];
 	for (NSUInteger i = before; i < [problems count]; i++) {
 		[problems replaceObjectAtIndex:i withObject:WFErrorNamingElement([problems objectAtIndex:i])];
 	}
 	return definitions;
+}
+
+#pragma mark - Collaborations
+
+/* The ids of the element and of everything in it. */
++ (void)collectIdsIn:(NSXMLElement *)element into:(NSMutableSet<NSString *> *)ids
+{
+	for (NSXMLElement *child in [self children:element of:WFBpmnNamespace]) {
+		NSString *childId = [self attr:@"id" of:child];
+		if (childId != nil) {
+			[ids addObject:childId];
+		}
+		[self collectIdsIn:child into:ids];
+	}
+}
+
+/* The correlationKeys anywhere in the collaboration: in it, and in its
+ * conversations. */
++ (void)collectKeysIn:(NSXMLElement *)element into:(NSMutableOrderedSet<NSString *> *)propertyIds
+{
+	for (NSXMLElement *child in [self children:element of:WFBpmnNamespace]) {
+		if ([[child localName] isEqualToString:@"correlationKey"]) {
+			for (NSXMLElement *ref in [self children:child of:WFBpmnNamespace]) {
+				if ([[ref localName] isEqualToString:@"correlationPropertyRef"]) {
+					[propertyIds addObject:[self trimmed:[ref stringValue]]];
+				}
+			}
+		} else {
+			[self collectKeysIn:child into:propertyIds];
+		}
+	}
+}
+
+/* A correlationProperty and its retrieval expressions, by message. */
++ (WFCorrelationProperty *)correlationProperty:(NSXMLElement *)element context:(WFBpmnReadContext *)context
+{
+	NSString *propertyId = [self attr:@"id" of:element];
+	NSMutableDictionary *retrievals = [NSMutableDictionary dictionary];
+	for (NSXMLElement *retrieval in [self children:element of:WFBpmnNamespace]) {
+		if (![[retrieval localName] isEqualToString:@"correlationPropertyRetrievalExpression"]) {
+			continue;
+		}
+		NSString *messageRef = [self attr:@"messageRef" of:retrieval];
+		NSXMLElement *path = [self child:retrieval named:@"messagePath"];
+		if (messageRef == nil || [[self trimmed:[path stringValue]] length] == 0) {
+			[self fail:context error:WFBpmnError(
+				@"%@: a correlation property's retrieval expression needs a messageRef and a messagePath", propertyId)];
+			continue;
+		}
+		WFFeelExpression *expression = [self expressionFrom:[path stringValue]
+		                                           language:[self attr:@"language" of:path]
+		                                               what:[NSString stringWithFormat:@"%@: messagePath", propertyId]
+		                                            context:context];
+		if (expression != nil) {
+			[retrievals setObject:expression forKey:[context.messages objectForKey:messageRef] ?: messageRef];
+		}
+	}
+	return [[WFCorrelationProperty alloc] initWithName:[self attr:@"name" of:element] ?: propertyId
+	                                        retrievals:retrievals];
+}
+
+/*
+ * What the collaborations say of the executable processes: the message
+ * flows from each one's elements to another's element or pool, and the
+ * correlation properties of the conversations each takes part in. A flow
+ * from a pool, or to one that is not an executable process of the file,
+ * is not the engine's: the delegate hears of what is sent along it.
+ */
++ (void)readCollaborations:(NSArray<NSXMLElement *> *)collaborations
+                 processes:(NSArray<NSXMLElement *> *)processes
+                properties:(NSDictionary<NSString *, NSXMLElement *> *)properties
+              messageFlows:(NSDictionary **)messageFlows
+             conversations:(NSDictionary **)conversations
+                   context:(WFBpmnReadContext *)context
+{
+	NSMutableDictionary *flowsByProcess = [NSMutableDictionary dictionary];
+	NSMutableDictionary *propertiesByProcess = [NSMutableDictionary dictionary];
+	*messageFlows = flowsByProcess;
+	*conversations = propertiesByProcess;
+	if ([collaborations count] == 0) {
+		return;
+	}
+	NSMutableDictionary *processOfElement = [NSMutableDictionary dictionary];
+	for (NSXMLElement *process in processes) {
+		NSString *processId = [self attr:@"id" of:process];
+		NSMutableSet *ids = [NSMutableSet set];
+		[self collectIdsIn:process into:ids];
+		for (NSString *elementId in ids) {
+			if (processId != nil) {
+				[processOfElement setObject:processId forKey:elementId];
+			}
+		}
+	}
+	NSMutableSet *processIds = [NSMutableSet set];
+	for (NSXMLElement *process in processes) {
+		NSString *processId = [self attr:@"id" of:process];
+		if (processId != nil) {
+			[processIds addObject:processId];
+		}
+	}
+	for (NSXMLElement *collaboration in collaborations) {
+		NSMutableDictionary *pools = [NSMutableDictionary dictionary];
+		for (NSXMLElement *child in [self children:collaboration of:WFBpmnNamespace]) {
+			NSString *processRef = [self attr:@"processRef" of:child];
+			NSString *childId = [self attr:@"id" of:child];
+			if ([[child localName] isEqualToString:@"participant"] && childId != nil
+			    && processRef != nil && [processIds containsObject:processRef]) {
+				[pools setObject:processRef forKey:childId];
+			}
+		}
+		for (NSXMLElement *child in [self children:collaboration of:WFBpmnNamespace]) {
+			if (![[child localName] isEqualToString:@"messageFlow"]) {
+				continue;
+			}
+			NSString *flowId = [self attr:@"id" of:child];
+			NSString *sourceRef = [self attr:@"sourceRef" of:child];
+			NSString *targetRef = [self attr:@"targetRef" of:child];
+			NSString *sourceProcess = sourceRef != nil ? [processOfElement objectForKey:sourceRef] : nil;
+			NSString *targetProcess = targetRef != nil
+				? [processOfElement objectForKey:targetRef] ?: [pools objectForKey:targetRef] : nil;
+			if (sourceProcess == nil || targetProcess == nil) {
+				continue;
+			}
+			if ([sourceProcess isEqualToString:targetProcess]) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a message flow goes between pools, not within one process", flowId ?: sourceRef)];
+				continue;
+			}
+			NSString *messageRef = [self attr:@"messageRef" of:child];
+			WFMessageFlow *flow = [[WFMessageFlow alloc]
+				initWithId:flowId ?: [NSString stringWithFormat:@"%@->%@", sourceRef, targetRef]
+				    source:sourceRef
+			     targetProcess:targetProcess
+				    target:[processOfElement objectForKey:targetRef] != nil ? targetRef : nil
+				   message:messageRef != nil ? [context.messages objectForKey:messageRef] ?: messageRef : nil];
+			NSMutableArray *flows = [flowsByProcess objectForKey:sourceProcess];
+			if (flows == nil) {
+				flows = [NSMutableArray array];
+				[flowsByProcess setObject:flows forKey:sourceProcess];
+			}
+			[flows addObject:flow];
+		}
+		NSMutableOrderedSet *propertyIds = [NSMutableOrderedSet orderedSet];
+		[self collectKeysIn:collaboration into:propertyIds];
+		NSMutableArray *keys = [NSMutableArray array];
+		for (NSString *propertyId in propertyIds) {
+			NSXMLElement *element = [properties objectForKey:propertyId];
+			if (element == nil) {
+				[self fail:context error:WFBpmnError(
+					@"%@: a correlation key names correlation property %@, which is not in the file",
+					[self attr:@"id" of:collaboration] ?: @"collaboration", propertyId)];
+				continue;
+			}
+			[keys addObject:[self correlationProperty:element context:context]];
+		}
+		for (NSString *processId in [NSSet setWithArray:[pools allValues]]) {
+			NSMutableArray *list = [propertiesByProcess objectForKey:processId];
+			if (list == nil) {
+				list = [NSMutableArray array];
+				[propertiesByProcess setObject:list forKey:processId];
+			}
+			[list addObjectsFromArray:keys];
+		}
+	}
+}
+
+/* A message flow the engine follows goes from what sends a message to
+ * what waits for that message: an element of the target process, or,
+ * for its pool, anything in it. A flow from an element that sends none
+ * is left to the delegate. */
++ (void)checkMessageFlowsOf:(NSArray<WFProcessDefinition *> *)definitions context:(WFBpmnReadContext *)context
+{
+	NSMutableDictionary *byKey = [NSMutableDictionary dictionary];
+	for (WFProcessDefinition *definition in definitions) {
+		[byKey setObject:definition forKey:definition.processId];
+	}
+	for (WFProcessDefinition *definition in definitions) {
+		for (WFMessageFlow *flow in definition.messageFlows) {
+			WFProcessDefinition *target = [byKey objectForKey:flow.targetProcessKey];
+			NSArray *sent = [[definition flowNodeWithId:flow.sourceId] wf_messagesSent];
+			if (target == nil || [sent count] == 0) {
+				continue;
+			}
+			if (flow.messageName != nil && ![sent containsObject:flow.messageName]) {
+				[self fail:context error:WFBpmnError(@"%@: a message flow carries %@, which %@ does not send",
+					flow.flowId, flow.messageName, flow.sourceId)];
+				continue;
+			}
+			NSMutableSet *received = [NSMutableSet set];
+			NSArray *nodes = flow.targetId != nil
+				? ([target flowNodeWithId:flow.targetId] != nil ? @[ [target flowNodeWithId:flow.targetId] ] : @[])
+				: [target wf_allFlowNodes];
+			for (WFFlowNode *node in nodes) {
+				[received addObjectsFromArray:[node wf_messagesReceived]];
+			}
+			for (NSString *message in flow.messageName != nil ? @[ flow.messageName ] : sent) {
+				if (![received containsObject:message]) {
+					[self fail:context error:WFBpmnError(@"%@: a message flow takes %@ to %@, which does not wait for it",
+						flow.flowId, message, flow.targetId ?: flow.targetProcessKey)];
+				}
+			}
+		}
+	}
 }
 
 + (void)fail:(WFBpmnReadContext *)context error:(NSError *)error
@@ -961,14 +1183,25 @@ WFIsExpressionText(NSString *text)
 {
 	BOOL catching = [name isEqualToString:@"intermediateCatchEvent"] || [name isEqualToString:@"boundaryEvent"]
 		|| [name isEqualToString:@"startEvent"];
-	NSArray *allowed = catching ? @[ @"messageEventDefinition", @"signalEventDefinition", @"timerEventDefinition" ]
-		: @[ @"messageEventDefinition", @"signalEventDefinition" ];
+	BOOL ending = [name isEqualToString:@"endEvent"];
+	NSArray *allowed = catching
+		? @[ @"messageEventDefinition", @"signalEventDefinition", @"timerEventDefinition",
+		     @"conditionalEventDefinition" ]
+		: ending
+		? @[ @"messageEventDefinition", @"signalEventDefinition", @"escalationEventDefinition",
+		     @"compensateEventDefinition", @"errorEventDefinition", @"terminateEventDefinition",
+		     @"cancelEventDefinition" ]
+		: @[ @"messageEventDefinition", @"signalEventDefinition", @"escalationEventDefinition",
+		     @"compensateEventDefinition" ];
 	NSArray *definitions = [self eventDefinitionsOf:element];
 	NSMutableArray *partIds = [NSMutableArray array];
 	for (NSUInteger i = 0; i < [definitions count]; i++) {
 		if (![allowed containsObject:[[definitions objectAtIndex:i] localName]]) {
-			[self fail:context error:WFBpmnError(@"%@: a multiple event %@ messages, signals%@, not %@", elementId,
-				catching ? @"catches" : @"throws", catching ? @" and timers" : @"",
+			[self fail:context error:WFBpmnError(@"%@: a multiple %@ event %@, not %@", elementId,
+				catching ? @"catching" : ending ? @"end" : @"throw",
+				catching ? @"catches messages, signals, timers and conditions"
+				: ending ? @"throws messages, signals, an escalation or compensation, or an error, terminate or cancel"
+				: @"throws messages, signals, an escalation or compensation",
 				[[definitions objectAtIndex:i] localName])];
 			return NO;
 		}
@@ -1121,6 +1354,17 @@ WFIsExpressionText(NSString *text)
 		return nil;
 	}
 	return [context.messages objectForKey:ref] ?: ref;
+}
+
+/* A send task's messageRef, the message it sends as it completes. */
++ (void)readSentMessageOf:(NSXMLElement *)element
+                       id:(NSString *)elementId
+                     into:(WFDefinitionBuilder *)builder
+                  context:(WFBpmnReadContext *)context
+{
+	if ([self attr:@"messageRef" of:element] != nil) {
+		[builder setMessage:[self messageNameOf:element id:elementId context:context] forSendTask:elementId];
+	}
 }
 
 /* A business rule task that evaluates a decision: camunda:decisionRef,
@@ -1658,6 +1902,7 @@ WFIsExpressionText(NSString *text)
 			: [name isEqualToString:@"sendTask"] ? WFTaskKindSend : WFTaskKindBusinessRule;
 		if (kind == WFTaskKindSend) {
 			[builder addSendTask:elementId action:nil];
+			[self readSentMessageOf:element id:elementId into:builder context:context];
 		} else if (kind == WFTaskKindBusinessRule) {
 			[builder addBusinessRuleTask:elementId action:nil];
 		} else {
@@ -1677,18 +1922,23 @@ WFIsExpressionText(NSString *text)
 	} else if ([name isEqualToString:@"businessRuleTask"]
 	           && [self attr:@"decisionRef" namespace:WFCamundaNamespace of:element] != nil) {
 		return [self readDecisionTask:element id:elementId into:builder context:context];
+	} else if ([name isEqualToString:@"sendTask"] && [self attr:@"messageRef" of:element] != nil
+	           && [self attr:@"type" namespace:WFCamundaNamespace of:element] == nil) {
+		[builder addSendTask:elementId action:nil];
+		[self readSentMessageOf:element id:elementId into:builder context:context];
 	} else if ([name isEqualToString:@"sendTask"] || [name isEqualToString:@"businessRuleTask"]) {
 		NSString *type = [self attr:@"type" namespace:WFCamundaNamespace of:element];
 		NSString *topic = [self attr:@"topic" namespace:WFCamundaNamespace of:element];
 		if (![type isEqualToString:@"external"] || topic == nil) {
 			[self fail:context error:WFBpmnError(
 				@"%@: %@ (camunda:type=\"external\" with a camunda:topic)", elementId,
-				[name isEqualToString:@"sendTask"] ? @"send tasks must be external tasks"
+				[name isEqualToString:@"sendTask"] ? @"a send task sends its messageRef, or is an external task"
 					: @"business rule tasks call a decision (camunda:decisionRef) or are external tasks")];
 			return NO;
 		}
 		if ([name isEqualToString:@"sendTask"]) {
 			[builder addSendTask:elementId action:topic];
+			[self readSentMessageOf:element id:elementId into:builder context:context];
 		} else {
 			[builder addBusinessRuleTask:elementId action:topic];
 		}

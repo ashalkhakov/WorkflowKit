@@ -37,7 +37,8 @@ WFTaskError(WFErrorCode code, NSString *message)
 + (instancetype)behaviourOf:(WFTask *)task command:(WFCommandContext *)command
 {
 	Class kind = [WFExternalTaskBehaviour class];
-	if (task.kind == WFTaskKindManual || task.kind == WFTaskKindNone) {
+	if (task.kind == WFTaskKindManual || task.kind == WFTaskKindNone
+	    || (task.kind == WFTaskKindSend && task.actionKey == nil && task.delegate == nil)) {
 		kind = [WFPlainTaskBehaviour class];
 	} else if (task.kind == WFTaskKindReceive) {
 		kind = [WFReceiveTaskBehaviour class];

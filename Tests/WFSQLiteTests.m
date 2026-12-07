@@ -213,6 +213,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFCollaborationSQLiteTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionSQLiteTests : WFSQLiteTestCase
 @end
 

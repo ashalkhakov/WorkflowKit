@@ -653,8 +653,10 @@ WFCaughtCode(NSString *code)
 		           || task.kind == WFTaskKindBusinessRule) {
 			tag = task.kind == WFTaskKindService ? @"bpmn:serviceTask"
 				: task.kind == WFTaskKindSend ? @"bpmn:sendTask" : @"bpmn:businessRuleTask";
-			[attributes addObject:@[ @"camunda:type", @"external" ]];
-			[attributes addObject:@[ @"camunda:topic", task.actionKey ?: @"" ]];
+			if (task.kind != WFTaskKindSend || task.actionKey != nil) {
+				[attributes addObject:@[ @"camunda:type", @"external" ]];
+				[attributes addObject:@[ @"camunda:topic", task.actionKey ?: @"" ]];
+			}
 		} else if (task.kind == WFTaskKindReceive) {
 			tag = @"bpmn:receiveTask";
 			[attributes addObject:@[ @"messageRef",
@@ -671,6 +673,10 @@ WFCaughtCode(NSString *code)
 			 * key, which only our own attribute can say. */
 			tag = @"bpmn:scriptTask";
 			[attributes addObject:@[ @"wf:action", task.actionKey ?: @"" ]];
+		}
+		if (task.kind == WFTaskKindSend && task.messageName != nil) {
+			[attributes addObject:@[ @"messageRef",
+				[self idFor:task.messageName prefix:@"Message_" in:context.messages] ]];
 		}
 	} else if ([node isKindOfClass:[WFGateway class]]) {
 		WFGateway *gateway = (WFGateway *)node;

@@ -414,6 +414,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @interface WFTask ()
 @property (nonatomic, readwrite, getter=isInstantiate) BOOL instantiate;
+@property (nonatomic, copy) NSString *sentMessage;
 @property (nonatomic, readwrite, strong) WFDelegateReference *delegate;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *mutableTaskListeners;
 @property (nonatomic, readwrite, copy) NSString *decisionRef;
@@ -453,7 +454,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 /* A receive task keeps its message where the others keep their topic. */
 - (NSString *)messageName
 {
-	return self.kind == WFTaskKindReceive ? _actionKey : nil;
+	return self.kind == WFTaskKindReceive ? _actionKey : self.kind == WFTaskKindSend ? self.sentMessage : nil;
 }
 
 - (NSString *)actionKey
@@ -744,6 +745,46 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	case WFListenerEventDelete: return @"delete";
 	}
 	return @"";
+}
+
+@end
+
+@implementation WFMessageFlow
+
+- (instancetype)initWithId:(NSString *)flowId
+                    source:(NSString *)sourceId
+             targetProcess:(NSString *)targetProcessKey
+                    target:(NSString *)targetId
+                   message:(NSString *)messageName
+{
+	if ((self = [super init])) {
+		_flowId = [flowId copy];
+		_sourceId = [sourceId copy];
+		_targetProcessKey = [targetProcessKey copy];
+		_targetId = [targetId copy];
+		_messageName = [messageName copy];
+	}
+	return self;
+}
+
+@end
+
+@implementation WFCorrelationProperty
+
+- (instancetype)initWithName:(NSString *)name retrievals:(NSDictionary *)retrievals
+{
+	if ((self = [super init])) {
+		_name = [name copy];
+		_retrievals = [retrievals copy];
+	}
+	return self;
+}
+
+- (id)valueOfMessage:(NSString *)messageName payload:(NSDictionary *)payload
+{
+	WFFeelExpression *retrieval = messageName != nil ? [_retrievals objectForKey:messageName] : nil;
+	id value = [retrieval valueWithVariables:payload ?: @{}];
+	return value == [NSNull null] ? nil : value;
 }
 
 @end

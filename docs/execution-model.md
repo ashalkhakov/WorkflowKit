@@ -313,10 +313,29 @@ and later compensation and conditional), event name, execution, activity.
 A message is correlated by:
 - its name;
 - the process instance's **business key**;
-- equality on process variables.
+- equality on process variables;
+- its **conversation keys**: the values the message gives the correlation
+  properties of the recipient's collaboration, which the instance keeps as
+  root variables of the properties' names the first time it sends or
+  receives such a message.
 
 It can also start an instance through a message start event. Business key
 plus variables replaces today's separate correlation table.
+
+A message thrown by an event or sent by a send task goes along the
+**message flows** from its element to other processes of the same file,
+in the same command: to the one instance waiting where the flow ends,
+matched by the conversation keys or else the sender's business key, or,
+with none waiting, to a new instance on the target's message start. No
+receiver or more than one fails the command. The engine's delegate hears
+of every message thrown, after commit. `WFMessageCorrelation`, a
+collaborator of the command, does all of this, for the runtime service's
+`correlateMessage:` too.
+
+A **multiple** event's parts are events under its id. Catching, any part
+fires it, or with `parallelMultiple` all of them. Throwing, its message
+and signal parts go first, then the one escalation, compensation, error,
+terminate or cancel part acts as that event alone would.
 
 Timers are jobs. Boundary events subscribe on the host activity's scope
 execution, and interrupting ones cancel that scope.

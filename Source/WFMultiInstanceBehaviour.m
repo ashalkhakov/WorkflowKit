@@ -234,7 +234,7 @@ WFLoopError(NSString *message)
 			[_command broadcastSignal:event.signalName variables:payload processInstanceId:nil
 			                  tenants:[_command tenantsReachedFrom:body]];
 		} else if (event.trigger == WFEventTriggerMessage) {
-			[_command throwMessage:event payload:payload execution:body];
+			[_command.messages send:event.messageName from:event payload:payload execution:body];
 		} else if (event.trigger == WFEventTriggerEscalation) {
 			[[WFThrownEvent throwing:WFEventTriggerEscalation code:event.escalationCode command:_command]
 				propagateFromBody:body of:_node];

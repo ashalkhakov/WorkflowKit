@@ -262,6 +262,7 @@
 		8D64AE1FA0AE9D7D80FD18F7 /* ODataKit.framework in WorkflowKitOData */ = { isa = PBXBuildFile; fileRef = 5E1B4F3E53B317B4D500DC05 /* ODataKit.framework */; };
 		8D76F227E8DC89EF1378EE68 /* WKDDecisionDetailViewController.m in WKUTests */ = { isa = PBXBuildFile; fileRef = 7EB5535B44B46A1C18A451A1 /* WKDDecisionDetailViewController.m */; };
 		8E0B88B8C0EB745A09586093 /* WFTaskQuery.m in WorkflowKit */ = { isa = PBXBuildFile; fileRef = B3B0F8D62D83EA1F357CC5B5 /* WFTaskQuery.m */; };
+		8E757333F5A73997B75168B6 /* WFMessageCorrelation.m in WorkflowKit */ = { isa = PBXBuildFile; fileRef = 66896F9F2D69BA336BF10919 /* WFMessageCorrelation.m */; };
 		8F0130240702CEC3BCAC4019 /* wf-build.m in wf-build */ = { isa = PBXBuildFile; fileRef = 0B6A0037575086DD549B568C /* wf-build.m */; };
 		8F01D1F389FB4DE08CE31809 /* WKDUpdater-Apple.m in WorkflowDesk */ = { isa = PBXBuildFile; fileRef = 3081B8BBADEC42E9ED3A2BC0 /* WKDUpdater-Apple.m */; };
 		8F77ACDE1DE1E89CE71D3631 /* WKDRenderer.m in WKUTests */ = { isa = PBXBuildFile; fileRef = 941E5145442C2C3F38ADCE0B /* WKDRenderer.m */; };
@@ -713,6 +714,7 @@
 		62E9BD3A40B19AF6026DCB71 /* WFDecision.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WFDecision.h; sourceTree = "<group>"; };
 		651237E11CCFB75816EDC998 /* WKDFixtures.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WKDFixtures.h; sourceTree = "<group>"; };
 		661DFFAB93BC806F5D0BDAD9 /* WKDElementModel.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDElementModel.m; sourceTree = "<group>"; };
+		66896F9F2D69BA336BF10919 /* WFMessageCorrelation.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFMessageCorrelation.m; sourceTree = "<group>"; };
 		67B24703A45CD039231852E6 /* WDTracing.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WDTracing.m; sourceTree = "<group>"; };
 		692F1B7765335C1AEFD7CBD7 /* WKDTableModel.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDTableModel.m; sourceTree = "<group>"; };
 		693B6C5E6C9A4660D1ED1172 /* WFFormService.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WFFormService.h; sourceTree = "<group>"; };
@@ -748,6 +750,7 @@
 		7821423212FAC14C6AEB088D /* WKDDecisionListViewController.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDDecisionListViewController.m; sourceTree = "<group>"; };
 		785035B1DEE73DF6B78A16A6 /* WFJobTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFJobTests.inc; sourceTree = "<group>"; };
 		7902A6B9097122605CBF3AFF /* WKUProcessEditorViewController.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKUProcessEditorViewController.m; sourceTree = "<group>"; };
+		792FEEF05CF359F959EEB338 /* WFCollaborationTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFCollaborationTests.inc; sourceTree = "<group>"; };
 		7A48CBB0AB899831D4564419 /* WKDUpdater-GNUstep.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "WKDUpdater-GNUstep.m"; sourceTree = "<group>"; };
 		7A577AA1A65296CA1B70B333 /* WFExternalTaskService.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WFExternalTaskService.h; sourceTree = "<group>"; };
 		7A7D281707DBB6424785521B /* WDEntities.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WDEntities.m; sourceTree = "<group>"; };
@@ -1220,6 +1223,7 @@
 				AE65B7CC7F6769D3281593A8 /* WFBpmnTests.inc */,
 				21FAD5B0AD47341B37FB415E /* WFCallActivityTests.inc */,
 				44E841A4F40D9CD5A9EDDC49 /* WFCaseTests.inc */,
+				792FEEF05CF359F959EEB338 /* WFCollaborationTests.inc */,
 				0FBE0B36CE777D3717DE2714 /* WFCompensationTests.inc */,
 				8934E1B4B99F564C935EC08A /* WFConditionalEventTests.inc */,
 				037E8E57EFFCC24A85AE2990 /* WFDecisionTests.inc */,
@@ -1500,6 +1504,7 @@
 				F0CA6A59569D1AACEF2992D5 /* WFCallActivityBehaviour.m */,
 				1E9F496B3B66C0345DEF918C /* WFCallActivity+Mapping.m */,
 				756C43EBE98E0226C1AF6757 /* WFConditionWatcher.m */,
+				66896F9F2D69BA336BF10919 /* WFMessageCorrelation.m */,
 				4904C26D0DF8874466BEDBE4 /* WFEventBehaviour.m */,
 				08F0013CE3D00BF4E06AEA3B /* WFThrownEvent.m */,
 				D17750603559D834C0E42723 /* WFJobScheduler.m */,
@@ -2252,6 +2257,7 @@
 				840C30D89AB25A6AA42B392B /* WFCallActivityBehaviour.m in WorkflowKit */,
 				7DBD50A1FF14413FF797A17E /* WFCallActivity+Mapping.m in WorkflowKit */,
 				F590F5CB3DEEC2D743A829DE /* WFConditionWatcher.m in WorkflowKit */,
+				8E757333F5A73997B75168B6 /* WFMessageCorrelation.m in WorkflowKit */,
 				599B109CDBAA56B2C04473C1 /* WFEventBehaviour.m in WorkflowKit */,
 				37726A82322101BB10417398 /* WFThrownEvent.m in WorkflowKit */,
 				DECEC687F2880913C2FAE80B /* WFJobScheduler.m in WorkflowKit */,

@@ -213,6 +213,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFCollaborationPostgreSQLTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionPostgreSQLTests : WFPostgreSQLTestCase
 @end
 

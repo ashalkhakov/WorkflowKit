@@ -58,7 +58,7 @@ WKDElementTypes(void)
 			                @"camunda:dueDate", @"camunda:followUpDate", @"camunda:priority", @"camunda:formKey",
 			                @"camunda:formHandlerClass" ],
 			@"serviceTask": delegate,
-			@"sendTask": delegate,
+			@"sendTask": [delegate arrayByAddingObject:@"messageRef"],
 			@"businessRuleTask": [delegate arrayByAddingObjectsFromArray:@[
 				@"camunda:decisionRef", @"camunda:decisionRefBinding", @"camunda:decisionRefVersion",
 				@"camunda:decisionRefVersionTag", @"camunda:decisionRefTenantId", @"camunda:mapDecisionResult" ]],

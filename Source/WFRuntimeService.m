@@ -6,6 +6,7 @@
 #import "WFTaskQuery+Internal.h"
 #import "WFFlowElements.h"
 #import "WFProcessDefinition.h"
+#import "WFProcessDefinition+Structure.h"
 #import "WFServiceValues.h"
 
 static NSError *
@@ -165,8 +166,9 @@ WFServiceError(WFErrorCode code, NSString *message)
 			}
 			WFEvent *event = [definition startEvent];
 			NSError *conditionError = nil;
-			BOOL holds = [event.condition.expression evaluateWithVariables:variables ?: @{}
-			                                                         error:&conditionError];
+			BOOL holds = [[event wf_part:WFEventTriggerConditional].condition.expression
+			                 evaluateWithVariables:variables ?: @{}
+			                                 error:&conditionError];
 			if (conditionError != nil) {
 				if (commandError != NULL) {
 					*commandError = WFServiceError(WFErrorInvalidState, [NSString stringWithFormat:@"%@: %@",
@@ -561,76 +563,6 @@ WFServiceError(WFErrorCode code, NSString *message)
 	} error:error];
 }
 
-/* Recipients of a message: waiting subscriptions, and start subscriptions
- * unless the caller named a running instance by id or variables. */
-- (NSArray *)recipientsOf:(NSString *)messageName
-              businessKey:(NSString *)businessKey
-          correlationKeys:(NSDictionary *)correlationKeys
-        processInstanceId:(NSString *)processInstanceId
-                  tenants:(NSArray *)tenants
-                  command:(WFCommandContext *)command
-{
-	NSMutableArray *recipients = [NSMutableArray array];
-	NSPredicate *named = [NSPredicate predicateWithFormat:@"eventType == %@ AND eventName == %@",
-		WFEventTypeMessage, messageName];
-	NSPredicate *tenant = WFTenantPredicate(@"tenantId", tenants);
-	NSArray *subscriptions = [command fetch:@"WFEventSubscription"
-	                              predicate:tenant != nil
-	                                  ? [NSCompoundPredicate andPredicateWithSubpredicates:@[ named, tenant ]] : named
-	                                   sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"createdAt"
-	                                                                           ascending:YES] ]
-	                                  limit:0];
-	for (WFEventSubscriptionEntity *subscription in subscriptions) {
-		if (subscription.execution == nil) {
-			if (processInstanceId == nil && [correlationKeys count] == 0
-			    && ![command isDefinitionSuspended:subscription.definitionId]) {
-				[recipients addObject:subscription];
-			}
-			continue;
-		}
-		if (subscription.execution.suspended) {
-			/* A suspended instance is passed by. */
-			continue;
-		}
-		WFExecutionEntity *root = [subscription.execution processInstance];
-		if (processInstanceId != nil
-		    && ![root.processInstanceId isEqualToString:processInstanceId]) {
-			continue;
-		}
-		if (businessKey != nil && ![root.businessKey isEqualToString:businessKey]) {
-			continue;
-		}
-		BOOL matches = YES;
-		for (NSString *key in correlationKeys) {
-			id value = [[root localVariableNamed:key] wf_value];
-			if (value == nil || ![value isEqual:[correlationKeys objectForKey:key]]) {
-				matches = NO;
-				break;
-			}
-		}
-		if (matches) {
-			[recipients addObject:subscription];
-		}
-	}
-	/* An instance waiting at its parallel multiple start for the message
-	 * gets it; the start does not start another. */
-	NSMutableSet *waiting = [NSMutableSet set];
-	for (WFEventSubscriptionEntity *subscription in recipients) {
-		NSString *key = [command processWaitingToStartOn:subscription];
-		if (key != nil) {
-			[waiting addObject:key];
-		}
-	}
-	if ([waiting count] > 0) {
-		[recipients filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(WFEventSubscriptionEntity *subscription,
-		                                                                       NSDictionary *bindings) {
-			(void)bindings;
-			return subscription.execution != nil || ![waiting containsObject:subscription.activityId];
-		}]];
-	}
-	return recipients;
-}
-
 - (NSArray<NSString *> *)correlate:(NSString *)messageName
                        businessKey:(NSString *)businessKey
                    correlationKeys:(NSDictionary *)correlationKeys
@@ -646,12 +578,12 @@ WFServiceError(WFErrorCode code, NSString *message)
 	WFProcessEngine *engine = _engine;
 	NSMutableArray *reached = [NSMutableArray array];
 	BOOL ok = [engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
-		NSArray *recipients = [self recipientsOf:messageName
-		                             businessKey:businessKey
-		                         correlationKeys:correlationKeys
-		                       processInstanceId:processInstanceId
-		                                 tenants:tenants
-		                                 command:command];
+		NSArray *recipients = [command.messages recipientsOf:messageName
+		                                         businessKey:businessKey
+		                                     correlationKeys:correlationKeys
+		                                   processInstanceId:processInstanceId
+		                                             tenants:tenants
+		                                             payload:variables];
 		if ([recipients count] == 0 || (exactlyOne && [recipients count] > 1)) {
 			if (commandError != NULL) {
 				*commandError = WFServiceError(WFErrorNoPath,
@@ -661,25 +593,12 @@ WFServiceError(WFErrorCode code, NSString *message)
 			return NO;
 		}
 		for (WFEventSubscriptionEntity *subscription in recipients) {
-			if (subscription.execution != nil) {
-				[reached addObject:subscription.processInstanceId];
-				[command deliverSubscription:subscription variables:variables];
-				continue;
-			}
-			WFProcessDefinition *definition =
-				[engine.repositoryService definitionWithId:subscription.definitionId
-				                                     error:commandError];
-			if (definition == nil) {
+			NSString *instance = [command.messages deliver:messageName to:subscription businessKey:businessKey
+			                                       payload:variables];
+			if (instance == nil) {
 				return NO;
 			}
-			WFExecutionEntity *root = [command startProcessInstance:definition
-			                                            businessKey:businessKey
-			                                              onMessage:messageName
-			                                              variables:variables];
-			if (root == nil) {
-				return NO;
-			}
-			[reached addObject:root.processInstanceId];
+			[reached addObject:instance];
 		}
 		return YES;
 	} error:error];

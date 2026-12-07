@@ -13,7 +13,7 @@ objects carry out.
 |---|---|
 | **Information holder** | Knows and answers facts: the flow elements, a definition, a decision, the public values the services answer (`WFProcessInstance`, `WFJob`, `WFHistoric*`), the Core Data entities. |
 | **Structurer** | Keeps objects in relation and answers questions about the structure: `WFProcessDefinition` (nodes, flows, scopes, reach), the execution tree (`WFExecutionEntity`). |
-| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFDefinitionValidator`, `WFJobScheduler`, `WFConditionWatcher`, `WFCompensation`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
+| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFDefinitionValidator`, `WFJobScheduler`, `WFConditionWatcher`, `WFMessageCorrelation`, `WFCompensation`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
 | **Coordinator** | Hands work to others and keeps them in step without deciding it: `WFCommandContext`, `WFProcessEngine`. |
 | **Controller** | Decides what happens and directs others: the behaviours of the flow nodes (gateways, tasks, call activities, events, subprocesses, multi-instance bodies), a thrown error or escalation, a modification's instructions. |
 | **Interfacer** | Translates at a boundary: the services (the engine's API), `WFStore` (Core Data), `WFODataService` (HTTP), `WFBpmnReader`/`WFBpmnWriter` (XML). |
@@ -34,7 +34,9 @@ objects carry out.
   structure's: a definition is built by `WFDefinitionBuilder` and read by
   `WFBpmnReader`; rows are made and fetched through the command's context.
 - **Jobs** are made and run by `WFJobScheduler`; **conditions** that
-  wait on variables are watched by `WFConditionWatcher`; **compensation**,
+  wait on variables are watched by `WFConditionWatcher`; **messages** are
+  correlated, delivered and sent along message flows by
+  `WFMessageCorrelation`; **compensation**,
   and canceling a transaction, is `WFCompensation`'s.
 - **History** is written only by `WFHistoryRecorder`. Runtime code tells
   it what happened; it decides what the history level keeps.
@@ -76,15 +78,16 @@ objects carry out.
 
 - **Knows:** its Core Data context, the agenda, what to do after commit,
   the definitions it has loaded, the failure; its collaborators `history`,
-  `conditions`, `jobs`, `compensation` and `cases`.
+  `conditions`, `messages`, `jobs`, `compensation` and `cases`.
 - **Decides:** nothing about BPMN that a node's behaviour can decide.
 - **Does:** runs the body and the agenda, then saves or rolls back; makes,
   fetches and removes rows; enters and leaves nodes, handing each to its
   behaviour; offers the runtime operations behaviours use (paths, waits,
   listeners, variables, subscriptions, scopes).
 - **Collaborates with:** `WFProcessEngine`, `WFHistoryRecorder`,
-  `WFJobScheduler`, `WFConditionWatcher`, `WFCompensation`,
-  `WFCaseRuntime`, the node behaviours, `WFStore`, the definitions.
+  `WFJobScheduler`, `WFConditionWatcher`, `WFMessageCorrelation`,
+  `WFCompensation`, `WFCaseRuntime`, the node behaviours, `WFStore`, the
+  definitions.
 
 ### WFHistoryRecorder — service provider
 
@@ -115,6 +118,21 @@ objects carry out.
 - **Does:** evaluates conditions, records variable changes, and triggers
   the conditional events they make true.
 - **Collaborates with:** `WFCommandContext`, the expressions.
+
+### WFMessageCorrelation — service provider
+
+- **Knows:** its command.
+- **Decides:** which subscriptions a message reaches (name, instance,
+  business key, variables, and the values it gives the recipient's
+  conversation keys); which one receiver a message sent along a message
+  flow has, or that it has none or too many.
+- **Does:** delivers a message to a waiting subscription or starts an
+  instance on a start subscription; keeps the values a message gives an
+  instance's correlation properties; sends a thrown message along its
+  sender's message flows and tells the engine's delegate.
+- **Collaborates with:** `WFCommandContext`, `WFRuntimeService` (which
+  asks it to correlate), `WFProcessDefinition` (its message flows and
+  correlation keys), `WFRepositoryService` (the target's version).
 
 ### WFCompensation — service provider
 
@@ -241,7 +259,9 @@ or a cardinality, parallel or sequential) and a standard loop.
 ### WFProcessDefinition — structurer, information holder
 
 - **Knows:** its nodes, flows, flow order, listeners and attributes; a
-  subprocess's inside is a definition of its own.
+  subprocess's inside is a definition of its own; the message flows from
+  its elements and its conversations' correlation properties, and what a
+  message gives those.
 - **Decides:** (`WFStructure`) whether a node is a scope activity, which
   subprocess contains a scope, whether one node can reach another, which
   of a node's incoming flows a path can still take, whether it has a join
@@ -253,11 +273,15 @@ or a cardinality, parallel or sequential) and a standard loop.
 
 `WFFlowNode` and its subclasses `WFEvent`, `WFTask`, `WFGateway`,
 `WFCallActivity`, `WFSubProcess`; `WFSequenceFlow`; `WFMultiInstance`,
-`WFStandardLoop`, `WFParameter`, `WFListener`.
+`WFStandardLoop`, `WFParameter`, `WFListener`; `WFMessageFlow`,
+`WFCorrelationProperty`.
 
 - **Know:** what the BPMN says of them.
-- **Decide:** (`WFStructure`) whether two nodes are of the same kind; a
-  call activity (`WFMapping`) what its inputs and outputs pass.
+- **Decide:** (`WFStructure`) whether two nodes are of the same kind; the
+  messages a node sends and waits for; a multiple event's part of a
+  trigger and the part that decides how its path goes on; a call activity
+  (`WFMapping`) what its inputs and outputs pass; a correlation property
+  what a message gives it.
 
 ### WFDefinitionBuilder — service provider
 

@@ -215,6 +215,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFCollaborationInMemoryTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionInMemoryTests : WFInMemoryTestCase
 @end
 

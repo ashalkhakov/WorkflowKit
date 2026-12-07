@@ -233,7 +233,8 @@ WFCompensationError(WFErrorCode code, NSString *message)
 	if ([owner isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)owner isTriggeredByEvent]) {
 		scopeExecution = host.isCompensation ? host : [self scopeExecutionFor:owner from:host];
 	}
-	NSString *target = event.activityRef;
+	WFEvent *compensate = [event wf_part:WFEventTriggerCompensation] ?: event;
+	NSString *target = compensate.activityRef;
 	NSMutableArray *queued = [NSMutableArray array];
 	for (WFEventSubscriptionEntity *subscription in [self waitingOn:scopeExecution]) {
 		if (target == nil || [subscription.activityId isEqualToString:target]
@@ -245,7 +246,7 @@ WFCompensationError(WFErrorCode code, NSString *message)
 	 * not wait for them, on a path of their own beside it, which ends with
 	 * the last. */
 	WFExecutionEntity *runner = execution;
-	if (!event.waitsForCompletion && [queued count] > 0) {
+	if (!compensate.waitsForCompletion && [queued count] > 0) {
 		WFExecutionEntity *level = [self scopeExecutionFor:event from:execution];
 		BOOL alone = execution == level;
 		runner = [_command pathBeside:level keeping:[_command scopeWaitsOf:[_command definitionScopeOf:level]]];
