@@ -5,6 +5,8 @@
 #import "WFEventBehaviour.h"
 #import "WFThrownEvent.h"
 #import "WFJobScheduler.h"
+#import "WFCompensation.h"
+#import "WFSubProcessBehaviour.h"
 #import "WFMultiInstanceBehaviour.h"
 #import "WFCallActivityBehaviour.h"
 #import "WFCallActivity+Mapping.h"
@@ -184,6 +186,7 @@ WFCommandError(WFErrorCode code, NSString *message)
 		_history = [[WFHistoryRecorder alloc] initWithCommand:self];
 		_conditions = [[WFConditionWatcher alloc] initWithCommand:self];
 		_jobs = [[WFJobScheduler alloc] initWithCommand:self];
+		_compensation = [[WFCompensation alloc] initWithCommand:self];
 	}
 	return self;
 }
@@ -584,7 +587,7 @@ WFGone(NSManagedObject *object)
 		&& [execution.parent.activityId isEqualToString:node.elementId];
 }
 
-/* Is this one instance of the multi-instance activity? */
+/* The path enters the node: now, or in a job for asyncBefore. */
 - (void)enter:(WFFlowNode *)node execution:(WFExecutionEntity *)execution
 {
 	/* A multi-instance activity's asyncBefore is each instance's; the
@@ -637,34 +640,12 @@ WFGone(NSManagedObject *object)
 		return;
 	}
 	if ([node isKindOfClass:[WFSubProcess class]]) {
-		[self startInside:(WFSubProcess *)node on:inner];
+		[[WFSubProcessBehaviour behaviourOf:(WFSubProcess *)node command:self] start:inner];
 		return;
 	}
 	inner.activityId = node.elementId;
 	inner.activityInstanceId = execution.activityInstanceId;
 	[self execute:node scope:scope execution:inner];
-}
-
-/* The subprocess begins in its scope execution, from its start event --
- * or, ad-hoc, waits for its activities to be started and its free catch
- * events to fire. */
-- (void)startInside:(WFSubProcess *)node on:(WFExecutionEntity *)inner
-{
-	WFProcessDefinition *innerDefinition = node.innerDefinition;
-	[self beginScope:innerDefinition on:inner];
-	if (node.isAdHoc) {
-		inner.isActive = NO;
-		for (WFEvent *event in [innerDefinition wf_freeCatches]) {
-			[self arm:event on:inner];
-		}
-		return;
-	}
-	WFEvent *start = [innerDefinition startEvent];
-	[self schedule:^{
-		if (!WFGone(inner)) {
-			[self enter:start execution:inner];
-		}
-	}];
 }
 
 /* The activity's message, signal and timer boundary events wait on its
@@ -1152,463 +1133,6 @@ WFGone(NSManagedObject *object)
 	}
 }
 
-#pragma mark - Compensation
-
-/* The activity's compensation boundary event, if it has one. */
-- (WFEvent *)compensationBoundaryOf:(WFFlowNode *)node execution:(WFExecutionEntity *)execution
-{
-	WFProcessDefinition *scope = [self scopeOf:node.elementId execution:execution];
-	for (WFEvent *boundary in [scope boundaryEventsAttachedTo:node.elementId]) {
-		if (boundary.trigger == WFEventTriggerCompensation) {
-			return boundary;
-		}
-	}
-	return nil;
-}
-
-/* The scope execution in which the node's flow runs, from an execution
- * at or under it. */
-- (WFExecutionEntity *)scopeExecutionFor:(WFFlowNode *)node from:(WFExecutionEntity *)execution
-{
-	WFProcessDefinition *scope = [self scopeOf:node.elementId execution:execution];
-	for (WFExecutionEntity *at = execution; at != nil; at = at.parent) {
-		if ([self definitionScopeOf:at] == scope) {
-			return at;
-		}
-	}
-	return nil;
-}
-
-- (void)compensation:(NSString *)activityId
-                 via:(NSString *)subProcessId
-                  on:(WFExecutionEntity *)scopeExecution
-{
-	[self subscribe:scopeExecution type:WFEventTypeCompensate name:subProcessId ?: @"" activity:activityId];
-}
-
-/* An activity with a compensation handler completed: the handler waits on
- * its scope until compensation is thrown there, or the scope ends. */
-- (void)recordCompensationFor:(WFFlowNode *)node execution:(WFExecutionEntity *)execution
-{
-	if (![node isKindOfClass:[WFTask class]] && ![node isKindOfClass:[WFSubProcess class]]
-	    && ![node isKindOfClass:[WFCallActivity class]]) {
-		return;
-	}
-	if ([self compensationBoundaryOf:node execution:execution] == nil) {
-		return;
-	}
-	WFExecutionEntity *scopeExecution = [self scopeExecutionFor:node from:execution];
-	if (scopeExecution != nil) {
-		[self compensation:node.elementId via:nil on:scopeExecution];
-	}
-}
-
-- (NSArray<WFEventSubscriptionEntity *> *)compensationsOn:(WFExecutionEntity *)execution
-{
-	return [self subscriptions:WFEventTypeCompensate on:execution];
-}
-
-- (NSArray<WFEventSubscriptionEntity *> *)subscriptions:(NSString *)type on:(WFExecutionEntity *)execution
-{
-	NSMutableArray *found = [NSMutableArray array];
-	for (WFEventSubscriptionEntity *subscription in execution.eventSubscriptions) {
-		if (![subscription isDeleted] && [subscription.eventType isEqualToString:type]) {
-			[found addObject:subscription];
-		}
-	}
-	/* Newest first: compensation undoes in reverse. */
-	return [found sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"sequence"
-	                                                                            ascending:NO] ]];
-}
-
-/* A subprocess completed: the handlers waiting in it move up to the
- * scope around it -- unless it has a handler of its own, which stands for
- * them. */
-- (void)carryCompensationsOutOf:(WFExecutionEntity *)inner node:(WFFlowNode *)node host:(WFExecutionEntity *)host
-{
-	NSArray *waiting = [self compensationsOn:inner];
-	if ([waiting count] == 0) {
-		return;
-	}
-	WFExecutionEntity *outer = [self compensationBoundaryOf:node execution:host] == nil
-		? [self scopeExecutionFor:node from:host] : nil;
-	/* The event scopes of completed subprocesses in it go along with
-	 * their compensations, or with it. */
-	for (WFExecutionEntity *eventScope in [inner.eventScopes allObjects]) {
-		if (outer != nil && ![eventScope isDeleted]) {
-			eventScope.eventScopeParent = outer;
-		}
-	}
-	/* Oldest first, keeping their order. */
-	for (WFEventSubscriptionEntity *subscription in [[waiting reverseObjectEnumerator] allObjects]) {
-		if (outer != nil) {
-			subscription.execution = outer;
-			subscription.eventName = node.elementId;
-			subscription.sequence = [self.engine wf_nextSequence];
-		} else {
-			[self remove:subscription];
-		}
-	}
-}
-
-/* A compensation throw or end event: the handlers of the completed
- * activities in its scope -- the one named, or all -- run one after
- * another, newest first, and the thrower waits for them. */
-- (void)throwCompensation:(WFEvent *)event execution:(WFExecutionEntity *)execution
-{
-	WFExecutionEntity *scopeExecution = [self scopeExecutionFor:event from:execution];
-	/* In an event subprocess it compensates the scope around it: for a
-	 * compensation event subprocess, the completed subprocess's, kept in
-	 * its event scope. */
-	WFExecutionEntity *host = scopeExecution.parent;
-	WFFlowNode *owner = host.activityId != nil
-		? [[self definitionForExecution:host] flowNodeWithId:host.activityId] : nil;
-	if ([owner isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)owner isTriggeredByEvent]) {
-		scopeExecution = host.isCompensation ? host : [self scopeExecutionFor:owner from:host];
-	}
-	NSString *target = event.activityRef;
-	NSMutableArray *queued = [NSMutableArray array];
-	for (WFEventSubscriptionEntity *subscription in [self compensationsOn:scopeExecution]) {
-		if (target == nil || [subscription.activityId isEqualToString:target]
-		    || [subscription.eventName isEqualToString:target]) {
-			[queued addObject:subscription];
-		}
-	}
-	/* Queued on the thrower, which works through them; or, when it does
-	 * not wait for them, on a path of their own beside it, which ends with
-	 * the last. */
-	WFExecutionEntity *runner = execution;
-	if (!event.waitsForCompletion && [queued count] > 0) {
-		WFExecutionEntity *level = [self scopeExecutionFor:event from:execution];
-		BOOL alone = execution == level;
-		runner = [self pathBeside:level keeping:[self scopeWaitsOf:[self definitionScopeOf:level]]];
-		runner.activityId = nil;
-		runner.isActive = NO;
-		if (alone) {
-			for (WFExecutionEntity *path in [level concurrentChildren]) {
-				if (path != runner) {
-					execution = path;
-				}
-			}
-		}
-	}
-	for (WFEventSubscriptionEntity *subscription in queued) {
-		subscription.eventType = WFEventTypeCompensating;
-		subscription.execution = runner;
-	}
-	execution.isActive = NO;
-	if (runner != execution) {
-		WFExecutionEntity *thrower = execution;
-		[self schedule:^{
-			if (!WFGone(runner)) {
-				[self compensateNext:runner];
-			}
-		}];
-		[self compensateNext:thrower];
-		return;
-	}
-	[self compensateNext:execution];
-}
-
-- (void)compensateNext:(WFExecutionEntity *)thrower
-{
-	WFEventSubscriptionEntity *next = [[self subscriptions:WFEventTypeCompensating on:thrower] firstObject];
-	if (next == nil && thrower.activityId == nil) {
-		/* Done, where no event threw: a called instance's handlers have
-		 * run, or those a throw that did not wait for set going. */
-		if (thrower.isCompensation) {
-			[self scopeEnded:thrower];
-		} else {
-			[self endPath:thrower];
-		}
-		return;
-	}
-	if (next == nil) {
-		/* Done: the thrower goes on, or its path ends. */
-		thrower.isActive = YES;
-		WFFlowNode *event = [self node:thrower.activityId of:thrower];
-		if (event == nil) {
-			return;
-		}
-		if ([(WFEvent *)event kind] == WFEventKindEnd) {
-			[_history activityEnded:thrower.activityInstanceId canceled:NO];
-			[self endPath:thrower];
-		} else {
-			[self leave:event execution:thrower];
-		}
-		return;
-	}
-	WFFlowNode *activity = [self node:next.activityId of:thrower];
-	if (next.configuration != nil) {
-		/* A subprocess compensated by its compensation event subprocess,
-		 * which runs in the event scope the subprocess left; a call
-		 * activity by its called process's, in the instance it kept, or
-		 * without one by the handlers of what that instance completed. */
-		WFExecutionEntity *eventScope = [self eventScope:next.configuration above:thrower];
-		BOOL called = [activity isKindOfClass:[WFCallActivity class]];
-		WFSubProcess *handler = called && eventScope != nil
-			? [self compensationEventSubProcessIn:[self definitionForExecution:eventScope]]
-			: [self compensationEventSubProcessOf:activity];
-		[self remove:next];
-		if (eventScope == nil || (handler == nil && !called)) {
-			[self compensateNext:thrower];
-			return;
-		}
-		eventScope.eventScopeParent = nil;
-		eventScope.parent = thrower;
-		eventScope.isCompensation = YES;
-		eventScope.isActive = YES;
-		if (handler == nil) {
-			eventScope.activityId = nil;
-			eventScope.isActive = NO;
-			for (WFEventSubscriptionEntity *waiting in [self compensationsOn:eventScope]) {
-				waiting.eventType = WFEventTypeCompensating;
-			}
-			[self schedule:^{
-				if (!WFGone(eventScope)) {
-					[self compensateNext:eventScope];
-				}
-			}];
-			return;
-		}
-		[self schedule:^{
-			if (!WFGone(eventScope)) {
-				[self enter:handler execution:eventScope];
-			}
-		}];
-		return;
-	}
-	WFEvent *boundary = activity != nil ? [self compensationBoundaryOf:activity execution:thrower] : nil;
-	WFFlowNode *handler = boundary != nil ? [self node:boundary.compensationHandlerId of:thrower] : nil;
-	[self remove:next];
-	if (handler == nil) {
-		[self compensateNext:thrower];
-		return;
-	}
-	WFExecutionEntity *compensating = [self newChildOf:thrower concurrent:NO];
-	compensating.isCompensation = YES;
-	[self schedule:^{
-		if (!WFGone(compensating)) {
-			[self enter:handler execution:compensating];
-		}
-	}];
-}
-
-/* The subprocess's compensation event subprocess; nil when it has none. */
-- (WFSubProcess *)compensationEventSubProcessOf:(WFFlowNode *)node
-{
-	if (![node isKindOfClass:[WFSubProcess class]] || [(WFSubProcess *)node isTriggeredByEvent]) {
-		return nil;
-	}
-	return [self compensationEventSubProcessIn:[(WFSubProcess *)node innerDefinition]];
-}
-
-/* The compensation event subprocess of a process or subprocess. */
-- (WFSubProcess *)compensationEventSubProcessIn:(WFProcessDefinition *)scope
-{
-	for (WFSubProcess *handler in [scope wf_eventSubProcesses]) {
-		if ([handler.innerDefinition startEvent].trigger == WFEventTriggerCompensation) {
-			return handler;
-		}
-	}
-	return nil;
-}
-
-/* A called instance completed: when it can be compensated -- by its
- * process's compensation event subprocess, or by the handlers of what it
- * completed -- and its call activity has no compensation handler of its
- * own, its root stays, out of the tree, as an event scope of the call
- * activity in the calling instance: its variables as they are now, the
- * compensations waiting in it. It is the caller's from now on, with an id
- * of its own: the called instance has ended. NO when it is not kept. */
-- (BOOL)keepCalledInstance:(WFExecutionEntity *)root for:(WFExecutionEntity *)caller
-{
-	WFFlowNode *call = [self node:caller.activityId of:caller];
-	if (![call isKindOfClass:[WFCallActivity class]] || [self compensationBoundaryOf:call execution:caller] != nil) {
-		return NO;
-	}
-	if ([self compensationEventSubProcessIn:[self definitionForExecution:root]] == nil
-	    && [[self compensationsOn:root] count] == 0) {
-		return NO;
-	}
-	WFExecutionEntity *outer = [self scopeExecutionFor:call from:caller];
-	if (outer == nil) {
-		return NO;
-	}
-	/* What it still waited for, its event subprocesses' starts, goes. */
-	for (WFEventSubscriptionEntity *subscription in [root.eventSubscriptions allObjects]) {
-		if (![subscription isDeleted] && ![subscription.eventType isEqualToString:WFEventTypeCompensate]) {
-			[self remove:subscription];
-		}
-	}
-	for (WFJobEntity *job in [root.jobs allObjects]) {
-		if (![job isDeleted]) {
-			[_history job:job loggedAs:WFJobLogStateDeleted];
-			[self remove:job];
-		}
-	}
-	NSString *processInstanceId = caller.processInstanceId;
-	NSMutableArray *kept = [NSMutableArray arrayWithObject:root];
-	for (NSUInteger i = 0; i < [kept count]; i++) {
-		WFExecutionEntity *at = [kept objectAtIndex:i];
-		at.processInstanceId = processInstanceId;
-		for (WFVariableEntity *variable in at.variables) {
-			variable.processInstanceId = processInstanceId;
-		}
-		for (WFEventSubscriptionEntity *subscription in at.eventSubscriptions) {
-			subscription.processInstanceId = processInstanceId;
-		}
-		[kept addObjectsFromArray:[at.eventScopes allObjects]];
-		[kept addObjectsFromArray:[at.children allObjects]];
-	}
-	root.executionId = [WFCommandContext newId];
-	root.superExecution = nil;
-	root.eventScopeParent = outer;
-	root.isActive = NO;
-	root.activityId = call.elementId;
-	root.activityInstanceId = nil;
-	WFEventSubscriptionEntity *subscription = [self subscribe:outer type:WFEventTypeCompensate name:@""
-	                                                 activity:call.elementId];
-	subscription.configuration = root.executionId;
-	return YES;
-}
-
-/* A subprocess with a compensation event subprocess completed: its scope
- * execution stays, out of the tree, as an event scope -- its variables as
- * they are now, the compensations waiting in it -- on the scope execution
- * where the subprocess's own compensation waits. NO when it has none. */
-- (BOOL)keepEventScope:(WFExecutionEntity *)scopeExecution
-                    of:(WFFlowNode *)node
-                  host:(WFExecutionEntity *)host
-{
-	if ([self compensationEventSubProcessOf:node] == nil) {
-		return NO;
-	}
-	WFExecutionEntity *outer = [self scopeExecutionFor:node from:host];
-	if (outer == nil) {
-		return NO;
-	}
-	/* What it still waited for, its event subprocesses' starts, goes. */
-	for (WFEventSubscriptionEntity *subscription in [scopeExecution.eventSubscriptions allObjects]) {
-		if (![subscription isDeleted] && ![subscription.eventType isEqualToString:WFEventTypeCompensate]) {
-			[self remove:subscription];
-		}
-	}
-	for (WFJobEntity *job in [scopeExecution.jobs allObjects]) {
-		if (![job isDeleted]) {
-			[_history job:job loggedAs:WFJobLogStateDeleted];
-			[self remove:job];
-		}
-	}
-	/* One instance of a multi-instance subprocess: what is the
-	 * instance's own -- its loop counter, element variable and inputs --
-	 * is the subprocess's too. */
-	if ([host isInstanceOf:node.elementId]) {
-		for (WFVariableEntity *variable in [host.variables allObjects]) {
-			if (![variable isDeleted] && [scopeExecution localVariableNamed:variable.name] == nil
-			    && ![self setLocal:variable.name value:[variable wf_value] on:scopeExecution]) {
-				return NO;
-			}
-		}
-	}
-	scopeExecution.parent = nil;
-	scopeExecution.eventScopeParent = outer;
-	scopeExecution.isActive = NO;
-	scopeExecution.activityId = node.elementId;
-	scopeExecution.activityInstanceId = nil;
-	WFEventSubscriptionEntity *subscription = [self subscribe:outer type:WFEventTypeCompensate name:@""
-	                                                 activity:node.elementId];
-	subscription.configuration = scopeExecution.executionId;
-	return YES;
-}
-
-/* The event scope with that id, kept on the execution or above it. */
-- (WFExecutionEntity *)eventScope:(NSString *)executionId above:(WFExecutionEntity *)execution
-{
-	for (WFExecutionEntity *at = execution; at != nil; at = at.parent) {
-		for (WFExecutionEntity *eventScope in at.eventScopes) {
-			if (![eventScope isDeleted] && [eventScope.executionId isEqualToString:executionId]) {
-				return eventScope;
-			}
-		}
-	}
-	return nil;
-}
-
-#pragma mark - Transactions
-
-/* A cancel end event cancels the transaction it is in, through the cancel
- * boundary event on it: whatever runs in the transaction -- every instance
- * of a multi-instance one -- is interrupted, the activities it completed
- * are compensated, newest first, and then the path leaves through the
- * boundary. Subprocesses in it that had not completed are not
- * compensated. */
-- (void)cancelTransaction:(WFEvent *)event execution:(WFExecutionEntity *)execution
-{
-	[_history activityEnded:execution.activityInstanceId canceled:NO];
-	/* Ended: canceling the transaction does not end it again. */
-	execution.activityInstanceId = nil;
-	WFExecutionEntity *scopeExecution = [self scopeExecutionFor:event from:execution];
-	/* The boundary events wait on the transaction's scope execution, or
-	 * for a multi-instance one on its body, above the instance. */
-	WFExecutionEntity *inner = scopeExecution.parent.parent.isMultiInstanceBody
-		? scopeExecution.parent.parent : scopeExecution;
-	WFExecutionEntity *host = inner.parent;
-	WFFlowNode *node = host != nil ? [self node:host.activityId of:host] : nil;
-	WFEvent *boundary = nil;
-	if ([node isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)node isTransaction]) {
-		for (WFEvent *candidate in [[self scopeOf:node.elementId execution:host]
-		                               boundaryEventsAttachedTo:node.elementId]) {
-			if (candidate.trigger == WFEventTriggerCancel) {
-				boundary = candidate;
-			}
-		}
-	}
-	if (boundary == nil) {
-		[self fail:WFCommandError(WFErrorInvalidDefinition, [NSString stringWithFormat:
-			@"cancel end event %@ is not in a transaction with a cancel boundary event", event.elementId])];
-		return;
-	}
-	/* What the transaction completed, in each instance of it. */
-	WFProcessDefinition *transaction = [(WFSubProcess *)node innerDefinition];
-	NSMutableArray *completed = [NSMutableArray array];
-	for (WFExecutionEntity *under in [inner subtree]) {
-		if ([self definitionScopeOf:under] == transaction) {
-			[completed addObjectsFromArray:[self compensationsOn:under]];
-			for (WFExecutionEntity *eventScope in [under.eventScopes allObjects]) {
-				eventScope.eventScopeParent = host;
-			}
-		}
-	}
-	[self cancelSubtree:inner];
-	[self fireCanceledEndOf:host];
-	[_history activityEnded:host.activityInstanceId canceled:YES];
-	/* Queued on the boundary's path, which works through them. */
-	for (WFEventSubscriptionEntity *subscription in completed) {
-		subscription.eventType = WFEventTypeCompensating;
-		subscription.execution = host;
-	}
-	[self remove:inner];
-	host.activityId = boundary.elementId;
-	host.isActive = NO;
-	if (boundary.isAsyncBefore) {
-		host.activityInstanceId = nil;
-		[_jobs job:WFJobTypeAsyncBefore execution:host node:boundary due:[NSDate date]];
-		return;
-	}
-	[self compensateTransaction:boundary on:host];
-}
-
-/* The path at the cancel boundary event runs the compensation queued on
- * it, and then leaves through the boundary. */
-- (void)compensateTransaction:(WFEvent *)boundary on:(WFExecutionEntity *)path
-{
-	path.activityInstanceId = [WFCommandContext newId];
-	[_history activityStarted:boundary execution:path];
-	path.isActive = NO;
-	[self compensateNext:path];
-}
-
 #pragma mark - Call activities
 
 /* A key that is literal, or an expression's value over the path's
@@ -1798,34 +1322,6 @@ WFGone(NSManagedObject *object)
 	} else if (start.trigger == WFEventTriggerConditional) {
 		[_conditions waitFor:start on:execution];
 	}
-}
-
-/* An event subprocess's start event has fired on its scope execution. */
-- (void)eventSubProcessStarted:(WFEvent *)start on:(WFExecutionEntity *)scopeExecution
-{
-	WFProcessDefinition *scope = [self definitionScopeOf:scopeExecution];
-	WFSubProcess *handler = nil;
-	for (WFSubProcess *candidate in [scope wf_eventSubProcesses]) {
-		if ([[candidate.innerDefinition startEvent].elementId isEqualToString:start.elementId]) {
-			handler = candidate;
-		}
-	}
-	if (handler == nil) {
-		[self fail:WFCommandError(WFErrorUnknownElement, [NSString stringWithFormat:
-			@"%@ starts no event subprocess of its scope", start.elementId])];
-		return;
-	}
-	if (start.isInterrupting) {
-		/* Everything else in the scope stops; the scope goes on in the
-		 * event subprocess and ends with it. */
-		[self interruptScope:scopeExecution];
-		[self enterNow:handler execution:scopeExecution];
-		return;
-	}
-	/* Beside the scope's other paths; a message or signal start stays
-	 * armed for the next one. */
-	WFExecutionEntity *path = [self pathBeside:scopeExecution keeping:[self scopeWaitsOf:scope]];
-	[self enterNow:handler execution:path];
 }
 
 /* Cancels everything in the scope -- its paths, and what the scope
@@ -2079,12 +1575,12 @@ WFGone(NSManagedObject *object)
 	if (execution.isConcurrent) {
 		[self remove:execution];
 		NSArray *paths = [parent concurrentChildren];
-		if ([paths count] == 0 && [self adHocOf:parent] != nil) {
+		if ([paths count] == 0 && [WFAdHocSubProcessBehaviour of:parent command:self] != nil) {
 			/* An ad-hoc subprocess waits on with nothing running. */
 		} else if ([paths count] == 0) {
 			[self detachEmpty:parent];
 		} else {
-			if ([paths count] == 1 && [self adHocOf:parent] == nil) {
+			if ([paths count] == 1 && [WFAdHocSubProcessBehaviour of:parent command:self] == nil) {
 				[self compact:parent into:[paths objectAtIndex:0]];
 			}
 			[WFGatewayBehaviour retryJoinsAt:parent command:self];
@@ -2138,13 +1634,7 @@ WFGone(NSManagedObject *object)
 		return nil;
 	}
 	[self armBoundaryEventsOf:container scope:scope on:inner];
-	[self beginScope:container.innerDefinition on:inner];
-	if (container.isAdHoc) {
-		inner.isActive = NO;
-		for (WFEvent *event in [container.innerDefinition wf_freeCatches]) {
-			[self arm:event on:inner];
-		}
-	}
+	[[WFSubProcessBehaviour behaviourOf:container command:self] begin:inner];
 	if (![self fire:container.executionListeners event:WFListenerEventStart on:inner activity:container.elementId
 	      canceled:NO]) {
 		return nil;
@@ -2158,7 +1648,7 @@ WFGone(NSManagedObject *object)
 {
 	/* An ad-hoc subprocess's paths are always beside its scope execution. */
 	if (scopeExecution.activityId == nil && [scopeExecution.children count] == 0
-	    && [self adHocOf:scopeExecution] == nil) {
+	    && [WFAdHocSubProcessBehaviour of:scopeExecution command:self] == nil) {
 		scopeExecution.isActive = YES;
 		return scopeExecution;
 	}
@@ -2323,78 +1813,9 @@ WFGone(NSManagedObject *object)
 
 #pragma mark - Ad-hoc subprocesses
 
-/* The ad-hoc subprocess whose scope execution (or one instance's) this
- * is; nil for any other execution. */
-- (WFSubProcess *)adHocOf:(WFExecutionEntity *)execution
-{
-	if (!execution.isScope || execution.isConcurrent || execution.isMultiInstanceBody || execution.parent == nil
-	    || execution.parent.isMultiInstanceBody) {
-		return nil;
-	}
-	WFExecutionEntity *host = execution.parent;
-	WFFlowNode *node = [self node:host.activityId of:host];
-	return [node isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)node isAdHoc] ? (WFSubProcess *)node : nil;
-}
-
-/* Whether the ad-hoc subprocess completes now: it was told to, its
- * condition holds over its variables, or something interrupted it. Then
- * the paths still in it are canceled, if it says so; else it completes
- * once they have ended. */
-- (BOOL)adHocCompletes:(WFExecutionEntity *)scope node:(WFSubProcess *)adHoc
-{
-	if (_failure != nil) {
-		return NO;
-	}
-	if (!scope.isCompleting && adHoc.completionCondition != nil) {
-		NSError *error = nil;
-		BOOL holds = [adHoc.completionCondition evaluateWithVariables:[self visibleVariables:scope] error:&error];
-		if (error != nil) {
-			[self fail:error];
-			return NO;
-		}
-		scope.isCompleting = holds;
-	}
-	if (!scope.isCompleting) {
-		return NO;
-	}
-	NSArray *paths = [scope concurrentChildren];
-	if ([paths count] == 0) {
-		return YES;
-	}
-	if (!adHoc.cancelRemainingInstances) {
-		return NO;
-	}
-	for (WFExecutionEntity *path in paths) {
-		[self cancelSubtree:path];
-		[self remove:path];
-	}
-	return YES;
-}
-
-/* An activity in an ad-hoc subprocess has completed on the path: whether
- * the subprocess completes, so that the path goes no further. */
-- (BOOL)adHocCompletesAfter:(WFExecutionEntity *)path
-{
-	WFExecutionEntity *scope = path.isConcurrent ? path.parent : path;
-	WFSubProcess *adHoc = [self adHocOf:scope];
-	if (adHoc == nil || _failure != nil) {
-		return NO;
-	}
-	if (!scope.isCompleting && adHoc.completionCondition != nil) {
-		NSError *error = nil;
-		BOOL holds = [adHoc.completionCondition evaluateWithVariables:[self visibleVariables:path] error:&error];
-		if (error != nil) {
-			[self fail:error];
-			return NO;
-		}
-		scope.isCompleting = holds;
-	}
-	return scope.isCompleting;
-}
-
-/* The scope execution of the ad-hoc subprocess instance with that
- * activity instance id, or nil with the command failed. */
-- (WFExecutionEntity *)adHocScope:(NSString *)activityInstanceId node:(WFSubProcess **)node
+/* The ad-hoc subprocess instance with that activity instance id, or nil
+ * with the command failed; *scope is its scope execution. */
+- (WFAdHocSubProcessBehaviour *)adHoc:(NSString *)activityInstanceId scope:(WFExecutionEntity **)scope
 {
 	NSArray *hosts = activityInstanceId == nil ? @[] : [self fetch:WFExecutionName
 		predicate:[NSPredicate predicateWithFormat:@"activityInstanceId == %@", activityInstanceId]
@@ -2402,10 +1823,11 @@ WFGone(NSManagedObject *object)
 		    limit:0];
 	for (WFExecutionEntity *host in hosts) {
 		for (WFExecutionEntity *child in host.children) {
-			WFSubProcess *adHoc = [child isDeleted] ? nil : [self adHocOf:child];
+			WFAdHocSubProcessBehaviour *adHoc = [child isDeleted] ? nil
+				: [WFAdHocSubProcessBehaviour of:child command:self];
 			if (adHoc != nil) {
-				*node = adHoc;
-				return child;
+				*scope = child;
+				return adHoc;
 			}
 		}
 	}
@@ -2430,70 +1852,31 @@ WFGone(NSManagedObject *object)
 	return YES;
 }
 
-- (NSArray<NSString *> *)enabledActivitiesIn:(WFExecutionEntity *)scope node:(WFSubProcess *)adHoc
-{
-	if (scope.isCompleting || (adHoc.isSequential && [[scope concurrentChildren] count] > 0)) {
-		return @[];
-	}
-	NSMutableArray *enabled = [NSMutableArray array];
-	for (WFFlowNode *node in [adHoc.innerDefinition.nodes allValues]) {
-		if (![node isKindOfClass:[WFEvent class]] && ![node isKindOfClass:[WFGateway class]]
-		    && [node.incomingFlowIds count] == 0 && !node.isForCompensation
-		    && !([node isKindOfClass:[WFSubProcess class]] && [(WFSubProcess *)node isTriggeredByEvent])) {
-			[enabled addObject:node.elementId];
-		}
-	}
-	return [enabled sortedArrayUsingSelector:@selector(compare:)];
-}
-
 - (NSArray<NSString *> *)enabledActivitiesInAdHocSubProcess:(NSString *)activityInstanceId
 {
-	WFSubProcess *adHoc = nil;
-	WFExecutionEntity *scope = [self adHocScope:activityInstanceId node:&adHoc];
-	return scope != nil ? [self enabledActivitiesIn:scope node:adHoc] : nil;
+	WFExecutionEntity *scope = nil;
+	WFAdHocSubProcessBehaviour *adHoc = [self adHoc:activityInstanceId scope:&scope];
+	return adHoc != nil ? [adHoc enabledActivitiesIn:scope] : nil;
 }
 
 - (BOOL)startActivity:(NSString *)activityId
     inAdHocSubProcess:(NSString *)activityInstanceId
             variables:(NSDictionary *)variables
 {
-	WFSubProcess *adHoc = nil;
-	WFExecutionEntity *scope = [self adHocScope:activityInstanceId node:&adHoc];
-	if (scope == nil || ![self isActiveInstance:scope]) {
-		return NO;
-	}
-	if (![[self enabledActivitiesIn:scope node:adHoc] containsObject:activityId ?: @""]) {
-		[self fail:WFCommandError(WFErrorInvalidState, [NSString stringWithFormat:
-			@"%@ cannot start in %@: it is not one of its activities with no incoming flow, or the subprocess is completing%@",
-			activityId, adHoc.elementId, adHoc.isSequential ? @" or running another" : @""])];
-		return NO;
-	}
-	WFExecutionEntity *path = [self pathBeside:scope keeping:[self scopeWaitsOf:adHoc.innerDefinition]];
-	for (NSString *name in variables) {
-		if (![self setLocal:name value:[variables objectForKey:name] on:path]) {
-			return NO;
-		}
-	}
-	WFFlowNode *target = [adHoc.innerDefinition nodeWithId:activityId];
-	[self schedule:^{
-		if (!WFGone(path)) {
-			[self enter:target execution:path];
-		}
-	}];
-	return YES;
+	WFExecutionEntity *scope = nil;
+	WFAdHocSubProcessBehaviour *adHoc = [self adHoc:activityInstanceId scope:&scope];
+	return adHoc != nil && [self isActiveInstance:scope]
+		&& [adHoc startActivity:activityId in:scope variables:variables];
 }
 
 - (BOOL)completeAdHocSubProcess:(NSString *)activityInstanceId
 {
-	WFSubProcess *adHoc = nil;
-	WFExecutionEntity *scope = [self adHocScope:activityInstanceId node:&adHoc];
-	if (scope == nil || ![self isActiveInstance:scope]) {
+	WFExecutionEntity *scope = nil;
+	WFAdHocSubProcessBehaviour *adHoc = [self adHoc:activityInstanceId scope:&scope];
+	if (adHoc == nil || ![self isActiveInstance:scope]) {
 		return NO;
 	}
-	scope.isCompleting = YES;
-	if ([self adHocCompletes:scope node:adHoc]) {
-		[self scopeEnded:scope];
-	}
+	[adHoc complete:scope];
 	return _failure == nil;
 }
 
@@ -2826,7 +2209,7 @@ WFGone(NSManagedObject *object)
 	      canceled:NO]) {
 		return;
 	}
-	[self recordCompensationFor:node execution:execution];
+	[_compensation activityCompleted:node execution:execution];
 	/* The activity is done, even when an async continuation holds back
 	 * the flows out of it. */
 	[_history activityEnded:execution.activityInstanceId canceled:NO];
@@ -2847,7 +2230,8 @@ WFGone(NSManagedObject *object)
 	}
 	WFProcessDefinition *scope = [self scopeOf:node.elementId execution:execution];
 	if (scope.isAdHoc && ![node isKindOfClass:[WFEvent class]] && ![node isKindOfClass:[WFGateway class]]
-	    && [self adHocCompletesAfter:execution]) {
+	    && [[WFAdHocSubProcessBehaviour of:(execution.isConcurrent ? execution.parent : execution) command:self]
+	           completesAfter:execution]) {
 		/* No further activity runs: the path ends here. */
 		[self take:@[] scope:scope execution:execution];
 		return;
@@ -2923,10 +2307,10 @@ WFGone(NSManagedObject *object)
 	WFExecutionEntity *level = execution.parent;
 	[self remove:execution];
 	NSArray *paths = [level concurrentChildren];
-	WFSubProcess *adHoc = [self adHocOf:level];
+	WFAdHocSubProcessBehaviour *adHoc = [WFAdHocSubProcessBehaviour of:level command:self];
 	if (adHoc != nil) {
 		/* An ad-hoc subprocess does not end with its paths. */
-		if ([self adHocCompletes:level node:adHoc]) {
+		if ([adHoc completes:level]) {
 			[self scopeEnded:level];
 		} else if (_failure == nil) {
 			[WFGatewayBehaviour retryJoinsAt:level command:self];
@@ -2986,19 +2370,17 @@ WFGone(NSManagedObject *object)
 	}
 	if (scopeExecution.isCompensation) {
 		/* One handler has run: the thrower goes on to the next. */
-		WFExecutionEntity *thrower = scopeExecution.parent;
-		[self remove:scopeExecution];
-		[self compensateNext:thrower];
+		[_compensation handlerEnded:scopeExecution];
 		return;
 	}
-	WFSubProcess *adHoc = [self adHocOf:scopeExecution];
+	WFAdHocSubProcessBehaviour *adHoc = [WFAdHocSubProcessBehaviour of:scopeExecution command:self];
 	if (adHoc != nil) {
 		/* The path the scope execution itself held -- an interrupting event
 		 * subprocess's -- has ended. */
 		scopeExecution.activityId = nil;
 		scopeExecution.activityInstanceId = nil;
 		scopeExecution.isActive = NO;
-		if (![self adHocCompletes:scopeExecution node:adHoc]) {
+		if (![adHoc completes:scopeExecution]) {
 			return;
 		}
 	}
@@ -3018,12 +2400,11 @@ WFGone(NSManagedObject *object)
 		if (![self mapOutputsOf:node from:scopeExecution to:host]) {
 			return;
 		}
-		if ([self keepEventScope:scopeExecution of:node host:host]) {
+		if ([_compensation subProcess:node completed:scopeExecution host:host]) {
 			host.isActive = YES;
 			[self leave:node execution:host];
 			return;
 		}
-		[self carryCompensationsOutOf:scopeExecution node:node host:host];
 	}
 	[self remove:scopeExecution];
 	host.isActive = YES;
@@ -3045,7 +2426,7 @@ WFGone(NSManagedObject *object)
 	WFExecutionEntity *caller = root.superExecution;
 	NSString *caseCaller = root.superCaseExecutionId;
 	NSDictionary *calledVariables = caller != nil || caseCaller != nil ? [self visibleVariables:root] : nil;
-	if (caller == nil || ![self keepCalledInstance:root for:caller]) {
+	if (caller == nil || ![_compensation keepCalledInstance:root for:caller]) {
 		[self remove:root];
 	}
 	if (caller != nil) {

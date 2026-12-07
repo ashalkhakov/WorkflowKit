@@ -112,6 +112,30 @@ NSString * const WFHistoricStateExternallyTerminated = @"EXTERNALLY_TERMINATED";
 	return self.isScope && self.parent.isMultiInstanceBody && [self.parent.activityId isEqualToString:activityId];
 }
 
+- (NSArray<WFEventSubscriptionEntity *> *)subscriptionsOfType:(NSString *)eventType
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (WFEventSubscriptionEntity *subscription in self.eventSubscriptions) {
+		if (![subscription isDeleted] && [subscription.eventType isEqualToString:eventType]) {
+			[found addObject:subscription];
+		}
+	}
+	return [found sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"sequence"
+	                                                                            ascending:NO] ]];
+}
+
+- (WFExecutionEntity *)eventScopeWithId:(NSString *)executionId
+{
+	for (WFExecutionEntity *at = self; at != nil; at = at.parent) {
+		for (WFExecutionEntity *eventScope in at.eventScopes) {
+			if (![eventScope isDeleted] && [eventScope.executionId isEqualToString:executionId]) {
+				return eventScope;
+			}
+		}
+	}
+	return nil;
+}
+
 - (BOOL)isWaitingFor:(NSString *)activityId
 {
 	for (WFEventSubscriptionEntity *subscription in self.eventSubscriptions) {

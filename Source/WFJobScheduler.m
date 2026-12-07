@@ -1,5 +1,6 @@
 #import "WFJobScheduler.h"
 #import "WFCommandContext+Runtime.h"
+#import "WFCompensation.h"
 #import "WFProcessEngine+Internal.h"
 #import "WFProcessDefinition+Structure.h"
 #import "WFGatewayBehaviour.h"
@@ -145,7 +146,7 @@ WFJobError(WFErrorCode code, NSString *message)
 	    && [(WFEvent *)node trigger] == WFEventTriggerCancel) {
 		/* The transaction was canceled in an earlier command; its
 		 * compensation runs now. */
-		[_command compensateTransaction:(WFEvent *)node on:execution];
+		[_command.compensation compensateTransaction:(WFEvent *)node on:execution];
 	} else if ([type isEqualToString:WFJobTypeAsyncBefore] && boundary) {
 		/* The boundary fired in an earlier command; its path now passes
 		 * the event. */

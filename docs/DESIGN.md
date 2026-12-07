@@ -13,9 +13,9 @@ objects carry out.
 |---|---|
 | **Information holder** | Knows and answers facts: the flow elements, a definition, a decision, the public values the services answer (`WFProcessInstance`, `WFJob`, `WFHistoric*`), the Core Data entities. |
 | **Structurer** | Keeps objects in relation and answers questions about the structure: `WFProcessDefinition` (nodes, flows, scopes, reach), the execution tree (`WFExecutionEntity`). |
-| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFJobScheduler`, `WFConditionWatcher`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
+| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFDefinitionValidator`, `WFJobScheduler`, `WFConditionWatcher`, `WFCompensation`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
 | **Coordinator** | Hands work to others and keeps them in step without deciding it: `WFCommandContext`, `WFProcessEngine`. |
-| **Controller** | Decides what happens and directs others: the behaviours of the flow nodes (gateways, tasks, call activities, events, multi-instance bodies), a thrown error or escalation, a modification's instructions. |
+| **Controller** | Decides what happens and directs others: the behaviours of the flow nodes (gateways, tasks, call activities, events, subprocesses, multi-instance bodies), a thrown error or escalation, a modification's instructions. |
 | **Interfacer** | Translates at a boundary: the services (the engine's API), `WFStore` (Core Data), `WFODataService` (HTTP), `WFBpmnReader`/`WFBpmnWriter` (XML). |
 
 ## Where responsibilities go
@@ -28,13 +28,14 @@ objects carry out.
 - **What a kind of node does with a path** is its behaviour object's:
   one class per kind, chosen once from the node (`WFGatewayBehaviour`,
   `WFTaskBehaviour`, `WFCallActivityBehaviour`, `WFEventBehaviour`,
-  `WFMultiInstanceBehaviour`). The command never switches on a gateway's,
-  a task's or an event's kind.
+  `WFSubProcessBehaviour`, `WFMultiInstanceBehaviour`). The command never
+  switches on a gateway's, a task's, an event's or a subprocess's kind.
 - **Making, finding and removing** is the class's, or the owning
   structure's: a definition is built by `WFDefinitionBuilder` and read by
   `WFBpmnReader`; rows are made and fetched through the command's context.
 - **Jobs** are made and run by `WFJobScheduler`; **conditions** that
-  wait on variables are watched by `WFConditionWatcher`.
+  wait on variables are watched by `WFConditionWatcher`; **compensation**,
+  and canceling a transaction, is `WFCompensation`'s.
 - **History** is written only by `WFHistoryRecorder`. Runtime code tells
   it what happened; it decides what the history level keeps.
 - **Services** check their arguments, run one command, and translate rows
@@ -75,18 +76,15 @@ objects carry out.
 
 - **Knows:** its Core Data context, the agenda, what to do after commit,
   the definitions it has loaded, the failure; its collaborators `history`,
-  `conditions` and `jobs`.
-- **Decides:** nothing about BPMN that a node's behaviour can decide; it
-  still holds subprocesses, event subprocesses, compensation and
-  transactions, which are to move to behaviour objects as the other nodes
-  have.
+  `conditions`, `jobs` and `compensation`.
+- **Decides:** nothing about BPMN that a node's behaviour can decide.
 - **Does:** runs the body and the agenda, then saves or rolls back; makes,
   fetches and removes rows; enters and leaves nodes, handing each to its
   behaviour; offers the runtime operations behaviours use (paths, waits,
-  listeners, variables, subscriptions).
+  listeners, variables, subscriptions, scopes).
 - **Collaborates with:** `WFProcessEngine`, `WFHistoryRecorder`,
-  `WFJobScheduler`, `WFConditionWatcher`, the node behaviours, `WFStore`,
-  the definitions.
+  `WFJobScheduler`, `WFConditionWatcher`, `WFCompensation`, the node
+  behaviours, `WFStore`, the definitions.
 
 ### WFHistoryRecorder — service provider
 
@@ -117,6 +115,19 @@ objects carry out.
 - **Does:** evaluates conditions, records variable changes, and triggers
   the conditional events they make true.
 - **Collaborates with:** `WFCommandContext`, the expressions.
+
+### WFCompensation — service provider
+
+- **Knows:** its command.
+- **Decides:** whether a completed activity's compensation waits (it has
+  a compensation handler); where a completed subprocess's compensations
+  go, or whether it, or a called instance, stays as an event scope for
+  its compensation event subprocess; which handlers a throw runs; which
+  cancel boundary event a transaction's cancel end event leaves by.
+- **Does:** records compensations, runs the handlers one after another,
+  newest first, and cancels transactions.
+- **Collaborates with:** `WFCommandContext`, `WFHistoryRecorder`,
+  `WFJobScheduler`, `WFProcessDefinition`, `WFExecutionEntity`.
 
 ### WFGatewayBehaviour — controller
 
@@ -158,6 +169,18 @@ boundary.
 - **Collaborates with:** `WFCommandContext`, `WFJobScheduler`,
   `WFConditionWatcher`, `WFGatewayBehaviour` (the event-based gateway),
   `WFThrownEvent`.
+
+### WFSubProcessBehaviour — controller
+
+One subclass per kind: embedded (a transaction too), ad-hoc, event
+subprocess.
+
+- **Knows:** its subprocess, the command.
+- **Decides:** how its inside begins and starts; an ad-hoc one's enabled
+  activities and whether it completes (its condition, being told to,
+  canceling what still runs); an event subprocess's start whether it
+  interrupts its scope or runs beside it.
+- **Collaborates with:** `WFCommandContext`, `WFProcessDefinition`.
 
 ### WFThrownEvent — controller
 
@@ -240,7 +263,16 @@ or a cardinality, parallel or sequential) and a standard loop.
 
 - **Knows:** the definition being built.
 - **Does:** makes a definition, node by node, for code and for the readers.
-- **Collaborates with:** `WFBpmnReader`, `WFCmmnReader`.
+- **Collaborates with:** `WFBpmnReader`, `WFCmmnReader`,
+  `WFDefinitionValidator`.
+
+### WFDefinitionValidator — service provider
+
+- **Knows:** the nodes and flows built, whether they are an ad-hoc or
+  event subprocess's inside, the elements left unread.
+- **Decides:** whether the definition is one the engine runs: its starts
+  and ends, its flows' ends, its links, each node by its kind.
+- **Does:** reports the first problem, or collects every one.
 
 ### WFBpmnReader, WFBpmnWriter, WFDmnReader, WFCmmnReader — interfacers
 

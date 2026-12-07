@@ -40,6 +40,26 @@
 	return scope == self ? nil : [[self wf_containerOf:scope] elementId];
 }
 
+- (WFSubProcess *)wf_eventSubProcessStartedBy:(NSString *)startId
+{
+	for (WFSubProcess *handler in [self wf_eventSubProcesses]) {
+		if ([[handler.innerDefinition startEvent].elementId isEqualToString:startId]) {
+			return handler;
+		}
+	}
+	return nil;
+}
+
+- (WFSubProcess *)wf_compensationEventSubProcess
+{
+	for (WFSubProcess *handler in [self wf_eventSubProcesses]) {
+		if ([handler.innerDefinition startEvent].trigger == WFEventTriggerCompensation) {
+			return handler;
+		}
+	}
+	return nil;
+}
+
 - (NSArray<WFSubProcess *> *)wf_eventSubProcesses
 {
 	NSMutableArray *found = [NSMutableArray array];
@@ -289,6 +309,14 @@ WFCatchesAll(NSString *ref)
 			&& [(WFSubProcess *)self isTransaction] == [(WFSubProcess *)other isTransaction];
 	}
 	return YES;
+}
+
+- (WFSubProcess *)wf_compensationEventSubProcess
+{
+	if (![self isKindOfClass:[WFSubProcess class]] || [(WFSubProcess *)self isTriggeredByEvent]) {
+		return nil;
+	}
+	return [[(WFSubProcess *)self innerDefinition] wf_compensationEventSubProcess];
 }
 
 @end

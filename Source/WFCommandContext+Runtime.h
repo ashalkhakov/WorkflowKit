@@ -7,9 +7,20 @@
  * operations on the execution tree, its listeners, jobs and waits. The
  * behaviours decide what a node does; the command does it.
  */
+@class WFCompensation;
+
 @interface WFCommandContext ()
 
+/* Keeps and runs the command's compensations, and cancels transactions. */
+@property (nonatomic, readonly, strong) WFCompensation *compensation;
+
 #pragma mark Paths
+
+/* The scope execution's work is done: its host leaves the activity, or
+ * the process instance ends. */
+- (void)scopeEnded:(WFExecutionEntity *)scopeExecution;
+/* The execution's activity's end listeners hear it was canceled. */
+- (void)fireCanceledEndOf:(WFExecutionEntity *)execution;
 
 /* The scope execution whose concurrent paths the execution is one of. */
 - (WFExecutionEntity *)levelOf:(WFExecutionEntity *)execution;
@@ -18,8 +29,6 @@
 - (WFExecutionEntity *)newChildOf:(WFExecutionEntity *)parent concurrent:(BOOL)concurrent;
 /* The one path left folds back into its scope execution. */
 - (void)compact:(WFExecutionEntity *)level into:(WFExecutionEntity *)path;
-/* The ad-hoc subprocess whose inner scope the execution is, if any. */
-- (WFSubProcess *)adHocOf:(WFExecutionEntity *)execution;
 - (void)endPath:(WFExecutionEntity *)execution;
 
 #pragma mark Nodes and flows
@@ -62,8 +71,6 @@
 /* A message or signal throw, or each part of a multiple one. */
 - (void)throwParts:(WFEvent *)event execution:(WFExecutionEntity *)execution;
 - (void)throwEscalation:(WFEvent *)event execution:(WFExecutionEntity *)execution;
-- (void)throwCompensation:(WFEvent *)event execution:(WFExecutionEntity *)execution;
-- (void)cancelTransaction:(WFEvent *)event execution:(WFExecutionEntity *)execution;
 - (void)terminate:(WFExecutionEntity *)execution;
 /* The scope's work stops for an interrupting event subprocess. */
 - (void)interruptScope:(WFExecutionEntity *)scopeExecution;
@@ -74,7 +81,6 @@
 - (void)boundary:(WFEvent *)boundary
          firedOn:(WFExecutionEntity *)inner
     subscription:(WFEventSubscriptionEntity *)subscription;
-- (void)eventSubProcessStarted:(WFEvent *)start on:(WFExecutionEntity *)scopeExecution;
 /* A new path beside what the scope execution holds, keeping the scope's
  * waits on the scope execution. */
 - (WFExecutionEntity *)pathBeside:(WFExecutionEntity *)scopeExecution keeping:(NSSet *)scopeWaits;
@@ -93,8 +99,9 @@
  * execution; NO, with the command failed, when one cannot be. */
 - (BOOL)mapInputsOf:(WFFlowNode *)node from:(WFExecutionEntity *)outer into:(WFExecutionEntity *)scope;
 - (BOOL)mapOutputsOf:(WFFlowNode *)node from:(WFExecutionEntity *)scope to:(WFExecutionEntity *)outer;
-/* A subprocess's inside starts on its inner scope execution. */
-- (void)startInside:(WFSubProcess *)node on:(WFExecutionEntity *)inner;
+/* A process or subprocess starts in its scope execution: its data
+ * objects become variables, its event subprocesses' starts wait. */
+- (void)beginScope:(WFProcessDefinition *)scope on:(WFExecutionEntity *)execution;
 /* The variables the node sees from the execution: its own parameters'
  * scope, then the execution's. */
 - (NSDictionary *)variablesOf:(WFFlowNode *)node seenFrom:(WFExecutionEntity *)execution;
@@ -116,8 +123,6 @@
                              superExecution:(WFExecutionEntity *)superExecution;
 /* The part of a multiple start that has that trigger and name. */
 - (WFEvent *)partOf:(WFEvent *)start trigger:(WFEventTrigger)trigger name:(NSString *)name;
-/* A canceled transaction's compensation, run in a job. */
-- (void)compensateTransaction:(WFEvent *)boundary on:(WFExecutionEntity *)path;
 /* The path leaves the node now, its asyncAfter done. */
 - (void)leaveNow:(WFFlowNode *)node execution:(WFExecutionEntity *)execution;
 

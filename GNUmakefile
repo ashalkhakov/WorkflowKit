@@ -36,6 +36,7 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFFeel.m \
 	Source/WFTimers.m \
 	Source/WFProcessDefinition.m \
+	Source/WFDefinitionValidator.m \
 	Source/WFHandlers.m \
 	Source/WFStore.m \
 	Source/WFRepositoryService.m \
@@ -61,6 +62,8 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFThrownEvent.m \
 	Source/WFJobScheduler.m \
 	Source/WFMultiInstanceBehaviour.m \
+	Source/WFCompensation.m \
+	Source/WFSubProcessBehaviour.m \
 	Source/WFDecisionResult+Mapping.m \
 	Source/WFProcessDefinition+Structure.m \
 	Source/WFServices.m \

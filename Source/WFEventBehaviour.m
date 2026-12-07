@@ -1,7 +1,9 @@
 #import "WFEventBehaviour.h"
 #import "WFCommandContext+Runtime.h"
+#import "WFCompensation.h"
 #import "WFGatewayBehaviour.h"
 #import "WFThrownEvent.h"
+#import "WFSubProcessBehaviour.h"
 #import "WFProcessDefinition+Structure.h"
 #import "WFEntities.h"
 
@@ -121,7 +123,14 @@ WFGone(NSManagedObject *object)
 			[_command arm:_event on:execution];
 		}
 	}
-	[_command eventSubProcessStarted:_event on:execution];
+	WFSubProcess *handler = [[_command definitionScopeOf:execution] wf_eventSubProcessStartedBy:_event.elementId];
+	if (handler == nil) {
+		[_command fail:[NSError errorWithDomain:WFErrorDomain code:WFErrorUnknownElement userInfo:@{
+			NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@ starts no event subprocess of its scope",
+			                                                       _event.elementId] }]];
+		return;
+	}
+	[(WFEventSubProcessBehaviour *)[WFSubProcessBehaviour behaviourOf:handler command:_command] triggeredOn:execution];
 }
 
 @end
@@ -135,7 +144,7 @@ WFGone(NSManagedObject *object)
 		[_command throwEscalation:_event execution:execution];
 		return;
 	case WFEventTriggerCompensation:
-		[_command throwCompensation:_event execution:execution];
+		[_command.compensation throw:_event execution:execution];
 		return;
 	case WFEventTriggerLink:
 		[self jump:execution];
@@ -184,10 +193,10 @@ WFGone(NSManagedObject *object)
 		[_command throwEscalation:_event execution:execution];
 		return;
 	case WFEventTriggerCompensation:
-		[_command throwCompensation:_event execution:execution];
+		[_command.compensation throw:_event execution:execution];
 		return;
 	case WFEventTriggerCancel:
-		[_command cancelTransaction:_event execution:execution];
+		[_command.compensation cancelTransaction:_event execution:execution];
 		return;
 	case WFEventTriggerError:
 		[_command.history activityEnded:execution.activityInstanceId canceled:NO];

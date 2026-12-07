@@ -1,5 +1,6 @@
 #import "WFGatewayBehaviour.h"
 #import "WFCommandContext+Runtime.h"
+#import "WFSubProcessBehaviour.h"
 #import "WFProcessDefinition+Structure.h"
 #import "WFEntities.h"
 
@@ -223,7 +224,7 @@ WFGone(NSManagedObject *object)
 	}
 	survivor.isActive = YES;
 	WFExecutionEntity *path = survivor;
-	if (survivor.isConcurrent && [[level concurrentChildren] count] == 1 && [_command adHocOf:level] == nil) {
+	if (survivor.isConcurrent && [[level concurrentChildren] count] == 1 && [WFAdHocSubProcessBehaviour of:level command:_command] == nil) {
 		[_command compact:level into:survivor];
 		path = level;
 	}

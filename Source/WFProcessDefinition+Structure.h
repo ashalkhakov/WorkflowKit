@@ -46,6 +46,10 @@
 /* This scope's event subprocess whose error or escalation start catches
  * the code: one for that code, else a catch-all. */
 - (WFSubProcess *)wf_eventSubProcessCatching:(WFEventTrigger)trigger code:(NSString *)code;
+/* This scope's event subprocess whose start event that is. */
+- (WFSubProcess *)wf_eventSubProcessStartedBy:(NSString *)startId;
+/* Its compensation event subprocess; nil when it has none. */
+- (WFSubProcess *)wf_compensationEventSubProcess;
 /* Whether the activity is one of this scope's event subprocesses. */
 - (BOOL)wf_isEventSubProcess:(NSString *)activityId;
 /* Every node, inside subprocesses too. */
@@ -63,4 +67,7 @@
 - (BOOL)wf_timerRepeats;
 /* An intermediate catch event, not a link's, with no incoming flow. */
 - (BOOL)wf_isFreeCatch;
+/* An embedded subprocess's compensation event subprocess; nil for any
+ * other node, or one without. */
+- (WFSubProcess *)wf_compensationEventSubProcess;
 @end

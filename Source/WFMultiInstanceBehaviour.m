@@ -1,6 +1,7 @@
 #import "WFMultiInstanceBehaviour.h"
 #import "WFCommandContext+Runtime.h"
 #import "WFThrownEvent.h"
+#import "WFSubProcessBehaviour.h"
 #import "WFEntities.h"
 #import "WFFeel.h"
 
@@ -158,7 +159,7 @@ WFLoopError(NSString *message)
 	if ([_node isKindOfClass:[WFSubProcess class]]) {
 		WFExecutionEntity *inner = [_command newChildOf:instance concurrent:NO];
 		instance.isActive = NO;
-		[_command startInside:(WFSubProcess *)_node on:inner];
+		[[WFSubProcessBehaviour behaviourOf:(WFSubProcess *)_node command:_command] start:inner];
 		return;
 	}
 	[_command execute:_node scope:[_command scopeOf:_node.elementId execution:instance] execution:instance];

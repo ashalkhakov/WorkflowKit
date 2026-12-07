@@ -44,4 +44,8 @@
 /* Whether it is one instance of the multi-instance activity: a scope
  * under the activity's body. */
 - (BOOL)isInstanceOf:(NSString *)activityId;
+/* Its event subscriptions of that type, newest first. */
+- (NSArray<WFEventSubscriptionEntity *> *)subscriptionsOfType:(NSString *)eventType;
+/* The event scope with that id, kept on this execution or one above it. */
+- (WFExecutionEntity *)eventScopeWithId:(NSString *)executionId;
 @end
