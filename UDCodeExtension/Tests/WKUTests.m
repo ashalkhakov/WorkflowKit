@@ -100,9 +100,16 @@
 	_edits++;
 }
 
-- (void)spin:(NSTimeInterval)seconds
+/* The run loop run until what a test waits for has happened -- a tab's
+ * write or read, done on a later turn -- or five seconds have gone: a
+ * fixed time is used up on a busy machine by timers before it. */
+- (void)spinUntil:(BOOL (^)(void))condition
 {
-	[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while (!condition() && [deadline timeIntervalSinceNow] > 0) {
+		[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+		                         beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+	}
 }
 
 - (UDCodeDocument *)documentOfText:(NSString *)text at:(NSURL *)url
@@ -253,16 +260,20 @@
 	tab.processEditor.selection.selectedIds = @[ @"review" ];
 	XCTAssertEqualObjects([_workbench.inspectorsShown lastObject], tab.inspectorController, @"its inspector in front");
 	[tab.processEditor.editor setName:@"Check" of:@"review"];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return self->_edits > 0; }];
 	XCTAssertTrue([[_document.textModel getValue] containsString:@"name=\"Check\""]);
 	XCTAssertEqual(_edits, (NSUInteger)1, @"one change, one edit of the text");
 	[tab undo:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL {
+		return [[tab.processEditor.editor.model nodeWithId:@"review"].name isEqualToString:@"Review"];
+	}];
 	XCTAssertFalse([[_document.textModel getValue] containsString:@"name=\"Check\""]);
 	XCTAssertEqualObjects([tab.processEditor.editor.model nodeWithId:@"review"].name, @"Review", @"read again after the undo");
 	XCTAssertEqualObjects(tab.processEditor.selection.selectedIds, @[ @"review" ], @"still selected");
 	[tab redo:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL {
+		return [[tab.processEditor.editor.model nodeWithId:@"review"].name isEqualToString:@"Check"];
+	}];
 	XCTAssertEqualObjects([tab.processEditor.editor.model nodeWithId:@"review"].name, @"Check");
 }
 
@@ -272,17 +283,19 @@
 	NSString *text = [_document.textModel getValue];
 	WKUWriteText(_document.textModel, [text stringByReplacingOccurrencesOfString:@"name=\"Review\""
 	                                                                  withString:@"name=\"Typed\""]);
-	[self spin:0.5];
+	[self spinUntil:^BOOL {
+		return [[tab.processEditor.editor.model nodeWithId:@"review"].name isEqualToString:@"Typed"];
+	}];
 	XCTAssertEqualObjects([tab.processEditor.editor.model nodeWithId:@"review"].name, @"Typed");
 	WKUWriteText(_document.textModel, @"<bpmn:definitions");
-	[self spin:0.5];
+	[self spinUntil:^BOOL { return tab.problem != nil; }];
 	XCTAssertTrue([tab.problem hasPrefix:@"This is not a BPMN process"], @"%@", tab.problem);
 	XCTAssertEqual([[tab inspectorViewControllers] count], (NSUInteger)0);
 	XCTAssertNil([tab libraryViewController]);
 	[tab showAsText:nil];
 	XCTAssertEqual([_workbench.shownAsText firstObject], _document);
 	WKUWriteText(_document.textModel, text);
-	[self spin:0.5];
+	[self spinUntil:^BOOL { return tab.problem == nil; }];
 	XCTAssertNil(tab.problem, @"a process again");
 	XCTAssertEqual([[tab inspectorViewControllers] count], (NSUInteger)2);
 }
@@ -458,15 +471,15 @@
 	WKUDecisionEditorViewController *tab = [self openDecisions:WKDDecisionsFile];
 	NSUInteger rules = [tab.decisionEditor.decision.rules count];
 	[tab.gridController addRule:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return self->_edits > 0; }];
 	XCTAssertEqual(_edits, (NSUInteger)1);
 	XCTAssertEqual([tab.decisionEditor.decision.rules count], rules + 1);
 	[tab undo:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return [tab.decisionEditor.decision.rules count] == rules; }];
 	XCTAssertEqual([tab.decisionEditor.decision.rules count], rules, @"read again after the undo");
 	XCTAssertEqualObjects(tab.decisionEditor.decisionId, @"dish");
 	[tab showDecision:@"extra"];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return [[self->_document.textModel getValue] containsString:@"id=\"extra\""]; }];
 	XCTAssertEqualObjects(tab.decisionEditor.decisionId, @"extra", @"made, and chosen");
 	XCTAssertTrue([[_document.textModel getValue] containsString:@"id=\"extra\""]);
 }
