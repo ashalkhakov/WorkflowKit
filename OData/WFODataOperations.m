@@ -981,7 +981,8 @@ WFODataJSONValue(id value)
 - (void)occur:(ODataReply *)reply
 {
 	NSError *error = nil;
-	BOOL done = [[self wf_caseServiceFor:reply] occurCaseExecution:self.caseExecutionId error:&error];
+	BOOL done = [[self wf_caseServiceFor:reply] occurCaseExecution:self.caseExecutionId
+	                                                       identity:WFODataIdentity(reply.request) error:&error];
 	WFODataFinish(reply, done, error);
 }
 
@@ -991,6 +992,7 @@ WFODataJSONValue(id value)
 	WFCaseExecution *planned = [[self wf_caseServiceFor:reply] planDiscretionaryItem:WFODataValue(planItemId)
 	                                                                 inCaseExecution:self.caseExecutionId
 	                                                                       variables:WFODataValue(variables)
+	                                                                        identity:WFODataIdentity(reply.request)
 	                                                                           error:&error];
 	WFODataFinish(reply, planned != nil, error);
 }
@@ -999,6 +1001,7 @@ WFODataJSONValue(id value)
 {
 	NSError *error = nil;
 	NSArray *items = [[self wf_caseServiceFor:reply] discretionaryItemsOfCaseExecution:self.caseExecutionId
+	                                                                          identity:WFODataIdentity(reply.request)
 	                                                                             error:&error];
 	if (items == nil) {
 		[reply failWithError:WFODataError(error)];

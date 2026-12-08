@@ -11,6 +11,7 @@
 #import "WFCallActivity+Mapping.h"
 #import "WFCallActivityBehaviour.h"
 #import "WFJobScheduler.h"
+#import "WFIdentity.h"
 
 static NSString * const WFCaseExecutionName = @"WFCaseExecution";
 
@@ -357,12 +358,30 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	}];
 }
 
-/* Changes, each @[name, create, update or delete]. */
+/* Changes, each @[name, create, update or delete]; a case file item's
+ * variable created or deleted also its parent's addChild or removeChild,
+ * and the addReference or removeReference of those that reference it,
+ * while they are there. */
 - (void)caseVariables:(NSArray *)changes changedIn:(WFCaseExecutionEntity *)root
 {
 	if ([changes count] == 0 || !WFLive(root)) {
 		return;
 	}
+	WFCaseDefinition *definition = [self caseDefinitionOf:root];
+	NSMutableArray *all = [NSMutableArray arrayWithArray:changes];
+	for (NSArray *change in changes) {
+		NSString *event = [change objectAtIndex:1];
+		if ([event isEqualToString:@"update"]) {
+			continue;
+		}
+		for (NSArray *fileEvent in [definition caseFileEventsOfVariable:[change objectAtIndex:0]
+		                                                        created:[event isEqualToString:@"create"]]) {
+			if ([self caseVariable:[fileEvent objectAtIndex:0] of:root] != nil) {
+				[all addObject:fileEvent];
+			}
+		}
+	}
+	changes = all;
 	[self caseInstance:root.caseInstanceId sawPartsWhere:^BOOL(WFCaseOnPart *part) {
 		if (part == nil) {
 			return YES;
@@ -621,6 +640,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		break;
 	case WFCasePlanItemKindMilestone:
 	case WFCasePlanItemKindEventListener:
+	case WFCasePlanItemKindPlanFragment:
 		break;
 	}
 }
@@ -1086,7 +1106,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	[_command.jobs caseTimer:item.timer for:execution variables:[self caseVariablesOf:execution]];
 }
 
-- (BOOL)occurCaseExecution:(WFCaseExecutionEntity *)execution
+- (BOOL)occurCaseExecution:(WFCaseExecutionEntity *)execution identity:(WFIdentity *)identity
 {
 	if (!WFIsListener(execution)) {
 		[_command fail:WFCaseError(WFErrorInvalidState, @"%@ is a %@: only an event listener occurs when told",
@@ -1100,27 +1120,56 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	if (![execution.state isEqualToString:WFCaseStateAvailable]) {
 		return [self refuse:execution to:@"occur"];
 	}
+	WFCasePlanItem *item = [self planItemOf:execution];
+	if (item == nil) {
+		return NO;
+	}
+	if (![item isAuthorizedFor:identity]) {
+		[_command fail:WFCaseError(WFErrorNotAuthorized, @"%@ may not say %@ has occurred: that takes the role %@",
+			identity.userId ?: @"the caller", execution.activityId,
+			[item.authorizedRoles componentsJoinedByString:@" or "])];
+		return NO;
+	}
 	[self moveCaseExecution:execution to:WFCaseStateCompleted event:@"occur"];
 	return ![_command failed];
 }
 
-- (void)timerFiredFor:(NSString *)caseExecutionId
+- (void)timerFiredFor:(NSString *)caseExecutionId last:(BOOL)last
 {
-	WFCaseExecutionEntity *execution = caseExecutionId == nil ? nil
-		: [[_command fetch:WFCaseExecutionName
+	if (caseExecutionId == nil) {
+		return;
+	}
+	WFCaseExecutionEntity *execution = [[_command fetch:WFCaseExecutionName
 		     predicate:[NSPredicate predicateWithFormat:@"caseExecutionId == %@", caseExecutionId]
 		          sort:nil
 		         limit:1] lastObject];
-	if (WFLive(execution) && [execution.state isEqualToString:WFCaseStateAvailable]) {
-		[_command.span setAttribute:execution.caseInstanceId forKey:@"workflow.case_instance.id"];
+	if (!WFLive(execution) || ![execution.state isEqualToString:WFCaseStateAvailable]) {
+		/* Nothing waits for a cycle's next firing. */
+		for (WFJobEntity *job in [_command fetch:@"WFJob"
+		                            predicate:[NSPredicate predicateWithFormat:@"caseExecutionId == %@", caseExecutionId]
+		                                 sort:nil
+		                                limit:0]) {
+			if (![job isDeleted]) {
+				[_command.history job:job loggedAs:WFJobLogStateDeleted];
+				[_command remove:job];
+			}
+		}
+		return;
+	}
+	[_command.span setAttribute:execution.caseInstanceId forKey:@"workflow.case_instance.id"];
+	if (last) {
 		[self removeTimersOf:execution];
 		[self moveCaseExecution:execution to:WFCaseStateCompleted event:@"occur"];
+	} else {
+		/* A cycle's firing before its last: it occurs, and waits on. */
+		[self planItem:execution.activityId did:@"occur" in:execution.caseInstanceId];
 	}
 }
 
 #pragma mark - Discretionary items
 
 - (NSArray<WFCasePlanItem *> *)discretionaryItemsOf:(WFCaseExecutionEntity *)execution
+                                           identity:(WFIdentity *)identity
 {
 	WFCasePlanItem *item = [self planItemOf:execution];
 	if (item == nil) {
@@ -1145,22 +1194,29 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 				return nil;
 			}
 		}
-		if (holds) {
+		if (holds && [candidate isAuthorizedFor:identity]) {
 			[applicable addObject:candidate];
 		}
 	}
 	return applicable;
 }
 
-- (WFCaseExecutionEntity *)planDiscretionaryItem:(NSString *)planItemId in:(WFCaseExecutionEntity *)execution
+- (WFCaseExecutionEntity *)planDiscretionaryItem:(NSString *)planItemId
+                                              in:(WFCaseExecutionEntity *)execution
+                                        identity:(WFIdentity *)identity
 {
 	WFCasePlanItem *planned = nil;
-	for (WFCasePlanItem *candidate in [self discretionaryItemsOf:execution]) {
+	for (WFCasePlanItem *candidate in [self discretionaryItemsOf:execution identity:nil]) {
 		if ([candidate.planItemId isEqualToString:planItemId]) {
 			planned = candidate;
 		}
 	}
 	if ([_command failed]) {
+		return nil;
+	}
+	if (planned != nil && ![planned isAuthorizedFor:identity]) {
+		[_command fail:WFCaseError(WFErrorNotAuthorized, @"%@ may not plan %@: that takes a role it is authorized for",
+			identity.userId ?: @"the caller", planItemId)];
 		return nil;
 	}
 	if (planned == nil) {
@@ -1174,13 +1230,30 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		[self refuse:stage to:@"have discretionary items planned"];
 		return nil;
 	}
-	WFCaseExecutionEntity *child = [self createPlanItem:planned in:stage];
+	/* A plan fragment's plan items join the stage, as a stage's do as it
+	 * becomes active. */
+	NSArray *items = planned.kind == WFCasePlanItemKindPlanFragment ? planned.children : @[ planned ];
+	NSMutableArray *created = [NSMutableArray array];
+	for (WFCasePlanItem *item in items) {
+		WFCaseExecutionEntity *child = [self createPlanItem:item in:stage];
+		if ([_command failed]) {
+			return nil;
+		}
+		[created addObject:child];
+	}
+	for (WFCaseExecutionEntity *child in created) {
+		if ([_command failed]) {
+			return nil;
+		}
+		if (WFLive(child)) {
+			[self planItem:child.activityId did:@"create" in:child.caseInstanceId];
+			[self evaluateEntryOf:child];
+		}
+	}
 	if ([_command failed]) {
 		return nil;
 	}
-	[self planItem:child.activityId did:@"create" in:child.caseInstanceId];
-	[self evaluateEntryOf:child];
-	return [_command failed] ? nil : child;
+	return planned.kind == WFCasePlanItemKindPlanFragment ? stage : [created firstObject];
 }
 
 #pragma mark - Processes and cases

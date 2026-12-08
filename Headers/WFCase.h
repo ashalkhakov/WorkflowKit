@@ -2,6 +2,7 @@
 
 @class WFFeelExpression;
 @class WFFlowNode;
+@class WFIdentity;
 @class WFTimer;
 
 /* What a plan item is, as its plan item definition says. */
@@ -24,7 +25,10 @@ typedef NS_ENUM(NSInteger, WFCasePlanItemKind) {
 	/* An event listener: occurs when its timer fires (timerEventListener),
 	 * or when a case worker says it has (userEventListener,
 	 * eventListener). */
-	WFCasePlanItemKindEventListener
+	WFCasePlanItemKindEventListener,
+	/* A discretionary plan fragment: no plan item of its own; planned, its
+	 * plan items, with their sentries, join the stage. */
+	WFCasePlanItemKindPlanFragment
 };
 
 /* The states of CMMN 1.1's lifecycles (8.4) the engine has. */
@@ -48,14 +52,18 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
 /* The plan item, and its transition: create, enable, disable, reenable,
  * start, manualStart, complete, terminate or exit for a task or stage;
  * create, occur, terminate or parentTerminate for a milestone or an event
- * listener. The case file item, and create, update, replace or delete.
- * nil for a variable's. */
+ * listener. The case file item, and create, update, replace or delete --
+ * or, for an item with children, addChild or removeChild (one of them
+ * created or deleted), and for one that references others (targetRefs),
+ * addReference or removeReference (one of those created or deleted). nil
+ * for a variable's. */
 @property (nonatomic, readonly, copy) NSString *sourceRef;
 @property (nonatomic, readonly, copy) NSString *standardEvent;
 /* A case file item's part: YES, sourceRef is the item's id. */
 @property (nonatomic, readonly, getter=isCaseFileItemPart) BOOL caseFileItemPart;
 /* The variable, and what happened to it (create, update or delete); a
- * case file item's name, its replace an update. nil for a plan item's. */
+ * case file item's name, its replace an update, its child and reference
+ * events as they are. nil for a plan item's. */
 @property (nonatomic, readonly, copy) NSString *variableName;
 @property (nonatomic, readonly, copy) NSString *variableEvent;
 @end
@@ -111,8 +119,22 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
 /* A discretionary item's applicability rules, its tables' included: it
  * can be planned while each holds. */
 @property (nonatomic, readonly, copy) NSArray<WFCaseRule *> *applicabilityRules;
-/* A timer event listener's timer: a duration or a date, read as
- * Camunda's timers are. */
+/* The case roles (their names) a discretionary item's authorizedRoleRefs
+ * name, or a user event listener's: those who may plan it, or say it has
+ * occurred. Empty when it names none. */
+@property (nonatomic, readonly, copy) NSArray<NSString *> *authorizedRoles;
+/* Whether the identity may plan it, or make it occur: it holds a role of
+ * the item's authorizedRoleRefs, and of each of its planning tables',
+ * where they name any. A role is held as a candidate group is: a group of
+ * the identity's of the role's name, or, for a name:value role, its
+ * claim (WFIdentity.h). nil, a caller the engine trusts, may. */
+- (BOOL)isAuthorizedFor:(WFIdentity *)identity;
+/* A human task's performerRef: the role (its name) whose holders are its
+ * task's candidates, beside camunda:candidateGroups. nil when not set. */
+@property (nonatomic, readonly, copy) NSString *performer;
+/* A timer event listener's timer: a duration, a date, or a cycle
+ * (R/PT1H), read as Camunda's timers are. With a cycle it occurs at each
+ * repetition, and is done after the last; an unbounded one, never. */
 @property (nonatomic, readonly, strong) WFTimer *timer;
 /* What starts its timer: a plan item's or case file item's event; nil,
  * the listener's creation. */
@@ -159,6 +181,13 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
 /* The case file's items, by id: each the name of the case variable it
  * is. */
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *caseFileItems;
+/* Its case roles: id to name. */
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *roles;
+/* What creating (or deleting) the variable of a case file item also is:
+ * its parent's addChild (removeChild), and the addReference
+ * (removeReference) of each item that references it; @[name, event]
+ * pairs, the name the variable of the item it happens to. */
+- (NSArray<NSArray<NSString *> *> *)caseFileEventsOfVariable:(NSString *)name created:(BOOL)created;
 - (instancetype)init NS_UNAVAILABLE;
 /* The plan item with that id, the case plan model and discretionary
  * items included. */
@@ -169,13 +198,15 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
  * Reads CMMN 1.1, as Camunda Modeler writes it: a case plan model of
  * human, process, case and decision tasks, plain tasks, stages,
  * milestones and event listeners (timer, user and plain); planning tables
- * of discretionary items with applicability rules; the case file's items;
+ * of discretionary items -- tasks, stages and plan fragments -- with
+ * applicability rules and authorized roles; case roles, and a human
+ * task's performer; the case file's items, their children and references;
  * sentries of plan item, case file item and camunda:variableOnPart on
  * parts and if parts; manual activation, required and repetition rules;
  * Camunda's attributes on the tasks (assignment, bindings, tenants,
  * camunda:in and camunda:out, the decision's result). What it does not
- * read -- roles, case parameters, a case file item's child and reference
- * events, Camunda's listeners -- it refuses, with an error saying what.
+ * read -- case parameters, Camunda's listeners -- it refuses, with an
+ * error saying what.
  */
 @interface WFCmmnReader : NSObject
 + (NSArray<WFCaseDefinition *> *)casesFromData:(NSData *)data error:(NSError **)error;

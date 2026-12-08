@@ -117,20 +117,34 @@ WFJobError(WFErrorCode code, NSString *message)
 	NSError *error = nil;
 	BOOL scheduled = WFTimerSchedule(timer, variables, [NSDate date], &due, &repeat, &error);
 	if (!scheduled && timer.kind == WFTimerKindDuration && [timer.expression root].kind != WFFeelNodeLiteral) {
-		/* A computed timer that is not a duration may be a date. */
-		WFTimer *date = [[WFTimer alloc] initWithKind:WFTimerKindDate expression:timer.expression];
-		NSError *dateError = nil;
-		scheduled = WFTimerSchedule(date, variables, [NSDate date], &due, &repeat, &dateError);
+		/* A computed timer that is not a duration may be a date, or a
+		 * cycle. */
+		for (NSNumber *kind in @[ @(WFTimerKindDate), @(WFTimerKindCycle) ]) {
+			WFTimer *other = [[WFTimer alloc] initWithKind:(WFTimerKind)[kind integerValue] expression:timer.expression];
+			NSError *otherError = nil;
+			scheduled = scheduled || WFTimerSchedule(other, variables, [NSDate date], &due, &repeat, &otherError);
+		}
 	}
 	if (!scheduled) {
 		[_command fail:WFJobError(WFErrorInvalidState, [NSString stringWithFormat:@"%@: %@",
 			execution.activityId, [[error localizedDescription] stringByReplacingOccurrencesOfString:@"not a duration"
-			                                                                       withString:@"not a duration or a date"]])];
+			                                                                withString:@"not a duration, a date or a cycle"]])];
 		return;
 	}
-	WFJobEntity *job = [self newJob:WFJobTypeCaseTimer activityId:execution.activityId retryCycle:nil due:due
-	                      exclusive:YES processInstanceId:nil tenantId:execution.tenantId];
-	job.caseExecutionId = execution.caseExecutionId;
+	[self caseTimerDue:due repeat:repeat activityId:execution.activityId caseExecutionId:execution.caseExecutionId
+	          tenantId:execution.tenantId];
+}
+
+- (void)caseTimerDue:(NSDate *)due
+              repeat:(NSString *)repeat
+          activityId:(NSString *)activityId
+     caseExecutionId:(NSString *)caseExecutionId
+            tenantId:(NSString *)tenantId
+{
+	WFJobEntity *job = [self newJob:WFJobTypeCaseTimer activityId:activityId retryCycle:nil due:due
+	                      exclusive:YES processInstanceId:nil tenantId:tenantId];
+	job.caseExecutionId = caseExecutionId;
+	job.repeat = repeat;
 }
 
 /* A timer start event's cycle: the next job that starts an instance. */
@@ -164,8 +178,21 @@ WFJobError(WFErrorCode code, NSString *message)
 	}
 	if ([job.jobType isEqualToString:WFJobTypeCaseTimer]) {
 		NSString *caseExecutionId = job.caseExecutionId;
+		NSString *repeat = job.repeat;
+		NSDate *last = job.dueDate ?: [NSDate date];
+		NSString *activityId = job.activityId;
+		NSString *tenantId = job.tenantId;
 		[_command remove:job];
-		[_command.cases timerFiredFor:caseExecutionId];
+		/* A cycle's next firing waits on the same listener; it goes with
+		 * the listener. */
+		NSDate *due = nil;
+		NSString *remaining = nil;
+		BOOL again = repeat != nil && WFTimerNextDue(repeat, last, &due, &remaining);
+		if (again) {
+			[self caseTimerDue:due repeat:remaining activityId:activityId caseExecutionId:caseExecutionId
+			          tenantId:tenantId];
+		}
+		[_command.cases timerFiredFor:caseExecutionId last:!again];
 		return;
 	}
 	NSString *type = job.jobType;

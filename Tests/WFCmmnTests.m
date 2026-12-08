@@ -211,6 +211,79 @@ WFCmmnDocumentWithFile(NSString *file, NSString *body)
 	XCTAssertNotNil(big.condition);
 }
 
+/* Case roles: who may plan a discretionary item -- each of its tables'
+ * roles and its own -- or make a user event listener occur, and whose
+ * holders a human task's performerRef makes its candidates. */
+- (void)testReadsCaseRoles
+{
+	NSError *error = nil;
+	NSString *xml =
+		@"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" "
+		 @"xmlns:camunda=\"http://camunda.org/schema/1.0/cmmn\" id=\"d\" targetNamespace=\"t\">"
+		 @"<cmmn:case id=\"claim\"><cmmn:casePlanModel id=\"plan\">"
+		 @"<cmmn:planItem id=\"PI_go\" definitionRef=\"go\"/>"
+		 @"<cmmn:planItem id=\"PI_check\" definitionRef=\"check\"/>"
+		 @"<cmmn:planningTable id=\"pt\" authorizedRoleRefs=\"R_clerk R_head\">"
+		 @"<cmmn:discretionaryItem id=\"DI_note\" definitionRef=\"note\" authorizedRoleRefs=\"R_head\"/>"
+		 @"<cmmn:discretionaryItem id=\"DI_call\" definitionRef=\"call\"/></cmmn:planningTable>"
+		 @"<cmmn:userEventListener id=\"go\" authorizedRoleRefs=\"R_head\"/>"
+		 @"<cmmn:humanTask id=\"check\" performerRef=\"R_clerk\" camunda:candidateGroups=\"audit\"/>"
+		 @"<cmmn:task id=\"note\"/><cmmn:task id=\"call\"/>"
+		 @"</cmmn:casePlanModel><cmmn:caseRoles id=\"roles\"><cmmn:role id=\"R_clerk\" name=\"clerk\"/>"
+		 @"<cmmn:role id=\"R_head\" name=\"dept:head\"/></cmmn:caseRoles></cmmn:case></cmmn:definitions>";
+	WFCaseDefinition *definition = [[WFCmmnReader casesFromXMLString:xml error:&error] firstObject];
+	XCTAssertNotNil(definition, @"%@", error);
+	XCTAssertEqualObjects(definition.roles, (@{ @"R_clerk": @"clerk", @"R_head": @"dept:head" }));
+	WFIdentity *clerk = [WFIdentity identityWithUserId:@"ann" groups:@[ @"clerk" ] claims:nil];
+	WFIdentity *head = [WFIdentity identityWithUserId:@"bob" groups:nil claims:@{ @"dept": @"head" }];
+	WFIdentity *nobody = [WFIdentity identityWithUserId:@"cy" groups:@[ @"audit" ] claims:nil];
+	WFCasePlanItem *note = [definition planItemWithId:@"DI_note"];
+	WFCasePlanItem *call = [definition planItemWithId:@"DI_call"];
+	WFCasePlanItem *go = [definition planItemWithId:@"PI_go"];
+	XCTAssertEqualObjects(note.authorizedRoles, @[ @"dept:head" ]);
+	XCTAssertEqualObjects(call.authorizedRoles, @[], @"only its table's");
+	XCTAssertFalse([note isAuthorizedFor:clerk], @"the table's role, but not its own");
+	XCTAssertTrue([note isAuthorizedFor:head]);
+	XCTAssertTrue([call isAuthorizedFor:clerk]);
+	XCTAssertFalse([call isAuthorizedFor:nobody]);
+	XCTAssertTrue([call isAuthorizedFor:nil], @"a trusted caller");
+	XCTAssertTrue([go isAuthorizedFor:head]);
+	XCTAssertFalse([go isAuthorizedFor:clerk]);
+	WFCasePlanItem *check = [definition planItemWithId:@"PI_check"];
+	XCTAssertEqualObjects(check.performer, @"clerk");
+	XCTAssertTrue([[[(WFTask *)check.work candidateGroups] expressionString] rangeOfString:@"clerk"].location
+		!= NSNotFound, @"its holders are candidates: %@", [[(WFTask *)check.work candidateGroups] expressionString]);
+}
+
+/* A discretionary plan fragment: its plan items and sentries read as the
+ * stage's, there once it is planned. A timer event listener's cycle. */
+- (void)testReadsPlanFragmentsAndCycles
+{
+	WFCaseDefinition *definition = [self read:@"" body:
+		@"<cmmn:planItem id=\"PI_tick\" definitionRef=\"tick\"/>"
+		 @"<cmmn:planningTable id=\"pt\"><cmmn:discretionaryItem id=\"DI_audit\" definitionRef=\"audit\"/>"
+		 @"</cmmn:planningTable>"
+		 @"<cmmn:planFragment id=\"audit\" name=\"Audit\">"
+		 @"<cmmn:planItem id=\"PI_collect\" definitionRef=\"collect\"/>"
+		 @"<cmmn:planItem id=\"PI_sign\" definitionRef=\"sign\"><cmmn:entryCriterion sentryRef=\"collected\"/>"
+		 @"</cmmn:planItem><cmmn:sentry id=\"collected\"><cmmn:planItemOnPart sourceRef=\"PI_collect\">"
+		 @"<cmmn:standardEvent>complete</cmmn:standardEvent></cmmn:planItemOnPart></cmmn:sentry></cmmn:planFragment>"
+		 @"<cmmn:task id=\"collect\"/><cmmn:humanTask id=\"sign\" camunda:assignee=\"ann\"/>"
+		 @"<cmmn:timerEventListener id=\"tick\"><cmmn:timerExpression>R3/PT1H</cmmn:timerExpression>"
+		 @"</cmmn:timerEventListener>"];
+	WFCasePlanItem *audit = [definition planItemWithId:@"DI_audit"];
+	XCTAssertEqual(audit.kind, WFCasePlanItemKindPlanFragment);
+	XCTAssertEqualObjects(audit.name, @"Audit");
+	XCTAssertTrue(audit.isDiscretionary);
+	XCTAssertEqualObjects([audit.children valueForKey:@"planItemId"], (@[ @"PI_collect", @"PI_sign" ]));
+	XCTAssertEqual([[audit.children lastObject] parent], definition.planModel, @"planned into the stage");
+	XCTAssertEqual([[[audit.children lastObject] entryCriteria] count], (NSUInteger)1);
+	XCTAssertNotNil([[audit.children lastObject] work]);
+	XCTAssertEqualObjects([definition.planModel.discretionaryItems valueForKey:@"planItemId"], @[ @"DI_audit" ]);
+	XCTAssertEqualObjects([definition.planModel.children valueForKey:@"planItemId"], @[ @"PI_tick" ]);
+	XCTAssertEqual([definition planItemWithId:@"PI_tick"].timer.kind, WFTimerKindCycle);
+}
+
 /* What the engine does not run is refused as the document is read, with
  * a message that says what. */
 - (void)testRefusesWhatTheEngineDoesNotRun
@@ -223,11 +296,9 @@ WFCmmnDocumentWithFile(NSString *file, NSString *body)
 		      @"<cmmn:sentry id=\"s\"><cmmn:ifPart><cmmn:condition>${true}</cmmn:condition></cmmn:ifPart></cmmn:sentry>"
 		      @"<cmmn:eventListener id=\"l\"/>"), @"an event listener has no entry or exit criteria" ],
 		@[ @"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:userEventListener id=\"l\" authorizedRoleRefs=\"r\"/>",
-		   @"no case roles" ],
+		   @"PI_l: authorizedRoleRefs r names no role of the case" ],
 		@[ @"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\"/>",
 		   @"needs a timerExpression" ],
-		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\">"
-		      @"<cmmn:timerExpression>R3/PT1H</cmmn:timerExpression></cmmn:timerEventListener>"), @"it has no cycle" ],
 		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\">"
 		      @"<cmmn:timerExpression>soon</cmmn:timerExpression></cmmn:timerEventListener>"), @"not an ISO-8601 duration" ],
 		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\">"
@@ -239,9 +310,20 @@ WFCmmnDocumentWithFile(NSString *file, NSString *body)
 		@[ (@"<cmmn:planningTable id=\"pt\"><cmmn:discretionaryItem id=\"DI_t\" definitionRef=\"t\" "
 		      @"applicabilityRuleRefs=\"nothing\"/></cmmn:planningTable><cmmn:task id=\"t\"/>"),
 		   @"names no applicability rule" ],
-		@[ (@"<cmmn:planningTable id=\"pt\" authorizedRoleRefs=\"r\"/>"), @"no case roles" ],
+		@[ (@"<cmmn:planningTable id=\"pt\" authorizedRoleRefs=\"r\"/>"), @"pt: authorizedRoleRefs r names no role" ],
+		@[ (@"<cmmn:planItem id=\"PI_f\" definitionRef=\"f\"/><cmmn:planFragment id=\"f\">"
+		      @"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"/></cmmn:planFragment><cmmn:task id=\"t\"/>"),
+		   @"a plan fragment is planned, as a discretionary item" ],
+		@[ (@"<cmmn:planningTable id=\"pt\"><cmmn:discretionaryItem id=\"DI_f\" definitionRef=\"f\"/>"
+		      @"</cmmn:planningTable><cmmn:planFragment id=\"f\"/>"), @"plan fragment f has no plan items" ],
+		@[ (@"<cmmn:planningTable id=\"pt\"><cmmn:discretionaryItem id=\"DI_f\" definitionRef=\"f\">"
+		      @"<cmmn:entryCriterion sentryRef=\"s\"/></cmmn:discretionaryItem></cmmn:planningTable>"
+		      @"<cmmn:sentry id=\"s\"><cmmn:ifPart><cmmn:condition>${true}</cmmn:condition></cmmn:ifPart></cmmn:sentry>"
+		      @"<cmmn:planFragment id=\"f\"><cmmn:planItem id=\"PI_t\" definitionRef=\"t\"/></cmmn:planFragment>"
+		      @"<cmmn:task id=\"t\"/>"), @"a plan fragment has no entryCriterion" ],
 		@[ @"<cmmn:planItem id=\"PI_x\" definitionRef=\"nothing\"/>", @"names no plan item definition" ],
-		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" performerRef=\"r\"/>"], @"performerRef" ],
+		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" performerRef=\"r\"/>"],
+		   @"PI_t: performerRef r names no role of the case" ],
 		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" camunda:formKey=\"f\"/>"], @"formKey" ],
 		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\"><cmmn:extensionElements>"
 		      @"<camunda:taskListener event=\"create\"/></cmmn:extensionElements></cmmn:humanTask>"], @"taskListener" ],
@@ -304,14 +386,26 @@ WFCmmnDocumentWithFile(NSString *file, NSString *body)
 		                                        error:&error]);
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"case parameters"].location != NSNotFound, @"%@", error);
 
-	/* A case file item's children and references are no variable's. */
+	/* A case file item's child events need children, its reference
+	 * events references. */
 	NSString *onFile = @"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"><cmmn:entryCriterion sentryRef=\"s\"/></cmmn:planItem>"
-		@"<cmmn:sentry id=\"s\"><cmmn:caseFileItemOnPart sourceRef=\"CFI_a\"><cmmn:standardEvent>addChild"
+		@"<cmmn:sentry id=\"s\"><cmmn:caseFileItemOnPart sourceRef=\"CFI_a\"><cmmn:standardEvent>%@"
 		@"</cmmn:standardEvent></cmmn:caseFileItemOnPart></cmmn:sentry><cmmn:task id=\"t\"/>";
-	XCTAssertNil([WFCmmnReader casesFromXMLString:WFCmmnDocumentWithFile(@"<cmmn:caseFileItem id=\"CFI_a\" name=\"a\"/>",
-	                                                                      onFile) error:&error]);
-	XCTAssertTrue([[error localizedDescription] rangeOfString:@"addChild is not supported"].location != NSNotFound,
-		@"%@", error);
+	NSDictionary *fileRefusals = @{ @"addChild": @"case file item CFI_a has no children, so no addChild",
+		@"removeReference": @"case file item CFI_a references no other (targetRefs), so no removeReference",
+		@"rename": @"a case file item has no standard event rename" };
+	for (NSString *event in fileRefusals) {
+		XCTAssertNil([WFCmmnReader casesFromXMLString:WFCmmnDocumentWithFile(@"<cmmn:caseFileItem id=\"CFI_a\" name=\"a\"/>",
+		                                                                      [NSString stringWithFormat:onFile, event])
+		                                        error:&error]);
+		XCTAssertTrue([[error localizedDescription] rangeOfString:[fileRefusals objectForKey:event]].location
+			!= NSNotFound, @"%@", error);
+	}
+	XCTAssertNil([WFCmmnReader casesFromXMLString:WFCmmnDocumentWithFile(
+		@"<cmmn:caseFileItem id=\"CFI_a\" name=\"a\" targetRefs=\"CFI_x\"/>",
+		@"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"/><cmmn:task id=\"t\"/>") error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"CFI_a: targetRefs CFI_x is no case file item"].location
+		!= NSNotFound, @"%@", error);
 	XCTAssertNil([WFCmmnReader casesFromXMLString:WFCmmnDocumentWithFile(
 		@"<cmmn:caseFileItem id=\"CFI_a\" name=\"a\"/><cmmn:caseFileItem id=\"CFI_b\" name=\"a\"/>",
 		@"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"/><cmmn:task id=\"t\"/>") error:&error]);

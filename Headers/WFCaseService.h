@@ -97,20 +97,36 @@
 - (BOOL)closeCaseInstance:(NSString *)caseInstanceId error:(NSError **)error;
 
 /* An available user event listener (or plain one) occurs: its on parts'
- * sentries see it. A timer event listener occurs by its job. */
+ * sentries see it. A timer event listener occurs by its job. The
+ * identity, when given, must hold one of the listener's authorized roles
+ * (-[WFCasePlanItem isAuthorizedFor:]); without one, the caller is
+ * trusted. */
 - (BOOL)occurCaseExecution:(NSString *)caseExecutionId error:(NSError **)error;
+- (BOOL)occurCaseExecution:(NSString *)caseExecutionId
+                  identity:(WFIdentity *)identity
+                     error:(NSError **)error;
 
 /* What a case worker can plan now in an active stage or case instance,
  * or through an active human task: the discretionary items of its
- * planning table whose applicability rules hold. */
+ * planning table whose applicability rules hold, and, given an identity,
+ * that it may plan. */
 - (NSArray<WFCasePlanItem *> *)discretionaryItemsOfCaseExecution:(NSString *)caseExecutionId
+                                                           error:(NSError **)error;
+- (NSArray<WFCasePlanItem *> *)discretionaryItemsOfCaseExecution:(NSString *)caseExecutionId
+                                                        identity:(WFIdentity *)identity
                                                            error:(NSError **)error;
 /* One of them planned into its stage (a human task's: the task's stage),
  * variables set on the case instance first: its execution, as it is once
- * its criteria have had their say. */
+ * its criteria have had their say. A plan fragment has none: its plan
+ * items join the stage, and the stage's execution is answered. */
 - (WFCaseExecution *)planDiscretionaryItem:(NSString *)planItemId
                            inCaseExecution:(NSString *)caseExecutionId
                                  variables:(NSDictionary *)variables
+                                     error:(NSError **)error;
+- (WFCaseExecution *)planDiscretionaryItem:(NSString *)planItemId
+                           inCaseExecution:(NSString *)caseExecutionId
+                                 variables:(NSDictionary *)variables
+                                  identity:(WFIdentity *)identity
                                      error:(NSError **)error;
 
 /* The case instance's variables, given it or any of its executions. */

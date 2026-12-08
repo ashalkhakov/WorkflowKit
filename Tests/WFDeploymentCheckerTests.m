@@ -112,7 +112,7 @@ WFIds(NSArray<WFProblem *> *problems)
 	problems = [WFDeploymentChecker problemsInResources:@{ @"claim.cmmn": WFBytes(roles) }];
 	XCTAssertEqual([problems count], (NSUInteger)1, @"%@", problems);
 	XCTAssertEqualObjects([[problems firstObject] resourceName], @"claim.cmmn");
-	XCTAssertTrue([[[problems firstObject] message] rangeOfString:@"no case roles"].location != NSNotFound,
+	XCTAssertTrue([[[problems firstObject] message] rangeOfString:@"r names no role of the case"].location != NSNotFound,
 		@"%@", problems);
 }
 

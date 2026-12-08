@@ -742,6 +742,49 @@
 	XCTAssertEqualObjects([[engine.caseService variablesOfCaseExecution:cid error:&error] objectForKey:@"why"], @"later");
 }
 
+/* Case roles through the API: the caller's groups are what hold them. */
+- (void)testODataCaseRoles
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	ODataService *service = [self serviceFor:engine];
+	NSString *cmmn = @"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" id=\"d\">"
+		@"<cmmn:case id=\"claim\"><cmmn:casePlanModel id=\"plan\">"
+		@"<cmmn:planItem id=\"go\" definitionRef=\"goDef\"/><cmmn:planItem id=\"open\" definitionRef=\"openDef\"/>"
+		@"<cmmn:userEventListener id=\"goDef\" authorizedRoleRefs=\"head\"/><cmmn:task id=\"openDef\"/>"
+		@"<cmmn:task id=\"noteDef\"/><cmmn:planningTable id=\"t\" authorizedRoleRefs=\"head\">"
+		@"<cmmn:discretionaryItem id=\"note\" definitionRef=\"noteDef\"/></cmmn:planningTable></cmmn:casePlanModel>"
+		@"<cmmn:caseRoles id=\"roles\"><cmmn:role id=\"head\" name=\"heads\"/></cmmn:caseRoles></cmmn:case>"
+		@"</cmmn:definitions>";
+	XCTAssertNotNil([engine.repositoryService deployResources:@{ @"claim.cmmn": [cmmn dataUsingEncoding:NSUTF8StringEncoding] }
+	                                                     name:@"claim" filterDuplicates:NO error:&error], @"%@", error);
+	NSString *cid = [engine.caseService createCaseInstanceByKey:@"claim" businessKey:nil variables:nil
+	                                                      error:&error].caseInstanceId;
+	XCTAssertNotNil(cid, @"%@", error);
+	NSDictionary *clerk = @{ @"X-User": @"ann", @"X-Groups": @"clerks", @"X-Scopes": @"Cases.Work" };
+	NSDictionary *head = @{ @"X-User": @"bob", @"X-Groups": @"heads", @"X-Scopes": @"Cases.Work" };
+	NSString *root = [NSString stringWithFormat:@"CaseExecutions('%@')", cid];
+	NSString *offered = [root stringByAppendingString:@"/WorkflowKit.DiscretionaryItems()"];
+	XCTAssertEqualObjects([[self jsonOf:[self send:@"GET" path:offered body:nil headers:clerk service:service]]
+		objectForKey:@"value"], @[]);
+	XCTAssertEqualObjects([[self jsonOf:[self send:@"GET" path:offered body:nil headers:head service:service]]
+		objectForKey:@"value"], @[ @"note" ]);
+	NSString *plan = [root stringByAppendingString:@"/WorkflowKit.PlanItem"];
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:plan body:@{ @"PlanItemId": @"note" } headers:clerk
+	                                  service:service]]), (NSInteger)403);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:plan body:@{ @"PlanItemId": @"note" } headers:head
+	                                  service:service]]), (NSInteger)204);
+	NSString *go = nil;
+	for (WFCaseExecution *execution in [engine.caseService caseExecutionsOfCaseInstance:cid]) {
+		if ([execution.activityId isEqualToString:@"go"]) {
+			go = [NSString stringWithFormat:@"CaseExecutions('%@')/WorkflowKit.Occur", execution.caseExecutionId];
+		}
+	}
+	NSDictionary *refused = [self send:@"POST" path:go body:nil headers:clerk service:service];
+	XCTAssertEqual([self statusOf:refused], (NSInteger)403, @"%@", [refused objectForKey:@"text"]);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:go body:nil headers:head service:service]]), (NSInteger)204);
+}
+
 /* Cases through the API: created, their executions and variables read,
  * worked by case workers with their scope, each tenant's apart. */
 - (void)testODataWorksCases

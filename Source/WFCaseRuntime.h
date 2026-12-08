@@ -7,6 +7,7 @@
 @class WFExecutionEntity;
 @class WFTaskEntity;
 @class WFCallActivity;
+@class WFIdentity;
 
 /*
  * The case engine: case instances and their plan items' lifecycles, as
@@ -43,18 +44,25 @@
 - (BOOL)terminateCaseExecution:(WFCaseExecutionEntity *)execution;
 - (BOOL)closeCaseInstance:(WFCaseExecutionEntity *)caseInstance;
 /* A user or plain event listener occurs; NO, with the command failed,
- * for anything else, or one no longer available. */
-- (BOOL)occurCaseExecution:(WFCaseExecutionEntity *)execution;
-/* A timer event listener's job ran: it occurs, if it still waits. */
-- (void)timerFiredFor:(NSString *)caseExecutionId;
+ * for anything else, one no longer available, or an identity (nil:
+ * trusted) without a role it is authorized for. */
+- (BOOL)occurCaseExecution:(WFCaseExecutionEntity *)execution identity:(WFIdentity *)identity;
+/* A timer event listener's job ran: it occurs, if it still waits; the
+ * last of its timer's firings (all but a cycle's are) completes it. */
+- (void)timerFiredFor:(NSString *)caseExecutionId last:(BOOL)last;
 /* The discretionary items a case worker can plan now in an active stage
  * (or case instance), or through an active human task: those of its
- * planning table whose applicability rules hold. nil, with the command
- * failed, for an execution with none to plan. */
-- (NSArray<WFCasePlanItem *> *)discretionaryItemsOf:(WFCaseExecutionEntity *)execution;
+ * planning table whose applicability rules hold, and that the identity
+ * (nil: trusted) is authorized to plan. nil, with the command failed,
+ * for an execution with none to plan. */
+- (NSArray<WFCasePlanItem *> *)discretionaryItemsOf:(WFCaseExecutionEntity *)execution
+                                           identity:(WFIdentity *)identity;
 /* One of them planned: an execution of it in the stage, available and
- * then entered as its criteria say. */
-- (WFCaseExecutionEntity *)planDiscretionaryItem:(NSString *)planItemId in:(WFCaseExecutionEntity *)execution;
+ * then entered as its criteria say; a plan fragment's plan items each
+ * one, and the stage answered. */
+- (WFCaseExecutionEntity *)planDiscretionaryItem:(NSString *)planItemId
+                                              in:(WFCaseExecutionEntity *)execution
+                                        identity:(WFIdentity *)identity;
 /* A case's human task done: its variables set on the case instance, and
  * its plan item completed. */
 - (BOOL)completeCaseTask:(WFTaskEntity *)task variables:(NSDictionary *)variables;

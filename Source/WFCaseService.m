@@ -305,19 +305,31 @@
 
 - (BOOL)occurCaseExecution:(NSString *)caseExecutionId error:(NSError **)error
 {
+	return [self occurCaseExecution:caseExecutionId identity:nil error:error];
+}
+
+- (BOOL)occurCaseExecution:(NSString *)caseExecutionId identity:(WFIdentity *)identity error:(NSError **)error
+{
 	return [self on:caseExecutionId variables:nil method:_cmd
 	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		return [command.cases occurCaseExecution:execution];
+		return [command.cases occurCaseExecution:execution identity:identity];
 	} error:error];
 }
 
 - (NSArray<WFCasePlanItem *> *)discretionaryItemsOfCaseExecution:(NSString *)caseExecutionId
                                                            error:(NSError **)error
 {
+	return [self discretionaryItemsOfCaseExecution:caseExecutionId identity:nil error:error];
+}
+
+- (NSArray<WFCasePlanItem *> *)discretionaryItemsOfCaseExecution:(NSString *)caseExecutionId
+                                                        identity:(WFIdentity *)identity
+                                                           error:(NSError **)error
+{
 	__block NSArray *items = nil;
 	BOOL ok = [self on:caseExecutionId variables:nil method:_cmd
 	              step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		items = [command.cases discretionaryItemsOf:execution];
+		items = [command.cases discretionaryItemsOf:execution identity:identity];
 		return items != nil;
 	} error:error];
 	return ok ? items : nil;
@@ -328,10 +340,20 @@
                                  variables:(NSDictionary *)variables
                                      error:(NSError **)error
 {
+	return [self planDiscretionaryItem:planItemId inCaseExecution:caseExecutionId variables:variables identity:nil
+	                             error:error];
+}
+
+- (WFCaseExecution *)planDiscretionaryItem:(NSString *)planItemId
+                           inCaseExecution:(NSString *)caseExecutionId
+                                 variables:(NSDictionary *)variables
+                                  identity:(WFIdentity *)identity
+                                     error:(NSError **)error
+{
 	__block WFCaseExecution *planned = nil;
 	BOOL ok = [self on:caseExecutionId variables:variables method:_cmd
 	              step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
-		WFCaseExecutionEntity *row = [command.cases planDiscretionaryItem:planItemId in:execution];
+		WFCaseExecutionEntity *row = [command.cases planDiscretionaryItem:planItemId in:execution identity:identity];
 		planned = row != nil ? [WFCaseExecution wf_executionWithEntity:row] : nil;
 		return row != nil;
 	} error:error];

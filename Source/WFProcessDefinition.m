@@ -226,10 +226,7 @@
 		return YES;
 	}
 	for (NSString *entry in self.candidateStarterGroups) {
-		NSString *groupId = nil, *claimName = nil, *claimValue = nil;
-		WFSplitCandidate(entry, &groupId, &claimName, &claimValue);
-		if (groupId != nil ? [identity.groups containsObject:groupId]
-		                   : [[identity valuesOfClaim:claimName] containsObject:claimValue]) {
+		if ([identity isInGroup:entry]) {
 			return YES;
 		}
 	}

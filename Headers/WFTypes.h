@@ -113,7 +113,10 @@ typedef NS_ENUM(NSInteger, WFErrorCode) {
 	 * required, outside its constraints. */
 	WFErrorInvalidFormData,
 	/* A CMMN resource the engine cannot read. */
-	WFErrorInvalidCmmn
+	WFErrorInvalidCmmn,
+	/* The caller does not hold a role the step needs: a case role that
+	 * plans a discretionary item or makes a user event listener occur. */
+	WFErrorNotAuthorized
 };
 
 WORKFLOWKIT_EXPORT NSString * const WFErrorDomain;

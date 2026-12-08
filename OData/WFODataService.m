@@ -74,6 +74,8 @@ WFODataError(NSError *error)
 	switch ((WFErrorCode)[error code]) {
 	case WFErrorUnknownElement:
 		return ODataServiceError(404, message);
+	case WFErrorNotAuthorized:
+		return ODataServiceError(403, message);
 	case WFErrorHandler:
 		/* Host code that is not there: the server's to fix. */
 		return ODataServiceError(500, message);

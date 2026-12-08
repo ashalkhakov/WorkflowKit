@@ -703,7 +703,7 @@ static NSString * const WFCasePlainTask = @"<cmmn:task id=\"$ID\"/>";
 	XCTAssertEqualWithAccuracy([timer.dueDate timeIntervalSinceNow], 86400.0, 60.0);
 	XCTAssertNil([engine.caseService createCaseInstanceByKey:@"t" businessKey:nil
 	                                               variables:@{ @"due": @"whenever" } error:&error]);
-	XCTAssertTrue([[error localizedDescription] rangeOfString:@"not a duration or a date"].location != NSNotFound,
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"not a duration, a date or a cycle"].location != NSNotFound,
 		@"%@", error);
 	XCTAssertTrue([engine.caseService completeCaseExecution:[self execution:@"open" of:cid engine:engine].caseExecutionId
 	                                              variables:nil error:&error], @"%@", error);
@@ -810,6 +810,190 @@ static NSString * const WFCasePlainTask = @"<cmmn:task id=\"$ID\"/>";
 	 * that would wait for it, as a variable on part's is. */
 	cid = [self createCase:@"f" variables:@{ @"document": @"scan" } engine:engine].caseInstanceId;
 	XCTAssertEqualObjects([[self states:cid engine:engine] objectForKey:@"file"], WFCaseStateAvailable);
+}
+
+/* A case file item's child created or deleted is its parent's addChild
+ * or removeChild; an item that another references (targetRefs) created
+ * or deleted, the referencing item's addReference or removeReference --
+ * while that item is there. */
+- (void)testCaseFileChildrenAndReferences
+{
+	NSError *error = nil;
+	NSString *(^on)(NSString *, NSString *, NSString *) = ^NSString *(NSString *sentry, NSString *item, NSString *event) {
+		return [NSString stringWithFormat:@"<cmmn:sentry id=\"%@\"><cmmn:caseFileItemOnPart sourceRef=\"%@\">"
+			@"<cmmn:standardEvent>%@</cmmn:standardEvent></cmmn:caseFileItemOnPart></cmmn:sentry>", sentry, item, event];
+	};
+	NSString *body = [@[
+		WFCaseItem(@"paged", @"<cmmn:entryCriterion sentryRef=\"added\"/>", @"<cmmn:milestone id=\"$ID\"/>"),
+		WFCaseItem(@"unpaged", @"<cmmn:entryCriterion sentryRef=\"removed\"/>", @"<cmmn:milestone id=\"$ID\"/>"),
+		WFCaseItem(@"linked", @"<cmmn:entryCriterion sentryRef=\"referenced\"/>", @"<cmmn:milestone id=\"$ID\"/>"),
+		WFCaseItem(@"unlinked", @"<cmmn:entryCriterion sentryRef=\"unreferenced\"/>", @"<cmmn:milestone id=\"$ID\"/>"),
+		on(@"added", @"CFI_folder", @"addChild"), on(@"removed", @"CFI_folder", @"removeChild"),
+		on(@"referenced", @"CFI_index", @"addReference"), on(@"unreferenced", @"CFI_index", @"removeReference"),
+	] componentsJoinedByString:@""];
+	WFProcessEngine *engine = [self caseEngine:@{ @"f.cmmn": WFCaseDocumentWithFile(@"f",
+		@"<cmmn:caseFileItem id=\"CFI_folder\" name=\"folder\"><cmmn:children>"
+		 @"<cmmn:caseFileItem id=\"CFI_page\" name=\"page\"/></cmmn:children></cmmn:caseFileItem>"
+		 @"<cmmn:caseFileItem id=\"CFI_index\" name=\"index\" targetRefs=\"CFI_page\"/>", body) }];
+	NSString *cid = [self createCase:@"f" variables:nil engine:engine].caseInstanceId;
+	NSDictionary *waiting = @{ @"paged": WFCaseStateAvailable, @"unpaged": WFCaseStateAvailable,
+		@"linked": WFCaseStateAvailable, @"unlinked": WFCaseStateAvailable };
+	XCTAssertEqualObjects([self states:cid engine:engine], waiting);
+	XCTAssertTrue([engine.caseService setVariables:@{ @"page": @1 } ofCaseExecution:cid error:&error], @"%@", error);
+	XCTAssertEqualObjects([self states:cid engine:engine], waiting, @"no folder, no index: nothing to add it to");
+	XCTAssertTrue([engine.caseService removeVariables:@[ @"page" ] ofCaseExecution:cid error:&error], @"%@", error);
+
+	XCTAssertTrue([engine.caseService setVariables:(@{ @"folder": @"f", @"index": @"i" }) ofCaseExecution:cid
+	                                         error:&error], @"%@", error);
+	XCTAssertEqualObjects([self states:cid engine:engine], waiting, @"neither is a child or referenced");
+	XCTAssertTrue([engine.caseService setVariables:@{ @"page": @1 } ofCaseExecution:cid error:&error], @"%@", error);
+	XCTAssertEqualObjects([self states:cid engine:engine], (@{ @"unpaged": WFCaseStateAvailable,
+		@"unlinked": WFCaseStateAvailable }));
+	XCTAssertTrue([engine.caseService setVariables:@{ @"page": @2 } ofCaseExecution:cid error:&error], @"%@", error);
+	XCTAssertEqual([[self states:cid engine:engine] count], (NSUInteger)2, @"an update adds nothing");
+	XCTAssertTrue([engine.caseService removeVariables:@[ @"page" ] ofCaseExecution:cid error:&error], @"%@", error);
+	XCTAssertEqualObjects([self states:cid engine:engine], @{});
+}
+
+/* Case roles: a user event listener occurs, and a discretionary item is
+ * planned, only for an identity holding a role they are authorized for;
+ * a trusted caller (no identity) may. A human task's performer's holders
+ * are its candidates. */
+- (void)testCaseRoles
+{
+	NSError *error = nil;
+	NSString *xml =
+		@"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" "
+		 @"xmlns:camunda=\"http://camunda.org/schema/1.0/cmmn\" id=\"d\" targetNamespace=\"t\">"
+		 @"<cmmn:case id=\"r\"><cmmn:casePlanModel id=\"plan\">"
+		 @"<cmmn:planItem id=\"go\" definitionRef=\"def_go\"/>"
+		 @"<cmmn:planItem id=\"check\" definitionRef=\"def_check\"/>"
+		 @"<cmmn:planningTable id=\"pt\" authorizedRoleRefs=\"clerk head\">"
+		 @"<cmmn:discretionaryItem id=\"note\" definitionRef=\"def_note\" authorizedRoleRefs=\"head\"/>"
+		 @"<cmmn:discretionaryItem id=\"call\" definitionRef=\"def_call\"/></cmmn:planningTable>"
+		 @"<cmmn:userEventListener id=\"def_go\" authorizedRoleRefs=\"head\"/>"
+		 @"<cmmn:humanTask id=\"def_check\" performerRef=\"clerk\" camunda:candidateGroups=\"audit\"/>"
+		 @"<cmmn:task id=\"def_note\"/><cmmn:task id=\"def_call\"/>"
+		 @"</cmmn:casePlanModel><cmmn:caseRoles id=\"roles\"><cmmn:role id=\"clerk\" name=\"clerks\"/>"
+		 @"<cmmn:role id=\"head\" name=\"dept:head\"/></cmmn:caseRoles></cmmn:case></cmmn:definitions>";
+	WFProcessEngine *engine = [self caseEngine:@{ @"r.cmmn": [xml dataUsingEncoding:NSUTF8StringEncoding] }];
+	NSString *cid = [self createCase:@"r" variables:nil engine:engine].caseInstanceId;
+	WFIdentity *clerk = [WFIdentity identityWithUserId:@"ann" groups:@[ @"clerks" ] claims:nil];
+	WFIdentity *head = [WFIdentity identityWithUserId:@"bob" groups:nil claims:@{ @"dept": @[ @"head" ] }];
+	WFIdentity *outsider = [WFIdentity identityWithUserId:@"cy" groups:@[ @"audit" ] claims:nil];
+
+	NSString *go = [self execution:@"go" of:cid engine:engine].caseExecutionId;
+	XCTAssertFalse([engine.caseService occurCaseExecution:go identity:clerk error:&error]);
+	XCTAssertEqual([error code], (NSInteger)WFErrorNotAuthorized, @"%@", error);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"ann may not say go has occurred"].location != NSNotFound,
+		@"%@", error);
+	XCTAssertTrue([engine.caseService occurCaseExecution:go identity:head error:&error], @"%@", error);
+
+	XCTAssertEqualObjects([[engine.caseService discretionaryItemsOfCaseExecution:cid identity:clerk error:&error]
+		valueForKey:@"planItemId"], @[ @"call" ], @"%@", error);
+	XCTAssertEqualObjects([[engine.caseService discretionaryItemsOfCaseExecution:cid identity:head error:&error]
+		valueForKey:@"planItemId"], (@[ @"note", @"call" ]), @"%@", error);
+	XCTAssertEqualObjects([engine.caseService discretionaryItemsOfCaseExecution:cid identity:outsider error:&error], @[]);
+	XCTAssertEqualObjects([[engine.caseService discretionaryItemsOfCaseExecution:cid error:&error]
+		valueForKey:@"planItemId"], (@[ @"note", @"call" ]), @"a trusted caller: %@", error);
+	XCTAssertNil([engine.caseService planDiscretionaryItem:@"note" inCaseExecution:cid variables:nil identity:clerk
+	                                                 error:&error]);
+	XCTAssertEqual([error code], (NSInteger)WFErrorNotAuthorized, @"%@", error);
+	XCTAssertNotNil([engine.caseService planDiscretionaryItem:@"note" inCaseExecution:cid variables:nil identity:head
+	                                                    error:&error], @"%@", error);
+	XCTAssertNotNil([engine.caseService planDiscretionaryItem:@"call" inCaseExecution:cid variables:nil identity:clerk
+	                                                    error:&error], @"%@", error);
+
+	WFWorkItem *task = [[engine.taskService tasksForCaseInstance:cid] firstObject];
+	XCTAssertEqualObjects([NSSet setWithArray:task.candidateGroups], ([NSSet setWithObjects:@"audit", @"clerks", nil]));
+	XCTAssertEqualObjects([[engine.taskService tasksForCandidateGroup:@"clerks"] valueForKey:@"taskId"], @[ task.taskId ]);
+}
+
+/* A discretionary plan fragment, planned: its plan items join the stage,
+ * entered as their sentries say. */
+- (void)testPlanFragments
+{
+	NSError *error = nil;
+	NSString *body = [@[
+		WFCaseItem(@"open", nil, WFCasePlainTask),
+		@"<cmmn:planningTable id=\"pt\"><cmmn:discretionaryItem id=\"audit\" definitionRef=\"def_audit\"/>"
+		 @"</cmmn:planningTable><cmmn:planFragment id=\"def_audit\">",
+		WFCaseItem(@"collect", nil, WFCasePlainTask),
+		WFCaseItem(@"sign", @"<cmmn:entryCriterion sentryRef=\"collected\"/>", WFCaseHumanTask),
+		WFCaseSentryOn(@"collected", @"collect", @"complete", nil),
+		@"</cmmn:planFragment>",
+	] componentsJoinedByString:@""];
+	WFProcessEngine *engine = [self caseEngine:@{ @"a.cmmn": WFCaseDocument(@"a", nil, body, nil) }];
+	NSString *cid = [self createCase:@"a" variables:nil engine:engine].caseInstanceId;
+	XCTAssertEqualObjects([self states:cid engine:engine], @{ @"open": WFCaseStateActive });
+	WFCaseExecution *stage = [engine.caseService planDiscretionaryItem:@"audit" inCaseExecution:cid variables:nil
+	                                                              error:&error];
+	XCTAssertEqualObjects(stage.caseExecutionId, cid, @"a fragment has no execution: %@", error);
+	XCTAssertEqualObjects([self states:cid engine:engine], (@{ @"open": WFCaseStateActive,
+		@"collect": WFCaseStateActive, @"sign": WFCaseStateAvailable }));
+	XCTAssertEqualObjects([self execution:@"sign" of:cid engine:engine].parentId, cid);
+	XCTAssertTrue([engine.caseService completeCaseExecution:[self execution:@"collect" of:cid engine:engine].caseExecutionId
+	                                              variables:nil error:&error], @"%@", error);
+	XCTAssertEqualObjects([self states:cid engine:engine], (@{ @"open": WFCaseStateActive,
+		@"sign": WFCaseStateActive }));
+	XCTAssertTrue([engine.caseService completeCaseExecution:[self execution:@"open" of:cid engine:engine].caseExecutionId
+	                                              variables:nil error:&error], @"%@", error);
+	[self completeCaseTaskOf:cid variables:nil engine:engine];
+	XCTAssertEqualObjects([self caseState:cid engine:engine], WFCaseStateCompleted);
+}
+
+/* A timer event listener with a cycle occurs at each repetition, waiting
+ * on between them, and is done after the last. */
+- (void)testTimerCycles
+{
+	NSError *error = nil;
+	NSString *body = [@[
+		WFCaseItem(@"tick", nil, @"<cmmn:timerEventListener id=\"$ID\"><cmmn:timerExpression>R3/PT1H"
+			@"</cmmn:timerExpression></cmmn:timerEventListener>"),
+		WFCaseItem(@"remind", @"<cmmn:entryCriterion sentryRef=\"ticked\"/><cmmn:itemControl><cmmn:repetitionRule/>"
+			@"</cmmn:itemControl>", WFCasePlainTask),
+		WFCaseSentryOn(@"ticked", @"tick", @"occur", nil),
+	] componentsJoinedByString:@""];
+	WFProcessEngine *engine = [self caseEngine:@{ @"c.cmmn": WFCaseDocument(@"c", nil, body, nil) }];
+	NSString *cid = [self createCase:@"c" variables:nil engine:engine].caseInstanceId;
+	NSString *tick = [self execution:@"tick" of:cid engine:engine].caseExecutionId;
+	NSDate *previous = nil;
+	for (NSUInteger firing = 1; firing <= 3; firing++) {
+		NSArray *jobs = [engine.managementService jobsForCaseExecution:tick];
+		XCTAssertEqual([jobs count], (NSUInteger)1, @"firing %lu", (unsigned long)firing);
+		WFJob *timer = [jobs firstObject];
+		if (previous != nil) {
+			XCTAssertEqualWithAccuracy([timer.dueDate timeIntervalSinceDate:previous], 3600.0, 1.0);
+		}
+		previous = timer.dueDate;
+		XCTAssertTrue([engine.managementService executeJob:timer.jobId error:&error], @"%@", error);
+		NSUInteger active = 0;
+		for (WFCaseExecution *execution in [engine.caseService caseExecutionsOfCaseInstance:cid]) {
+			active += [execution.activityId isEqualToString:@"remind"] && execution.isActive ? 1 : 0;
+		}
+		XCTAssertEqual(active, firing, @"each firing is an occur");
+		XCTAssertEqualObjects([[self states:cid engine:engine] objectForKey:@"tick"],
+			firing < 3 ? WFCaseStateAvailable : nil);
+	}
+	XCTAssertEqualObjects([engine.managementService jobsForCaseExecution:tick], @[]);
+	XCTAssertTrue([[self caseHistory:cid engine:engine] containsObject:(@[ @"tick", WFCaseStateCompleted ])]);
+
+	/* An unbounded cycle fires for as long as its stage runs. */
+	NSString *forever = WFCaseItem(@"tick", nil, @"<cmmn:timerEventListener id=\"$ID\"><cmmn:timerExpression>"
+		@"R/PT1M</cmmn:timerExpression></cmmn:timerEventListener>");
+	engine = [self caseEngine:@{ @"u.cmmn": WFCaseDocument(@"u", nil, [forever stringByAppendingString:
+		WFCaseItem(@"open", nil, WFCasePlainTask)], nil) }];
+	cid = [self createCase:@"u" variables:nil engine:engine].caseInstanceId;
+	tick = [self execution:@"tick" of:cid engine:engine].caseExecutionId;
+	for (NSUInteger firing = 0; firing < 5; firing++) {
+		WFJob *timer = [[engine.managementService jobsForCaseExecution:tick] firstObject];
+		XCTAssertTrue([engine.managementService executeJob:timer.jobId error:&error], @"%@", error);
+	}
+	XCTAssertEqual([[engine.managementService jobsForCaseExecution:tick] count], (NSUInteger)1);
+	XCTAssertTrue([engine.caseService completeCaseExecution:[self execution:@"open" of:cid engine:engine].caseExecutionId
+	                                              variables:nil error:&error], @"%@", error);
+	XCTAssertEqualObjects([self caseState:cid engine:engine], WFCaseStateCompleted);
+	XCTAssertEqualObjects([engine.managementService jobsForCaseExecution:tick], @[], @"its timer went with it");
 }
 
 - (void)testCaseVariables
