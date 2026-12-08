@@ -1,6 +1,7 @@
 #import "WFProcessDefinition.h"
 #import "WFBpmn.h"
 #import "WFDeploymentChecker.h"
+@class WFCaseDefinition;
 
 /* What deploying and checking a deployment share: which resources are
  * what, every problem the reader finds, and what a deployment is refused
@@ -18,6 +19,8 @@ NSDictionary<NSString *, WFFormDefinition *> *WFFormsOf(WFProcessDefinition *def
  * from them: a form it names that is not there, or not XML; a timer start
  * that cannot be scheduled. Empty when it is not. */
 NSArray<NSError *> *WFDeploymentRefusals(WFProcessDefinition *definition, NSDictionary<NSString *, NSData *> *resources);
+/* A case's: the embedded forms of its human tasks not in the deployment. */
+NSArray<NSError *> *WFCaseDeploymentRefusals(WFCaseDefinition *definition, NSDictionary<NSString *, NSData *> *resources);
 
 /* The element an error is about, by the engine's way of saying it -- "id:
  * what is wrong" -- when its userInfo does not name one already. */

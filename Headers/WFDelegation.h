@@ -64,6 +64,15 @@ typedef NS_ENUM(NSInteger, WFListenerEvent) {
 @property (nonatomic, readonly, getter=isCanceled) BOOL canceled;
 /* The fields, evaluated. */
 @property (nonatomic, readonly, copy) NSDictionary *fields;
+/* On a case -- a case execution or variable listener, a case's human
+ * task's task listener -- the case instance, the plan item's execution
+ * and the case definition, and nil on a process; the variables are then
+ * the case instance's, its own and visible alike. */
+@property (nonatomic, readonly, copy) NSString *caseInstanceId;
+@property (nonatomic, readonly, copy) NSString *caseExecutionId;
+@property (nonatomic, readonly, copy) NSString *caseDefinitionId;
+/* A variable listener's variable; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *variableName;
 - (instancetype)init NS_UNAVAILABLE;
 /* The variables visible on the path, and one of them; nil when unset. */
 - (NSDictionary *)variables;

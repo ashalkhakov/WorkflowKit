@@ -324,15 +324,37 @@ WFCmmnDocumentWithFile(NSString *file, NSString *body)
 		@[ @"<cmmn:planItem id=\"PI_x\" definitionRef=\"nothing\"/>", @"names no plan item definition" ],
 		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" performerRef=\"r\"/>"],
 		   @"PI_t: performerRef r names no role of the case" ],
-		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" camunda:formKey=\"f\"/>"], @"formKey" ],
+		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" camunda:formRef=\"f\"/>"], @"formRef" ],
 		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\"><cmmn:extensionElements>"
-		      @"<camunda:taskListener event=\"create\"/></cmmn:extensionElements></cmmn:humanTask>"], @"taskListener" ],
+		      @"<camunda:taskListener event=\"create\"/></cmmn:extensionElements></cmmn:humanTask>"],
+		   @"PI_t: a camunda:taskListener needs camunda:class or camunda:delegateExpression" ],
+		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\"><cmmn:extensionElements>"
+		      @"<camunda:taskListener event=\"timeout\" camunda:class=\"X\"/></cmmn:extensionElements></cmmn:humanTask>"],
+		   @"camunda:taskListener event \"timeout\" is not supported" ],
+		@[ [task stringByAppendingString:@"<cmmn:task id=\"t\"><cmmn:extensionElements>"
+		      @"<camunda:taskListener event=\"create\" camunda:class=\"X\"/></cmmn:extensionElements></cmmn:task>"],
+		   @"a camunda:taskListener is on a human task" ],
+		@[ [task stringByAppendingString:@"<cmmn:task id=\"t\"><cmmn:extensionElements>"
+		      @"<camunda:caseExecutionListener event=\"suspend\" camunda:class=\"X\"/></cmmn:extensionElements></cmmn:task>"],
+		   @"camunda:caseExecutionListener event \"suspend\" is not supported" ],
+		@[ [task stringByAppendingString:@"<cmmn:task id=\"t\"><cmmn:extensionElements>"
+		      @"<camunda:caseExecutionListener event=\"close\" camunda:class=\"X\"/></cmmn:extensionElements></cmmn:task>"],
+		   @"only the case plan model is closed" ],
+		@[ [task stringByAppendingString:@"<cmmn:task id=\"t\"><cmmn:extensionElements>"
+		      @"<camunda:variableListener event=\"create\"><camunda:script scriptFormat=\"js\">x</camunda:script>"
+		      @"</camunda:variableListener></cmmn:extensionElements></cmmn:task>"], @"runs a script" ],
 		@[ [task stringByAppendingString:@"<cmmn:processTask id=\"t\"/>"], @"needs processRef" ],
 		@[ [task stringByAppendingString:@"<cmmn:processTask id=\"t\" processRef=\"p\"><cmmn:extensionElements>"
 		      @"<camunda:in source=\"a\" target=\"b\" local=\"true\"/></cmmn:extensionElements></cmmn:processTask>"],
 		   @"local" ],
 		@[ [task stringByAppendingString:@"<cmmn:processTask id=\"t\" processRef=\"p\"><cmmn:parameterMapping/>"
-		      @"</cmmn:processTask>"], @"parameterMapping" ],
+		      @"</cmmn:processTask>"], @"a parameterMapping goes from one of the task's inputs or to one of its outputs" ],
+		@[ [task stringByAppendingString:@"<cmmn:decisionTask id=\"t\" decisionRef=\"d\"><cmmn:output id=\"o\" name=\"o\"/>"
+		      @"<cmmn:parameterMapping sourceRef=\"x\" targetRef=\"o\"/></cmmn:decisionTask>"],
+		   @"a decisionTask has no outputs to map" ],
+		@[ [task stringByAppendingString:@"<cmmn:processTask id=\"t\" processRefExpression=\"x\" processRef=\"p\">"
+		      @"<cmmn:processRefExpression>${p}</cmmn:processRefExpression></cmmn:processTask>"],
+		   @"processRef or processRefExpression, not both" ],
 		@[ [task stringByAppendingString:@"<cmmn:caseTask id=\"t\" caseRef=\"c\" camunda:caseBinding=\"versionTag\"/>"],
 		   @"caseBinding" ],
 		@[ [task stringByAppendingString:@"<cmmn:decisionTask id=\"t\" decisionRef=\"d\"><cmmn:extensionElements>"
@@ -382,9 +404,11 @@ WFCmmnDocumentWithFile(NSString *file, NSString *body)
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"defines no case"].location != NSNotFound, @"%@", error);
 	XCTAssertNil([WFCmmnReader casesFromXMLString:
 		@"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" id=\"d\">"
-		 @"<cmmn:case id=\"c\"><cmmn:input id=\"i\"/><cmmn:casePlanModel id=\"p\"/></cmmn:case></cmmn:definitions>"
+		 @"<cmmn:case id=\"c\"><cmmn:input id=\"i\" name=\"a\" bindingRef=\"x\"/><cmmn:casePlanModel id=\"p\"/>"
+		 @"</cmmn:case></cmmn:definitions>"
 		                                        error:&error]);
-	XCTAssertTrue([[error localizedDescription] rangeOfString:@"case parameters"].location != NSNotFound, @"%@", error);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"c: input parameter a: bindingRef x is no case file item"].location
+		!= NSNotFound, @"%@", error);
 
 	/* A case file item's child events need children, its reference
 	 * events references. */

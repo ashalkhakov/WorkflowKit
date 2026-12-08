@@ -108,6 +108,7 @@ static BOOL WKDChecksAgreement = NO;
 	[journal begin];
 	self.needsSync = NO;
 	change();
+	[self keepDataAssociations];
 	[_model write];
 	[self keepLanes];
 	[_model write];
@@ -128,6 +129,21 @@ static BOOL WKDChecksAgreement = NO;
 	_coalescedName = coalescing ? name : nil;
 	_coalescedAt = now;
 	[self reread];
+}
+
+/* Each data association whose edge no longer meets its ends' shapes --
+ * one of them moved or resized -- drawn straight between them again. */
+- (void)keepDataAssociations
+{
+	for (WKDDataAssociation *association in _model.dataAssociations) {
+		if (association.edge == nil || !association.source.hasBounds || !association.target.hasBounds) {
+			continue;
+		}
+		NSArray *route = [association routeFrom:association.source.bounds to:association.target.bounds];
+		if (![route isEqualToArray:association.waypoints]) {
+			[_model rerouteDataAssociation:association];
+		}
+	}
 }
 
 /* The model read again from the document, every element's state and the
@@ -830,6 +846,7 @@ WKDOnEdge(NSRect host, NSPoint point)
 		}
 	}
 	NSString *elementId = [self freshId:WKDIdPrefix(type)];
+	NSString *dataObjectId = [type isEqualToString:@"dataObjectReference"] ? [self freshId:@"DataObject"] : nil;
 	NSSize size = [WKDElementType named:type].defaultSize;
 	NSPoint centre = host != nil ? WKDOnEdge(host.bounds, point) : point;
 	[self change:@"Add" with:^{
@@ -844,6 +861,10 @@ WKDOnEdge(NSRect host, NSPoint point)
 		node.bounds = NSMakeRect(centre.x - size.width / 2, centre.y - size.height / 2, size.width, size.height);
 		node.hasBounds = YES;
 		[model write];
+		if ([type isEqualToString:@"dataObjectReference"]) {
+			/* What it refers to: a data object of its own, beside it. */
+			[model addDataObject:dataObjectId to:node];
+		}
 	}];
 	return elementId;
 }
@@ -875,6 +896,25 @@ WKDOnEdge(NSRect host, NSPoint point)
 			[model write];
 		}];
 		return flowId;
+	}
+	if ([source.type hasPrefix:@"data"] || [target.type hasPrefix:@"data"]) {
+		/* To or from a data object or store: a data association. */
+		NSString *refusal = [_model refusalOfDataAssociationFrom:source to:target];
+		if (refusal != nil) {
+			if (reason != NULL) {
+				*reason = refusal;
+			}
+			return nil;
+		}
+		BOOL input = [source.type hasPrefix:@"data"];
+		NSString *associationId = [self freshId:input ? @"DataInputAssociation" : @"DataOutputAssociation"];
+		NSString *propertyId = [self freshId:@"Property"];
+		[self change:@"Connect" with:^{
+			WKDModel *model = self->_model;
+			[model makeDataAssociationFrom:[model nodeWithId:sourceId] to:[model nodeWithId:targetId]
+			                     elementId:associationId propertyId:propertyId];
+		}];
+		return associationId;
 	}
 	NSString *refusal = source != nil ? [source refusalToFlowTo:target except:nil] : @"Sequence flows join flow nodes.";
 	if (refusal != nil) {
@@ -1279,7 +1319,7 @@ WKDOnEdge(NSRect host, NSPoint point)
 
 - (void)deleteElements:(NSArray<NSString *> *)elementIds
 {
-	NSMutableSet *nodes = [NSMutableSet set], *flows = [NSMutableSet set];
+	NSMutableSet *nodes = [NSMutableSet set], *flows = [NSMutableSet set], *data = [NSMutableSet set];
 	NSMutableArray *bands = [NSMutableArray array];
 	for (NSString *elementId in elementIds) {
 		WKDNode *shape = [_model nodeWithId:elementId];
@@ -1290,6 +1330,15 @@ WKDOnEdge(NSRect host, NSPoint point)
 			[flows addObject:elementId];
 		} else if (band != nil) {
 			[bands addObject:elementId];
+		} else if ([_model dataAssociationWithId:elementId] != nil) {
+			[data addObject:elementId];
+		}
+	}
+	/* What reads or writes a node that goes, goes with it. */
+	for (WKDDataAssociation *association in _model.dataAssociations) {
+		if (association.elementId != nil && ([nodes containsObject:association.source.elementId]
+		                                     || [nodes containsObject:association.target.elementId])) {
+			[data addObject:association.elementId];
 		}
 	}
 	for (WKDFlow *connection in _model.flows) {
@@ -1297,10 +1346,13 @@ WKDOnEdge(NSRect host, NSPoint point)
 			[flows addObject:connection.elementId];
 		}
 	}
-	if ([nodes count] == 0 && [flows count] == 0 && [bands count] == 0) {
+	if ([nodes count] == 0 && [flows count] == 0 && [bands count] == 0 && [data count] == 0) {
 		return;
 	}
 	[self change:@"Delete" with:^{
+		for (NSString *associationId in data) {
+			[self->_model removeDataAssociation:[self->_model dataAssociationWithId:associationId]];
+		}
 		if ([bands count] > 0) {
 			[self removeBands:bands];
 		}
@@ -1308,10 +1360,16 @@ WKDOnEdge(NSRect host, NSPoint point)
 		for (NSString *flowId in flows) {
 			[model removeFlow:[model flowWithId:flowId]];
 		}
+		NSMutableSet *dataObjects = [NSMutableSet set];
 		for (NSString *nodeId in nodes) {
+			NSString *dataObjectRef = WKDAttribute([model nodeWithId:nodeId].element, @"dataObjectRef");
+			if (dataObjectRef != nil) {
+				[dataObjects addObject:dataObjectRef];
+			}
 			[model removeNode:[model nodeWithId:nodeId]];
 		}
 		[model write];
+		[model removeDataObjectsUnreferenced:dataObjects];
 	}];
 }
 

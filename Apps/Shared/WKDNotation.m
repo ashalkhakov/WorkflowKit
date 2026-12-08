@@ -116,6 +116,9 @@ WKDElementTypes(void)
 		return @"Event";
 	case WKDShapeGateway:
 		return @"Gateway";
+	case WKDShapeArtifact:
+		/* As a modeller names them: TextAnnotation_..., DataObjectReference_... */
+		return [[[_name substringToIndex:1] uppercaseString] stringByAppendingString:[_name substringFromIndex:1]];
 	default:
 		return @"Activity";
 	}
@@ -131,6 +134,9 @@ WKDElementTypes(void)
 		return NSMakeSize(36, 36);
 	case WKDShapeGateway:
 		return NSMakeSize(50, 50);
+	case WKDShapeArtifact:
+		return [_name isEqualToString:@"dataObjectReference"] ? NSMakeSize(36, 50)
+			: [_name isEqualToString:@"dataStoreReference"] ? NSMakeSize(50, 50) : NSMakeSize(100, 30);
 	default:
 		return NSMakeSize(100, 80);
 	}

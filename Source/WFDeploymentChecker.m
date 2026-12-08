@@ -3,6 +3,7 @@
 #import "WFDeployment+Internal.h"
 #import "WFDecision.h"
 #import "WFCase.h"
+#import "WFCase+Repository.h"
 #import "WFFlowElements.h"
 #import "WFTimers.h"
 #import "WFStructureAdvisor.h"
@@ -68,19 +69,39 @@ WFDeploymentRefusals(WFProcessDefinition *definition, NSDictionary<NSString *, N
 				activityId, resource, bytes == nil ? @"not in" : @"not an XML document in"])];
 		}
 	}
-	WFEvent *start = [definition startEvent];
-	/* A timer start event's timer, or each of a multiple one's. */
-	for (WFEvent *part in start.trigger == WFEventTriggerMultiple ? start.parts : (start != nil ? @[ start ] : @[])) {
-		if (part.trigger != WFEventTriggerTimer) {
+	/* Each timer start event's timer, or each of a multiple one's. */
+	for (WFEvent *start in [definition startEvents]) {
+		for (WFEvent *part in start.trigger == WFEventTriggerMultiple ? start.parts : @[ start ]) {
+			if (part.trigger != WFEventTriggerTimer) {
+				continue;
+			}
+			/* Evaluated at deployment, where there are no variables. */
+			NSDate *due = nil;
+			NSString *repeat = nil;
+			NSError *timerError = nil;
+			if (!WFTimerSchedule(part.timer, @{}, [NSDate date], &due, &repeat, &timerError)) {
+				[refusals addObject:WFDeploymentError(start.elementId, [NSString stringWithFormat:@"%@: %@", start.elementId,
+					[timerError localizedDescription]])];
+			}
+		}
+	}
+	return refusals;
+}
+
+NSArray<NSError *> *
+WFCaseDeploymentRefusals(WFCaseDefinition *definition, NSDictionary<NSString *, NSData *> *resources)
+{
+	NSMutableArray *refusals = [NSMutableArray array];
+	for (WFCasePlanItem *item in [definition wf_planItems]) {
+		NSString *resource = item.work.form.deploymentResourceName;
+		if (resource == nil) {
 			continue;
 		}
-		/* Evaluated at deployment, where there are no variables. */
-		NSDate *due = nil;
-		NSString *repeat = nil;
-		NSError *timerError = nil;
-		if (!WFTimerSchedule(part.timer, @{}, [NSDate date], &due, &repeat, &timerError)) {
-			[refusals addObject:WFDeploymentError(start.elementId, [NSString stringWithFormat:@"%@: %@", start.elementId,
-				[timerError localizedDescription]])];
+		NSData *bytes = [resources objectForKey:resource];
+		if ((bytes != nil ? [[NSXMLDocument alloc] initWithData:bytes options:0 error:NULL] : nil) == nil) {
+			[refusals addObject:WFDeploymentError(item.planItemId, [NSString stringWithFormat:
+				@"%@: form %@ is %@ the deployment", item.planItemId, resource,
+				bytes == nil ? @"not in" : @"not an XML document in"])];
 		}
 	}
 	return refusals;
@@ -306,6 +327,9 @@ WFByPlace(id a, id b, void *context)
 				continue;
 			}
 			for (WFCaseDefinition *definition in cases) {
+				for (NSError *refusal in WFCaseDeploymentRefusals(definition, resources)) {
+					[self add:refusal resource:name text:WFTextOf(data) to:problems];
+				}
 				if ([caseKeys containsObject:definition.key]) {
 					[self add:WFDeploymentError(definition.key, [NSString stringWithFormat:
 						@"case %@ is defined twice in one deployment", definition.key])

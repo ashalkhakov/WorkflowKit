@@ -107,6 +107,10 @@
 		return [self fail:error message:[NSString stringWithFormat:
 			@"%@: a transaction with a cancel end event needs a cancel boundary event", node.elementId]];
 	}
+	if (!node.isAdHoc && [[node.innerDefinition startEvents] count] > 1) {
+		return [self fail:error message:[NSString stringWithFormat:
+			@"%@: a subprocess has one start event", node.elementId]];
+	}
 	if (!node.isTriggeredByEvent) {
 		if (!node.isAdHoc && (start == nil || start.trigger != WFEventTriggerNone)) {
 			return [self fail:error message:[NSString stringWithFormat:
@@ -247,16 +251,45 @@
 - (BOOL)validate:(NSError **)error
 {
 	NSUInteger starts = 0;
+	NSUInteger instantiating = 0;
+	NSMutableArray *noneStarts = [NSMutableArray array];
 	NSUInteger ends = 0;
+	NSMutableDictionary *messageStarts = [NSMutableDictionary dictionary];
+	NSMutableDictionary *signalStarts = [NSMutableDictionary dictionary];
+	NSString *twice = nil;
 
 	for (WFFlowNode *node in [_nodes allValues]) {
 		if ([node isKindOfClass:[WFTask class]] && [(WFTask *)node isInstantiate]) {
-			starts += 1;
+			instantiating += 1;
 		}
 		if ([node isKindOfClass:[WFEvent class]]) {
 			WFEvent *event = (WFEvent *)node;
 			if (event.kind == WFEventKindStart) {
 				starts += 1;
+				if (event.trigger == WFEventTriggerNone) {
+					[noneStarts addObject:event.elementId];
+				}
+				for (WFEvent *part in event.trigger == WFEventTriggerMultiple ? event.parts : @[ event ]) {
+					BOOL message = part.trigger == WFEventTriggerMessage && part.messageName != nil;
+					BOOL signal = part.trigger == WFEventTriggerSignal && part.signalName != nil;
+					if (!message && !signal) {
+						continue;
+					}
+					NSMutableDictionary *starts = message ? messageStarts : signalStarts;
+					NSString *name = message ? part.messageName : part.signalName;
+					NSString *other = [starts objectForKey:name];
+					if (other != nil) {
+						NSArray *two = [@[ other, event.elementId ] sortedArrayUsingSelector:@selector(compare:)];
+						NSString *found = [NSString stringWithFormat:@"%@: waits for the %@ %@, as %@ does: two start "
+							@"events of a process wait for the same %@", [two lastObject], message ? @"message" : @"signal",
+							name, [two firstObject], message ? @"message" : @"signal"];
+						if (twice == nil || [found compare:twice] == NSOrderedAscending) {
+							twice = found;
+						}
+					} else {
+						[starts setObject:event.elementId forKey:name];
+					}
+				}
 			} else if (event.kind == WFEventKindEnd) {
 				ends += 1;
 			}
@@ -277,7 +310,7 @@
 	for (WFFlowNode *node in [_nodes allValues]) {
 		activities = activities || (![node isKindOfClass:[WFEvent class]] && ![node isKindOfClass:[WFGateway class]]);
 	}
-	if (_adHoc && (starts > 0 || ends > 0)) {
+	if (_adHoc && (starts + instantiating > 0 || ends > 0)) {
 		valid = [self fail:error message:@"an ad-hoc subprocess has no start or end events"];
 	} else if (_adHoc && !activities && [_unread count] == 0) {
 		valid = [self fail:error message:@"an ad-hoc subprocess has an activity at least"];
@@ -285,9 +318,18 @@
 		/* Its activities start when they are started. */
 	} else if ([_unread count] == 0) {
 		/* With elements unread, how many starts and ends there are is not known. */
-		if (starts != 1) {
+		/* Several start events, as a process may have (BPMN 2.0.2 10.5.2):
+		 * one none start at most, each message starting it at one. */
+		if ((starts == 0 && instantiating != 1) || (starts > 0 && instantiating > 0)) {
 			valid = [self fail:error message:
-				@"definition needs exactly one start event, or one receive task that instantiates it in its place"];
+				@"definition needs a start event, or one receive task that instantiates it in its place"];
+		} else if ([noneStarts count] > 1) {
+			[noneStarts sortUsingSelector:@selector(compare:)];
+			valid = [self fail:error message:[NSString stringWithFormat:@"%@: a none start event beside %@: a process "
+				@"has one none start event at most", [noneStarts lastObject],
+				[[noneStarts subarrayWithRange:NSMakeRange(0, [noneStarts count] - 1)] componentsJoinedByString:@", "]]];
+		} else if (twice != nil) {
+			valid = [self fail:error message:twice];
 		}
 		if (ends < 1) {
 			valid = [self fail:error message:@"definition needs at least one end event"];

@@ -65,8 +65,9 @@
 @interface WFRecordingVariableMapping : NSObject <WFVariableMappingDelegate>
 @end
 
-/* Records each call; a task listener with a field "assignee" assigns the
- * task to it. */
+/* Records each call, as event@activity (:variable, for a variable
+ * listener); a task listener with a field "assignee" assigns the task to
+ * it. */
 @interface WFRecordingListener : NSObject <WFExecutionListener, WFTaskListener>
 @end
 

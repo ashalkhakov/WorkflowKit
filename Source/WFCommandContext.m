@@ -65,8 +65,27 @@ WFCommandError(WFErrorCode code, NSString *message)
 	return self;
 }
 
+- (instancetype)initWithCommand:(WFCommandContext *)command caseExecution:(WFCaseExecutionEntity *)execution
+{
+	self = [super init];
+	if (self) {
+		_command = command;
+		_caseExecution = execution;
+		_caseInstanceId = [execution.caseInstanceId copy];
+		_caseExecutionId = [execution.caseExecutionId copy];
+		_caseDefinitionId = [execution.definitionId copy];
+		_activityId = [execution.activityId copy];
+		_businessKey = [[command.cases caseInstanceWithId:execution.caseInstanceId].businessKey copy];
+		_fields = @{};
+	}
+	return self;
+}
+
 - (NSDictionary *)variables
 {
+	if (self.caseExecution != nil) {
+		return [self.command.cases caseVariablesOfInstance:self.caseInstanceId];
+	}
 	return [self.command visibleVariables:self.execution];
 }
 
@@ -77,6 +96,9 @@ WFCommandError(WFErrorCode code, NSString *message)
 
 - (NSDictionary *)localVariables
 {
+	if (self.caseExecution != nil) {
+		return [self variables];
+	}
 	NSMutableDictionary *variables = [NSMutableDictionary dictionary];
 	for (WFVariableEntity *variable in self.execution.variables) {
 		if (![variable isDeleted]) {
@@ -100,12 +122,19 @@ WFCommandError(WFErrorCode code, NSString *message)
 
 - (BOOL)setVariable:(NSString *)name value:(id)value error:(NSError **)error
 {
+	if (self.caseExecution != nil) {
+		return [self storable:value named:name error:error]
+			&& [self.command.cases setCaseVariables:@{ name: value ?: [NSNull null] } on:self.caseExecution];
+	}
 	return [self storable:value named:name error:error]
 		&& [self.command setVariables:@{ name: value ?: [NSNull null] } from:self.execution];
 }
 
 - (BOOL)setLocalVariable:(NSString *)name value:(id)value error:(NSError **)error
 {
+	if (self.caseExecution != nil) {
+		return [self setVariable:name value:value error:error];
+	}
 	return [self storable:value named:name error:error]
 		&& [self.command setLocal:name value:value ?: [NSNull null] on:self.execution];
 }
@@ -472,8 +501,10 @@ WFGone(NSManagedObject *object)
 {
 	WFFlowNode *start = startEvent ?: [definition startEvent] ?: [definition instantiatingTask];
 	if (start == nil) {
-		[self fail:WFCommandError(WFErrorInvalidDefinition,
-			@"the definition has no start event")];
+		[self fail:WFCommandError(WFErrorInvalidDefinition, [[definition startEvents] count] > 1
+			? [NSString stringWithFormat:@"%@ has several start events and no none start event: "
+			                              @"its messages, signals, timers or conditions start it", definition.processId]
+			: @"the definition has no start event")];
 		return nil;
 	}
 	/* However it is started -- by the API, a message, a signal, a timer or
@@ -556,9 +587,10 @@ WFGone(NSManagedObject *object)
 		return nil;
 	}
 	WFProcessDefinition *definition = [self definitionForExecution:root];
-	WFEvent *start = [definition startEvent];
-	if (!start.isParallelMultiple || ![root.activityId isEqualToString:start.elementId]
-	    || ![subscription.activityId isEqualToString:start.elementId]) {
+	WFFlowNode *node = [definition flowNodeWithId:subscription.activityId];
+	WFEvent *start = [node isKindOfClass:[WFEvent class]] ? (WFEvent *)node : nil;
+	if (start.kind != WFEventKindStart || !start.isParallelMultiple
+	    || ![root.activityId isEqualToString:start.elementId]) {
 		return nil;
 	}
 	return definition.processId;
@@ -569,13 +601,13 @@ WFGone(NSManagedObject *object)
                                   onMessage:(NSString *)messageName
                                   variables:(NSDictionary *)variables
 {
-	WFEvent *start = [definition startEvent];
+	WFEvent *start = [definition startEventTriggeredBy:WFEventTriggerMessage name:messageName];
 	WFExecutionEntity *root = [self startProcessInstance:definition businessKey:businessKey variables:variables
 	                                          startEvent:start
-	                                                part:[self partOf:start trigger:WFEventTriggerMessage
-	                                                             name:messageName]
+	                                                part:start != nil ? [self partOf:start trigger:WFEventTriggerMessage
+	                                                                           name:messageName] : nil
 	                                      superExecution:nil];
-	if (root != nil && [definition startEvent] == nil) {
+	if (root != nil && [[definition startEvents] count] == 0) {
 		[_messageStarts addObject:root.processInstanceId];
 	}
 	return root;
@@ -763,7 +795,11 @@ WFGone(NSManagedObject *object)
 	if ([reference.fields count] == 0) {
 		return @{};
 	}
-	NSDictionary *variables = [self visibleVariables:execution];
+	return [self fieldsOf:reference variables:[self visibleVariables:execution]];
+}
+
+- (NSDictionary *)fieldsOf:(WFDelegateReference *)reference variables:(NSDictionary *)variables
+{
 	NSMutableDictionary *fields = [NSMutableDictionary dictionary];
 	for (WFParameter *field in reference.fields) {
 		[fields setObject:[field.expression valueWithVariables:variables] forKey:field.name];
@@ -846,8 +882,11 @@ WFGone(NSManagedObject *object)
 - (BOOL)fireTaskListeners:(WFListenerEvent)event task:(WFTaskEntity *)row
 {
 	WFExecutionEntity *execution = row.execution;
-	/* A case's human task has no listeners. */
-	WFFlowNode *node = execution != nil ? [self node:row.taskDefinitionKey of:execution] : nil;
+	/* A case's human task: its plan item's work. */
+	WFCaseExecutionEntity *caseExecution = execution == nil && row.caseInstanceId != nil
+		? [self.cases caseExecutionOfTask:row] : nil;
+	WFFlowNode *node = execution != nil ? [self node:row.taskDefinitionKey of:execution]
+		: caseExecution != nil ? [self.cases workOfTask:row] : nil;
 	if (![node isKindOfClass:[WFTask class]]) {
 		return YES;
 	}
@@ -855,11 +894,15 @@ WFGone(NSManagedObject *object)
 		if (listener.event != event || _failure != nil) {
 			continue;
 		}
-		WFDelegateTask *context = [[WFDelegateTask alloc] initWithCommand:self execution:execution];
+		WFDelegateTask *context = caseExecution != nil
+			? [[WFDelegateTask alloc] initWithCommand:self caseExecution:caseExecution]
+			: [[WFDelegateTask alloc] initWithCommand:self execution:execution];
 		context.row = row;
 		context.activityId = row.taskDefinitionKey;
 		context.eventName = [WFListener nameOfEvent:event];
-		context.fields = [self fieldsOf:listener.delegate execution:execution];
+		context.fields = caseExecution != nil
+			? [self fieldsOf:listener.delegate variables:[self.cases caseVariablesOfInstance:row.caseInstanceId]]
+			: [self fieldsOf:listener.delegate execution:execution];
 		NSError *error = nil;
 		if (![self call:listener.delegate protocol:@protocol(WFTaskListener) fields:context.fields error:&error
 		         invoke:^BOOL(id delegate, NSError **callError) {
@@ -1760,14 +1803,14 @@ WFGone(NSManagedObject *object)
 			NSError *error = nil;
 			WFProcessDefinition *definition =
 				[self.engine.repositoryService definitionWithId:subscription.definitionId error:&error];
-			WFFlowNode *start = [definition flowNodeWithId:
-				[[definition startEvent] elementId]];
-			if (definition == nil || ![start isKindOfClass:[WFEvent class]]) {
-				[self fail:error];
+			WFEvent *start = [definition startEventTriggeredBy:WFEventTriggerSignal name:signalName];
+			if (definition == nil || start == nil) {
+				[self fail:error ?: WFCommandError(WFErrorInvalidDefinition, [NSString stringWithFormat:
+					@"%@ has no start event for signal %@", definition.processId, signalName])];
 				return delivered;
 			}
-			[self startProcessInstance:definition businessKey:nil variables:variables startEvent:(WFEvent *)start
-			                      part:[self partOf:(WFEvent *)start trigger:WFEventTriggerSignal name:signalName]
+			[self startProcessInstance:definition businessKey:nil variables:variables startEvent:start
+			                      part:[self partOf:start trigger:WFEventTriggerSignal name:signalName]
 			            superExecution:nil];
 			delivered += 1;
 			continue;

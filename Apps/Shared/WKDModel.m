@@ -400,6 +400,8 @@ WKDEdgeTowards(NSRect rect, NSPoint point)
 			}
 			WKDDataAssociation *drawn = [[WKDDataAssociation alloc] init];
 			drawn.elementId = WKDAttribute(association, @"id");
+			drawn.element = association;
+			drawn.edge = [edges objectForKey:drawn.elementId ?: @""];
 			drawn.source = input ? reference : node;
 			drawn.target = input ? node : reference;
 			NSMutableArray *points = [NSMutableArray array];
@@ -413,6 +415,177 @@ WKDEdgeTowards(NSRect rect, NSPoint point)
 		}
 	}
 	return associations;
+}
+
+- (WKDDataAssociation *)dataAssociationWithId:(NSString *)elementId
+{
+	for (WKDDataAssociation *association in self.dataAssociations) {
+		if (elementId != nil && [association.elementId isEqualToString:elementId]) {
+			return association;
+		}
+	}
+	return nil;
+}
+
+static BOOL
+WKDIsDataReference(WKDNode *node)
+{
+	return [node.type isEqualToString:@"dataObjectReference"] || [node.type isEqualToString:@"dataStoreReference"];
+}
+
+- (NSString *)refusalOfDataAssociationFrom:(WKDNode *)source to:(WKDNode *)target
+{
+	BOOL input = WKDIsDataReference(source);
+	WKDNode *reference = input ? source : target, *node = input ? target : source;
+	if (node == nil || reference == nil || !WKDIsDataReference(reference) || WKDIsDataReference(node)
+	    || (node.kind != WKDShapeActivity && node.kind != WKDShapeEvent)) {
+		return @"Data goes between a data object or store and an activity or event.";
+	}
+	if (node.kind == WKDShapeEvent) {
+		BOOL catches = [@[ @"startEvent", @"intermediateCatchEvent", @"boundaryEvent" ] containsObject:node.type];
+		if (input && catches) {
+			return @"A catch event writes data; it reads none.";
+		}
+		if (!input && !catches) {
+			return @"A throw or end event reads data; it writes none.";
+		}
+	}
+	if (node.process != reference.process) {
+		return @"Data goes within its process.";
+	}
+	for (WKDDataAssociation *association in self.dataAssociations) {
+		if (association.source == source && association.target == target) {
+			return @"The two are joined already.";
+		}
+	}
+	return nil;
+}
+
+/* Where a child of the local name goes among a flow node's children: after
+ * the last of those the schema puts before it. */
+static NSUInteger
+WKDPlaceFor(NSXMLElement *node, NSString *local)
+{
+	NSArray *order = @[ @"documentation", @"extensionElements", @"incoming", @"outgoing", @"ioSpecification",
+		@"property", @"dataInput", @"dataInputAssociation", @"dataOutput", @"dataOutputAssociation" ];
+	NSUInteger limit = [order indexOfObject:local];
+	NSUInteger place = 0, index = 0;
+	for (NSXMLNode *child in [node children]) {
+		index++;
+		if ([child kind] == NSXMLElementKind && [[child URI] isEqualToString:WKDBpmnNamespace]
+		    && [order indexOfObject:[child localName]] <= limit) {
+			place = index;
+		}
+	}
+	return place;
+}
+
+- (void)makeDataAssociationFrom:(WKDNode *)source to:(WKDNode *)target elementId:(NSString *)elementId
+                     propertyId:(NSString *)propertyId
+{
+	BOOL input = WKDIsDataReference(source);
+	WKDNode *reference = input ? source : target, *node = input ? target : source;
+	NSXMLDocument *document = self.document;
+	NSString *local = input ? @"dataInputAssociation" : @"dataOutputAssociation";
+	NSXMLElement *association = WKDNewElement(document, WKDBpmnNamespace, local);
+	[association addAttribute:[NSXMLNode attributeWithName:@"id" stringValue:elementId]];
+	if (input) {
+		NSXMLElement *property = WKDNewElement(document, WKDBpmnNamespace, @"property");
+		[property addAttribute:[NSXMLNode attributeWithName:@"id" stringValue:propertyId]];
+		[property addAttribute:[NSXMLNode attributeWithName:@"name" stringValue:@"__targetRef_placeholder"]];
+		WKDLogInsert(self.journal, node.element, property, WKDPlaceFor(node.element, @"property"));
+		NSXMLElement *sourceRef = WKDNewElement(document, WKDBpmnNamespace, @"sourceRef");
+		[sourceRef setStringValue:reference.elementId];
+		[association addChild:sourceRef];
+	}
+	NSXMLElement *targetRef = WKDNewElement(document, WKDBpmnNamespace, @"targetRef");
+	[targetRef setStringValue:input ? propertyId : reference.elementId];
+	[association addChild:targetRef];
+	WKDLogInsert(self.journal, node.element, association, WKDPlaceFor(node.element, local));
+	if (self.plane != nil) {
+		NSXMLElement *edge = WKDNewElement(document, WKDBpmnDINamespace, @"BPMNEdge");
+		[edge addAttribute:[NSXMLNode attributeWithName:@"id" stringValue:[elementId stringByAppendingString:@"_Edge"]]];
+		[edge addAttribute:[NSXMLNode attributeWithName:@"bpmnElement" stringValue:elementId]];
+		WKDLogAdd(self.journal, self.plane, edge);
+		[self rerouteDataAssociation:[self dataAssociationWithId:elementId]];
+	}
+}
+
+- (void)removeDataAssociation:(WKDDataAssociation *)association
+{
+	NSXMLElement *node = (NSXMLElement *)[association.element parent];
+	if ([[association.element localName] isEqualToString:@"dataInputAssociation"]) {
+		NSString *propertyId = [[WKDChild(association.element, WKDBpmnNamespace, @"targetRef") stringValue]
+			stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		for (NSXMLElement *property in WKDChildren(node, WKDBpmnNamespace, @"property")) {
+			if ([WKDAttribute(property, @"id") isEqualToString:propertyId]
+			    && [WKDAttribute(property, @"name") isEqualToString:@"__targetRef_placeholder"]) {
+				WKDLogDetach(self.journal, property);
+			}
+		}
+	}
+	WKDLogDetach(self.journal, association.element);
+	if (association.edge != nil) {
+		WKDLogDetach(self.journal, association.edge);
+	}
+}
+
+- (void)addDataObject:(NSString *)dataObjectId to:(WKDNode *)reference
+{
+	NSXMLElement *parent = (NSXMLElement *)[reference.element parent];
+	NSXMLElement *dataObject = WKDNewElement(self.document, WKDBpmnNamespace, @"dataObject");
+	[dataObject addAttribute:[NSXMLNode attributeWithName:@"id" stringValue:dataObjectId]];
+	WKDLogInsert(self.journal, parent, dataObject, [reference.element index]);
+	WKDLogAttribute(self.journal, reference.element, @"dataObjectRef", dataObjectId);
+}
+
+- (void)removeDataObjectsUnreferenced:(NSSet<NSString *> *)dataObjectIds
+{
+	if ([dataObjectIds count] == 0) {
+		return;
+	}
+	NSMutableSet *named = [NSMutableSet set];
+	for (WKDNode *node in self.nodes) {
+		NSString *ref = WKDAttribute(node.element, @"dataObjectRef");
+		if (ref != nil) {
+			[named addObject:ref];
+		}
+	}
+	for (NSXMLElement *process in self.processes ?: @[ self.process ]) {
+		NSMutableArray *scopes = [NSMutableArray arrayWithObject:process];
+		while ([scopes count] > 0) {
+			NSXMLElement *scope = [scopes lastObject];
+			[scopes removeLastObject];
+			for (NSXMLElement *child in WKDChildren(scope, WKDBpmnNamespace, nil)) {
+				NSString *childId = WKDAttribute(child, @"id");
+				if ([[child localName] isEqualToString:@"dataObject"] && [dataObjectIds containsObject:childId ?: @""]
+				    && ![named containsObject:childId]) {
+					WKDLogDetach(self.journal, child);
+				} else if ([[child localName] hasSuffix:@"ubProcess"] || [[child localName] isEqualToString:@"transaction"]) {
+					[scopes addObject:child];
+				}
+			}
+		}
+	}
+}
+
+- (void)rerouteDataAssociation:(WKDDataAssociation *)association
+{
+	if (association.edge == nil || !association.source.hasBounds || !association.target.hasBounds) {
+		return;
+	}
+	association.waypoints = @[];
+	for (NSXMLElement *waypoint in WKDChildren(association.edge, WKDDINamespace, @"waypoint")) {
+		WKDLogDetach(self.journal, waypoint);
+	}
+	for (NSValue *point in [association routeFrom:association.source.bounds to:association.target.bounds]) {
+		NSXMLElement *waypoint = WKDNewElement(self.document, WKDDINamespace, @"waypoint");
+		[waypoint addAttribute:[NSXMLNode attributeWithName:@"x"
+		                                        stringValue:[NSString stringWithFormat:@"%.0f", [point pointValue].x]]];
+		[waypoint addAttribute:[NSXMLNode attributeWithName:@"y"
+		                                        stringValue:[NSString stringWithFormat:@"%.0f", [point pointValue].y]]];
+		WKDLogAdd(self.journal, association.edge, waypoint);
+	}
 }
 
 - (NSArray<WKDFlow *> *)flowsOf:(WKDNode *)node

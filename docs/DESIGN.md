@@ -265,7 +265,9 @@ or a cardinality, parallel or sequential) and a standard loop.
 - **Decides:** (`WFStructure`) whether a node is a scope activity, which
   subprocess contains a scope, whether one node can reach another, which
   of a node's incoming flows a path can still take, whether it has a join
-  that waits on reach.
+  that waits on reach; its start events, which one a start by key takes
+  (the only one, else the none start) and which a message, signal or
+  condition starts it at.
 - **Does:** nothing at run time; it is read-only once built.
 - **Collaborates with:** the flow elements.
 
@@ -389,8 +391,13 @@ or a cardinality, parallel or sequential) and a standard loop.
   roles; the case's roles, and a human task's performer; an event
   listener's timer (a cycle too) and what starts it; the case file's
   items, each the case variable of its name, their children and
-  references.
-- **Decide:** whether an identity may plan a discretionary item or make
+  references; the case's input and output parameters, the items they
+  bind; a plan item's case execution and variable listeners, a decision
+  task's mapped inputs.
+- **Decide:** what a case starts with given its inputs, and gives what
+  called it (`-variablesFromInputs:`, `-outputsOfVariables:`); which
+  listeners an event or a variable's change calls (`-listenersOn:variable:`);
+  whether an identity may plan a discretionary item or make
   a user event listener occur (`-isAuthorizedFor:`, through
   `WFIdentity`'s `-isInGroup:`); what creating or deleting a case file
   item's variable is to its parent and to the items referencing it
@@ -407,7 +414,10 @@ or a cardinality, parallel or sequential) and a standard loop.
   through their lifecycle, does their work (human tasks, called processes
   and cases, decisions), arms timer listeners, plans discretionary items
   (a plan fragment's plan items into the stage), and keeps the case
-  variables, telling the sentries their case file events.
+  variables, telling the sentries their case file events; calls the
+  plan items' listeners on their events and the case's variables'
+  changes, and a human task's task listeners, with the case's
+  `WFDelegateExecution`.
 - **Collaborates with:** `WFCommandContext` (rows, processes it starts),
   `WFJobScheduler` (timer listeners' jobs), `WFHistoryRecorder`,
   `WFCallActivityBehaviour`, the case services.
@@ -484,18 +494,22 @@ XML is the carrier: the models are read from it and written into it.
   and its lanes, message flows between nodes or pools; a node's form and
   decision key; a top-level definition by value; a data object
   reference's state, and the data associations reading and writing the
-  references (`WKDDataAssociation`), derived from the document each time
-  and drawn, not edited.
+  references (`WKDDataAssociation`), derived from the document each time.
 - **Decide:** what a node may become (`-typesItMayBecome`), whether a
   sequence flow may go from it to another (`-refusalToFlowTo:except:`),
   whether a message flow may join two nodes or pools
-  (`-refusalOfMessageFlowFrom:to:except:`, the model's),
+  (`-refusalOfMessageFlowFrom:to:except:`, the model's), whether data may
+  go between a node and a data object or store
+  (`-refusalOfDataAssociationFrom:to:`),
   what goes with it when it moves, is copied or removed
   (`idsGoingWithIt`); whether a pool is a black box (`isBlackBox`: no
   process in the document, its name across its middle, where
   `WKDLaneNameRect` puts it); whether a gateway is a split, a flow directed, and
   a flow's route between its ends' shapes; a data association's route,
   its waypoints while they meet its ends, else straight across.
+- **Do:** write a data association, its placeholder property and its edge
+  into the XML, remove it, route it again; make a data object reference's
+  data object, and remove those no reference names.
 - **Collaborate with:** `WKDBpmnReader`, `WKDBpmnWriter` (interfacers).
 
 ### WKDEditor — controller
@@ -503,6 +517,8 @@ XML is the carrier: the models are read from it and written into it.
 - **Does:** every change to a process, made to the model and written where
   it changed, one undo step each: inserting, connecting, moving, deleting,
   renaming, changing a type, a node's form and decision, a default flow,
+  data associations (a connection to or from a data object or store, its
+  edge rerouted as its ends move),
   a loop, a timer's kind; pools, lanes and participants, each pool's
   process kept round its own nodes and laid out on its own.
 - **Collaborates with:** the model, which it asks what is allowed;

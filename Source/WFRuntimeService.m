@@ -164,19 +164,25 @@ WFServiceError(WFErrorCode code, NSString *message)
 			if (definition == nil) {
 				return NO;
 			}
-			WFEvent *event = [definition startEvent];
-			NSError *conditionError = nil;
-			BOOL holds = [[event wf_part:WFEventTriggerConditional].condition.expression
-			                 evaluateWithVariables:variables ?: @{}
-			                                 error:&conditionError];
-			if (conditionError != nil) {
-				if (commandError != NULL) {
-					*commandError = WFServiceError(WFErrorInvalidState, [NSString stringWithFormat:@"%@: %@",
-						event.elementId, [conditionError localizedDescription]]);
+			/* Its first conditional start event, by id, whose condition holds. */
+			WFEvent *event = nil;
+			for (WFEvent *start in [definition startEvents]) {
+				WFEvent *part = [start wf_part:WFEventTriggerConditional];
+				if (part == nil || event != nil) {
+					continue;
 				}
-				return NO;
+				NSError *conditionError = nil;
+				BOOL holds = [part.condition.expression evaluateWithVariables:variables ?: @{} error:&conditionError];
+				if (conditionError != nil) {
+					if (commandError != NULL) {
+						*commandError = WFServiceError(WFErrorInvalidState, [NSString stringWithFormat:@"%@: %@",
+							start.elementId, [conditionError localizedDescription]]);
+					}
+					return NO;
+				}
+				event = holds ? start : nil;
 			}
-			if (!holds) {
+			if (event == nil) {
 				continue;
 			}
 			WFExecutionEntity *root = [command startProcessInstance:definition

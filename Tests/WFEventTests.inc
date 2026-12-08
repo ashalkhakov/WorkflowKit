@@ -178,6 +178,108 @@
 	                                                                    error:&error] objectForKey:@"qty"], @2);
 }
 
+/* several: a none start -> enter (clerk); the message order -> pack
+ * (packer); the message return -> refund (cashier); an hour's timer ->
+ * report (ops). */
+- (WFProcessDefinition *)severalStarts:(BOOL)withNoneStart
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"several"];
+	if (withNoneStart) {
+		[[b addStart:@"begin"] addUserTask:@"enter" name:@"Enter" assignee:@"clerk"];
+		[b connect:@"begin" to:@"enter"];
+	}
+	[[b addMessageStart:@"ordered" message:@"order"] addUserTask:@"pack" name:@"Pack" assignee:@"packer"];
+	[[b addMessageStart:@"returned" message:@"return"] addUserTask:@"refund" name:@"Refund" assignee:@"cashier"];
+	[[b addTimerStart:@"hourly" duration:3600] addUserTask:@"report" name:@"Report" assignee:@"ops"];
+	[b addEnd:@"end"];
+	[[b connect:@"ordered" to:@"pack"] connect:@"returned" to:@"refund"];
+	[b connect:@"hourly" to:@"report"];
+	for (NSString *task in withNoneStart ? @[ @"enter", @"pack", @"refund", @"report" ]
+	                                     : @[ @"pack", @"refund", @"report" ]) {
+		[b connect:task to:@"end"];
+	}
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	return definition;
+}
+
+/* Each start event of a process starts it on its own: the none start when
+ * it is started by key, each message start on its message, the timer when
+ * it is due. */
+- (void)testEachStartEventStartsTheProcess
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	WFProcessDefinition *definition = [self severalStarts:YES];
+	XCTAssertEqualObjects(definition.startEvent.elementId, @"begin");
+	XCTAssertEqualObjects([definition.startEvents valueForKey:@"elementId"],
+		(@[ @"begin", @"hourly", @"ordered", @"returned" ]));
+	[self deploy:definition engine:engine];
+	XCTAssertNotNil([engine.runtimeService startProcessInstanceByKey:@"several" variables:nil error:&error], @"%@", error);
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"order" businessKey:@"o1" correlationKeys:nil
+	                                            variables:nil error:&error], @"%@", error);
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"return" businessKey:@"r1" correlationKeys:nil
+	                                            variables:nil error:&error], @"%@", error);
+	NSString *definitionId = [engine.repositoryService latestDefinitionForKey:@"several" error:&error].definitionId;
+	NSArray *jobs = [engine.managementService jobsForDefinition:definitionId];
+	XCTAssertEqual([jobs count], (NSUInteger)1);
+	XCTAssertTrue([engine.managementService executeJob:[[jobs firstObject] jobId] error:&error], @"%@", error);
+	for (NSString *assignee in @[ @"clerk", @"packer", @"cashier", @"ops" ]) {
+		XCTAssertEqual([[engine.taskService tasksForAssignee:assignee] count], (NSUInteger)1, @"%@", assignee);
+	}
+	XCTAssertEqual([[self instances:engine] count], (NSUInteger)4);
+	XCTAssertEqual([[self rows:@"WFEventSubscription" engine:engine] count], (NSUInteger)2,
+		@"both messages go on starting instances");
+}
+
+/* Without a none start, a process is started only by its events. */
+- (void)testOnlyItsEventsStartAProcessWithoutANoneStart
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	WFProcessDefinition *definition = [self severalStarts:NO];
+	XCTAssertNil(definition.startEvent);
+	[self deploy:definition engine:engine];
+	XCTAssertNil([engine.runtimeService startProcessInstanceByKey:@"several" variables:nil error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"several start events and no none start event"].location
+		!= NSNotFound, @"%@", error);
+	error = nil;
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"return" businessKey:nil correlationKeys:nil
+	                                            variables:nil error:&error], @"%@", error);
+	XCTAssertEqual([[engine.taskService tasksForAssignee:@"cashier"] count], (NSUInteger)1);
+}
+
+/* What several start events of one process may not be. */
+- (void)testStartEventsThatCannotGoTogether
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"twoNone"];
+	[[[b addStart:@"a"] addStart:@"b"] addEnd:@"end"];
+	[[b connect:@"a" to:@"end"] connect:@"b" to:@"end"];
+	XCTAssertNil([b build:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"b: a none start event beside a: a process has one none start event at most"].location
+		!= NSNotFound, @"%@", error);
+
+	error = nil;
+	b = [WFDefinitionBuilder process:@"twice"];
+	[[[b addMessageStart:@"a" message:@"order"] addMessageStart:@"b" message:@"order"] addEnd:@"end"];
+	[[b connect:@"a" to:@"end"] connect:@"b" to:@"end"];
+	XCTAssertNil([b build:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"b: waits for the message order, as a does"].location
+		!= NSNotFound, @"%@", error);
+
+	error = nil;
+	b = [WFDefinitionBuilder process:@"signals"];
+	[[[b addSignalStart:@"a" signal:@"go"] addSignalStart:@"b" signal:@"go"] addEnd:@"end"];
+	[[b connect:@"a" to:@"end"] connect:@"b" to:@"end"];
+	XCTAssertNil([b build:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"b: waits for the signal go, as a does"].location
+		!= NSNotFound, @"%@", error);
+}
+
 #pragma mark - Jobs
 
 - (void)testTimerStartEvent

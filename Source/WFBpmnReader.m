@@ -1349,7 +1349,7 @@ WFIsExpressionText(NSString *text)
 {
 	NSString *ref = [self attr:@"messageRef" of:definition];
 	if (ref == nil) {
-		[self fail:context error:WFBpmnError(@"%@: message event without messageRef",
+		[self fail:context error:WFBpmnError(@"%@: waits for or sends no message: it has no messageRef",
 			elementId)];
 		return nil;
 	}

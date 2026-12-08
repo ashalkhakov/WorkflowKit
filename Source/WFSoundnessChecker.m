@@ -1172,18 +1172,22 @@ WFHoldsTokens(WFPlaceKind kind)
 			continue;
 		}
 		if (place.kind == WFPlaceMessage) {
-			/* A message starts a process, once, at a message start event. */
+			/* A message starts a process at a message start event, each
+			 * start once: an instance at a time, so only while the process
+			 * runs no other -- a message for a busy one waits. */
 			for (NSString *receiver in [[self.startedPlaces allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
 				NSUInteger started = [[self.startedPlaces objectForKey:receiver] unsignedIntegerValue];
-				if ([self count:started in:counts] > 0 || ![[self.receives objectForKey:receiver] containsObject:@(index)]) {
+				NSString *root = [self.owners objectForKey:receiver];
+				NSUInteger running = [[self.scopePlaces objectForKey:root] unsignedIntegerValue];
+				if ([self count:started in:counts] > 0 || [self count:running in:counts] > 0
+				    || ![[self.receives objectForKey:receiver] containsObject:@(index)]) {
 					continue;
 				}
 				WFStep *step = [self stepFrom:counts element:receiver];
 				[self take:index in:step];
 				[self set:started to:1 in:step];
-				NSString *root = [self.owners objectForKey:receiver];
 				[self clear:root in:step];
-				[self put:[[self.scopePlaces objectForKey:root] unsignedIntegerValue] in:step];
+				[self put:running in:step];
 				[steps addObjectsFromArray:[self leave:[self nodeWithId:receiver] from:step]];
 			}
 			continue;
@@ -1403,7 +1407,7 @@ WFHoldsTokens(WFPlaceKind kind)
 		[state.next enumerateIndexesUsingBlock:^(NSUInteger next, BOOL *stop) {
 			[[before objectAtIndex:next] addIndex:index];
 		}];
-		if (state.cut || [self isEnd:state.counts]) {
+		if (state.cut || ([self isEnd:state.counts] && [state.next count] == 0)) {
 			[canEnd addIndex:index];
 			[queue addObject:@(index)];
 		}
@@ -1418,10 +1422,11 @@ WFHoldsTokens(WFPlaceKind kind)
 			}
 		}];
 	}
-	/* Ended with a message no one took. */
+	/* Ended with a message no one took: no token left, and none can start
+	 * a process. */
 	for (NSUInteger index = 0; index < count; index++) {
 		WFReached *state = [self.reached objectAtIndex:index];
-		if (state.cut || ![self isEnd:state.counts]) {
+		if (state.cut || ![self isEnd:state.counts] || [state.next count] > 0) {
 			continue;
 		}
 		for (NSUInteger place = 0; place < [self.places count]; place++) {

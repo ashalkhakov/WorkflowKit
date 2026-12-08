@@ -135,12 +135,32 @@
 /* The element under another id, which no element has. */
 - (void)renameElement:(WKDModelElement *)element to:(NSString *)elementId;
 - (void)removeFlow:(WKDFlow *)flow;
+/* A data association, written in the XML with its edge, journalled: a
+ * data input association on the node reading (its target a placeholder
+ * property of the node's, as Camunda Modeler writes it), or a data output
+ * association on the node writing. Removed, its placeholder goes too. Its
+ * edge drawn straight between its ends' shapes. */
+- (void)makeDataAssociationFrom:(WKDNode *)source to:(WKDNode *)target elementId:(NSString *)elementId
+                     propertyId:(NSString *)propertyId;
+- (void)removeDataAssociation:(WKDDataAssociation *)association;
+- (void)rerouteDataAssociation:(WKDDataAssociation *)association;
+/* A data object reference's data object, made before it in its process
+ * and named by its dataObjectRef; and those of the ids no reference names
+ * any more, removed. Journalled. */
+- (void)addDataObject:(NSString *)dataObjectId to:(WKDNode *)reference;
+- (void)removeDataObjectsUnreferenced:(NSSet<NSString *> *)dataObjectIds;
 
 /* Links, both ways. */
 - (void)setSource:(WKDNode *)source ofFlow:(WKDFlow *)flow;
 - (void)setTarget:(WKDNode *)target ofFlow:(WKDFlow *)flow;
 - (void)setHost:(WKDNode *)host ofNode:(WKDNode *)node;
 - (void)setDefaultFlow:(WKDFlow *)flow ofNode:(WKDNode *)node;
+@end
+
+@interface WKDDataAssociation ()
+/* Its element, on the node reading or writing, and its edge. */
+@property (nonatomic, strong) NSXMLElement *element;
+@property (nonatomic, strong) NSXMLElement *edge;
 @end
 
 /* WKDBpmnReader.m: the carrier read into the model. */

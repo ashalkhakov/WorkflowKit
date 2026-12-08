@@ -8,6 +8,7 @@
  * behaviours decide what a node does; the command does it.
  */
 @class WFCompensation;
+@class WFCaseExecutionEntity;
 
 @interface WFCommandContext ()
 
@@ -127,6 +128,7 @@
 #pragma mark Delegates and errors
 
 - (NSDictionary *)fieldsOf:(WFDelegateReference *)reference execution:(WFExecutionEntity *)execution;
+- (NSDictionary *)fieldsOf:(WFDelegateReference *)reference variables:(NSDictionary *)variables;
 /* The delegate the reference names, made and invoked; NO, with the error,
  * when it fails or cannot be made. */
 - (BOOL)call:(WFDelegateReference *)reference
@@ -152,5 +154,12 @@
 @property (nonatomic, readwrite, copy) NSString *eventName;
 @property (nonatomic, readwrite, getter=isCanceled) BOOL canceled;
 @property (nonatomic, readwrite, copy) NSDictionary *fields;
+@property (nonatomic, strong) WFCaseExecutionEntity *caseExecution;
+@property (nonatomic, readwrite, copy) NSString *caseInstanceId;
+@property (nonatomic, readwrite, copy) NSString *caseExecutionId;
+@property (nonatomic, readwrite, copy) NSString *caseDefinitionId;
+@property (nonatomic, readwrite, copy) NSString *variableName;
 - (instancetype)initWithCommand:(WFCommandContext *)command execution:(WFExecutionEntity *)execution;
+/* On a case: the plan item's execution, the case instance's variables. */
+- (instancetype)initWithCommand:(WFCommandContext *)command caseExecution:(WFCaseExecutionEntity *)execution;
 @end

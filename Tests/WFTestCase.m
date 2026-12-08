@@ -244,8 +244,9 @@ WFRefuses(WFDelegateExecution *execution, NSError **error)
 - (BOOL)notifyWithExecution:(WFDelegateExecution *)execution error:(NSError **)error
 {
 	(void)error;
-	[WFTestRecorder record:[NSString stringWithFormat:@"%@@%@%@", execution.eventName,
-		execution.activityId ?: @"process", execution.isCanceled ? @" canceled" : @""]];
+	[WFTestRecorder record:[NSString stringWithFormat:@"%@@%@%@%@", execution.eventName,
+		execution.activityId ?: @"process", execution.isCanceled ? @" canceled" : @"",
+		execution.variableName != nil ? [@":" stringByAppendingString:execution.variableName] : @""]];
 	return YES;
 }
 

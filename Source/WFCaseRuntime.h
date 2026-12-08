@@ -7,6 +7,7 @@
 @class WFExecutionEntity;
 @class WFTaskEntity;
 @class WFCallActivity;
+@class WFTask;
 @class WFIdentity;
 
 /*
@@ -31,6 +32,12 @@
  * none. */
 - (WFCaseExecutionEntity *)caseExecutionWithId:(NSString *)caseExecutionId;
 - (WFCaseDefinition *)caseDefinitionOf:(WFCaseExecutionEntity *)execution;
+- (WFCaseExecutionEntity *)caseInstanceWithId:(NSString *)caseInstanceId;
+/* A case's task: the human task's work, which has its form and task
+ * listeners, and the execution its listeners see -- its plan item's, or
+ * for a non-blocking one's, the case instance. */
+- (WFTask *)workOfTask:(WFTaskEntity *)task;
+- (WFCaseExecutionEntity *)caseExecutionOfTask:(WFTaskEntity *)task;
 /* The case instance's variables. */
 - (NSDictionary *)caseVariablesOfInstance:(NSString *)caseInstanceId;
 - (BOOL)setCaseVariables:(NSDictionary *)variables on:(WFCaseExecutionEntity *)execution;

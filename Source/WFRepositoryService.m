@@ -250,6 +250,13 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 				}
 				return nil;
 			}
+			NSError *refusal = [WFCaseDeploymentRefusals(definition, resources) firstObject];
+			if (refusal != nil) {
+				if (error != NULL) {
+					*error = refusal;
+				}
+				return nil;
+			}
 			[keys addObject:definition.key];
 			[parsed addObject:@[ definition, name ]];
 		}
@@ -737,16 +744,25 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 			}
 		}
 		record.dataStoreNames = [stores allObjects];
-		WFEvent *start = [definition startEvent];
 		NSMutableArray *messages = [NSMutableArray array];
 		NSMutableArray *signals = [NSMutableArray array];
 		NSMutableArray *timers = [NSMutableArray array];
-		if (start == nil && [[definition instantiatingTask] messageName] != nil) {
+		if ([[definition startEvents] count] == 0 && [[definition instantiatingTask] messageName] != nil) {
 			[messages addObject:[[definition instantiatingTask] messageName]];
 		}
-		/* A multiple start event starts on each of its parts. */
-		NSArray *parts = start.trigger == WFEventTriggerMultiple ? start.parts : (start != nil ? @[ start ] : @[]);
-		for (WFEvent *part in parts) {
+		/* Each start event starts on its trigger, a multiple one on each of
+		 * its parts. */
+		NSMutableArray *parts = [NSMutableArray array];
+		NSMutableArray *partStarts = [NSMutableArray array];
+		for (WFEvent *start in [definition startEvents]) {
+			for (WFEvent *part in start.trigger == WFEventTriggerMultiple ? start.parts : @[ start ]) {
+				[parts addObject:part];
+				[partStarts addObject:start];
+			}
+		}
+		for (NSUInteger p = 0; p < [parts count]; p++) {
+			WFEvent *part = [parts objectAtIndex:p];
+			WFEvent *start = [partStarts objectAtIndex:p];
 			if (part.trigger == WFEventTriggerMessage) {
 				[messages addObject:part.messageName];
 			} else if (part.trigger == WFEventTriggerSignal) {
@@ -763,9 +779,12 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 				NSError *timerError = nil;
 				/* Refused above when it cannot be scheduled. */
 				WFTimerSchedule(part.timer, @{}, [NSDate date], &due, &repeat, &timerError);
-				record.timerStartActivityId = start.elementId;
-				record.timerStartAttempts = attempts;
-				[timers addObject:repeat != nil ? @{ @"due": due, @"repeat": repeat } : @{ @"due": due }];
+				NSMutableDictionary *timer = [NSMutableDictionary dictionaryWithObjectsAndKeys:due, @"due",
+					start.elementId, @"activityId", [NSNumber numberWithInteger:attempts], @"attempts", nil];
+				if (repeat != nil) {
+					[timer setObject:repeat forKey:@"repeat"];
+				}
+				[timers addObject:timer];
 			}
 		}
 		record.messageStartNames = messages;

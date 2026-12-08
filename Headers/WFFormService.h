@@ -9,6 +9,9 @@
 /* The task's; nil for a start form. */
 @property (nonatomic, readonly, copy) NSString *taskId;
 @property (nonatomic, readonly, copy) NSString *processInstanceId;
+/* A case's human task's: its case instance, and its definitionId the
+ * case definition's. */
+@property (nonatomic, readonly, copy) NSString *caseInstanceId;
 @property (nonatomic, readonly, copy) NSString *definitionId;
 /* The user task's or the start event's id. */
 @property (nonatomic, readonly, copy) NSString *activityId;

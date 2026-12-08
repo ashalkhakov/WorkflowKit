@@ -46,8 +46,10 @@ extern NSString * const WFSoundnessTraceKey;
  * together, the messages between them with them: a send puts a message on
  * each of its message flows; a receive task, a message catch or boundary
  * event waits for one to come and takes it; a message start event starts
- * its process when one comes, once; and an event-based gateway goes on to
- * a message it waits for only once it has come. Their findings add a
+ * its process when one comes, once, and only while no instance of it runs
+ * -- of several, the first message to come; and an event-based gateway
+ * goes on to a message it waits for only once it has come. A run ends
+ * once no token is left and no message can start a process. Their findings add a
  * receiver waiting for ever for a message that is not sent, and a message
  * sent but never received. Two messages waiting on one flow are counted;
  * where more can wait, that is said, and what follows is not checked.

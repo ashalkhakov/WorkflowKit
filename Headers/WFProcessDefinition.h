@@ -49,9 +49,20 @@
 @property (nonatomic, readonly, copy) NSArray<WFCorrelationProperty *> *correlationProperties;
 
 - (instancetype)init NS_UNAVAILABLE;
-/* Where an instance starts: the start event, or nil for a process that
- * starts at its instantiating receive task. */
+/* Where an instance started by key or by a call activity starts: the
+ * start event, or, of several, the none start event. nil for a process
+ * that starts at its instantiating receive task, or that has several
+ * start events and no none start: its messages, signals, timers and
+ * conditions start it. */
 - (WFEvent *)startEvent;
+/* Every start event of the process (not its subprocesses'), by id. A
+ * process has one, or several: at most one none start, beside message,
+ * signal, timer, conditional and multiple ones. */
+- (NSArray<WFEvent *> *)startEvents;
+/* The start event a message or signal of that name starts the process
+ * at -- one of that trigger, or a multiple one with such a part -- or the
+ * first conditional one (name nil); nil when none does. */
+- (WFEvent *)startEventTriggeredBy:(WFEventTrigger)trigger name:(NSString *)name;
 /* The receive task with instantiate="true" the process starts at; nil
  * for one with a start event. */
 - (WFTask *)instantiatingTask;

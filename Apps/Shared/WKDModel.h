@@ -126,8 +126,8 @@
 
 /*
  * A data input or output association: what an activity or event reads
- * from a data object or store, or writes to it. Read from the document as
- * it is, it is drawn and not edited.
+ * from a data object or store, or writes to it: an element of the
+ * activity's or event's, read from the document as it is.
  */
 @interface WKDDataAssociation : NSObject
 @property (nonatomic, readonly, copy) NSString *elementId;
@@ -191,6 +191,11 @@
 - (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value;
 /* The data associations of the nodes it holds, as the document has them. */
 @property (nonatomic, readonly) NSArray<WKDDataAssociation *> *dataAssociations;
+- (WKDDataAssociation *)dataAssociationWithId:(NSString *)elementId;
+/* Why data cannot go from one to the other, nil when it can: between a
+ * data object or store and an activity, a catch event writing it or a
+ * throw event reading it, in one process, once. */
+- (NSString *)refusalOfDataAssociationFrom:(WKDNode *)source to:(WKDNode *)target;
 /* The flows into and out of the node. */
 - (NSArray<WKDFlow *> *)flowsOf:(WKDNode *)node;
 /* The nodes directly in the container (nil: the process), boundary events

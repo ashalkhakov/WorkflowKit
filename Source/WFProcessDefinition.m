@@ -233,12 +233,41 @@
 	return NO;
 }
 
+- (NSArray<WFEvent *> *)startEvents
+{
+	NSMutableArray *starts = [NSMutableArray array];
+	for (NSString *nodeId in [[self.nodes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		WFFlowNode *node = [self.nodes objectForKey:nodeId];
+		if ([node isKindOfClass:[WFEvent class]] && [(WFEvent *)node kind] == WFEventKindStart) {
+			[starts addObject:node];
+		}
+	}
+	return starts;
+}
+
 - (WFEvent *)startEvent
 {
-	for (WFFlowNode *node in [self.nodes allValues]) {
-		if ([node isKindOfClass:[WFEvent class]]
-		    && [(WFEvent *)node kind] == WFEventKindStart) {
-			return (WFEvent *)node;
+	NSArray *starts = [self startEvents];
+	if ([starts count] <= 1) {
+		return [starts firstObject];
+	}
+	for (WFEvent *start in starts) {
+		if (start.trigger == WFEventTriggerNone) {
+			return start;
+		}
+	}
+	return nil;
+}
+
+- (WFEvent *)startEventTriggeredBy:(WFEventTrigger)trigger name:(NSString *)name
+{
+	for (WFEvent *start in [self startEvents]) {
+		for (WFEvent *part in start.trigger == WFEventTriggerMultiple ? start.parts : @[ start ]) {
+			NSString *partName = trigger == WFEventTriggerMessage ? part.messageName
+				: trigger == WFEventTriggerSignal ? part.signalName : nil;
+			if (part.trigger == trigger && (name == nil || [partName isEqualToString:name])) {
+				return start;
+			}
 		}
 	}
 	return nil;

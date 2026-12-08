@@ -517,6 +517,141 @@ static NSString * const WFCasePlainTask = @"<cmmn:task id=\"$ID\"/>";
 	XCTAssertEqualObjects([self states:cid engine:engine], @{ @"next": WFCaseStateActive });
 }
 
+/* Case parameters bind to the case file: a case's inputs set their
+ * items' variables, its outputs give theirs to what called it; a case
+ * task's parameter mappings pass its inputs on to the called case's, a
+ * transformation's value in place of one, and take the called case's
+ * outputs back into its own. Its caseRefExpression names the case. */
+- (void)testCaseParametersAndMappings
+{
+	NSString *cmmn = @"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" "
+		@"xmlns:camunda=\"http://camunda.org/schema/1.0/cmmn\" id=\"d\" targetNamespace=\"t\">"
+		@"<cmmn:case id=\"inner\"><cmmn:caseFileModel><cmmn:caseFileItem id=\"cfi_seen\" name=\"amountSeen\"/>"
+		@"<cmmn:caseFileItem id=\"cfi_verdict\" name=\"verdict\"/></cmmn:caseFileModel>"
+		@"<cmmn:casePlanModel id=\"innerPlan\">"
+		@"<cmmn:planItem id=\"check\" definitionRef=\"def_check\"/>"
+		@"<cmmn:humanTask id=\"def_check\" camunda:assignee=\"ann\"/></cmmn:casePlanModel>"
+		@"<cmmn:input id=\"in_amount\" name=\"amount\" bindingRef=\"cfi_seen\"/>"
+		@"<cmmn:output id=\"out_decision\" name=\"decision\" bindingRef=\"cfi_verdict\"/></cmmn:case>"
+		@"<cmmn:case id=\"outer\"><cmmn:caseFileModel><cmmn:caseFileItem id=\"cfi_total\" name=\"total\"/>"
+		@"<cmmn:caseFileItem id=\"cfi_result\" name=\"result\"/></cmmn:caseFileModel>"
+		@"<cmmn:casePlanModel id=\"outerPlan\">"
+		@"<cmmn:planItem id=\"sub\" definitionRef=\"def_sub\"/>"
+		@"<cmmn:caseTask id=\"def_sub\" camunda:caseBinding=\"deployment\">"
+		@"<cmmn:caseRefExpression>\"in\" + \"ner\"</cmmn:caseRefExpression>"
+		@"<cmmn:input id=\"t_in\" name=\"t\" bindingRef=\"cfi_total\"/>"
+		@"<cmmn:output id=\"t_out\" name=\"r\" bindingRef=\"cfi_result\"/>"
+		@"<cmmn:parameterMapping sourceRef=\"t_in\" targetRef=\"in_amount\">"
+		@"<cmmn:transformation>${total * 2}</cmmn:transformation></cmmn:parameterMapping>"
+		@"<cmmn:parameterMapping sourceRef=\"out_decision\" targetRef=\"t_out\"/>"
+		@"</cmmn:caseTask></cmmn:casePlanModel></cmmn:case></cmmn:definitions>";
+	WFProcessEngine *engine = [self caseEngine:@{ @"p.cmmn": [cmmn dataUsingEncoding:NSUTF8StringEncoding] }];
+
+	NSString *direct = [self createCase:@"inner" variables:@{ @"amount": @4, @"other": @1 } engine:engine].caseInstanceId;
+	XCTAssertEqualObjects([engine.caseService variablesOfCaseExecution:direct error:NULL],
+		(@{ @"amountSeen": @4, @"other": @1 }));
+
+	NSString *cid = [self createCase:@"outer" variables:@{ @"total": @5 } engine:engine].caseInstanceId;
+	NSString *innerId = [[[engine.historyService historicCaseActivityInstancesForCaseInstance:cid] firstObject]
+		calledCaseInstanceId];
+	XCTAssertEqualObjects([engine.caseService variablesOfCaseExecution:innerId error:NULL],
+		(@{ @"amountSeen": @10 }));
+	[self completeCaseTaskOf:innerId variables:@{ @"verdict": @"yes" } engine:engine];
+	XCTAssertEqualObjects([self caseState:cid engine:engine], WFCaseStateCompleted);
+	XCTAssertEqualObjects([engine.caseService variablesOfCaseExecution:cid error:NULL],
+		(@{ @"total": @5, @"result": @"yes" }));
+}
+
+/* A decision task's parameter mappings give the decision its inputs. */
+- (void)testDecisionTaskParameterMappings
+{
+	NSData *dmn = [@"<definitions xmlns=\"https://www.omg.org/spec/DMN/20191111/MODEL/\" id=\"d\" name=\"D\" namespace=\"n\">"
+		@"<decision id=\"rate\" name=\"Rate\"><variable id=\"v\" name=\"rate\" typeRef=\"number\"/>"
+		@"<literalExpression id=\"le\"><text>amount * 2</text></literalExpression></decision></definitions>"
+		dataUsingEncoding:NSUTF8StringEncoding];
+	NSString *body = WFCaseItem(@"rate", nil, @"<cmmn:decisionTask id=\"$ID\" decisionRef=\"dec\" "
+		@"camunda:resultVariable=\"rate\" camunda:mapDecisionResult=\"singleEntry\">"
+		@"<cmmn:input id=\"d_in\" name=\"t\" bindingRef=\"cfi_total\"/>"
+		@"<cmmn:parameterMapping sourceRef=\"d_in\" targetRef=\"dec_amount\"/></cmmn:decisionTask>");
+	NSString *cmmn = [[NSString alloc] initWithData:WFCaseDocumentWithFile(@"d",
+		@"<cmmn:caseFileItem id=\"cfi_total\" name=\"total\"/>", body) encoding:NSUTF8StringEncoding];
+	cmmn = [cmmn stringByReplacingOccurrencesOfString:@"<cmmn:case id=" withString:
+		@"<cmmn:decision id=\"dec\" externalRef=\"rate\"><cmmn:input id=\"dec_amount\" name=\"amount\"/>"
+		@"</cmmn:decision><cmmn:case id="];
+	WFProcessEngine *engine = [self caseEngine:@{ @"rate.dmn": dmn,
+		@"d.cmmn": [cmmn dataUsingEncoding:NSUTF8StringEncoding] }];
+	NSString *cid = [self createCase:@"d" variables:@{ @"total": @7 } engine:engine].caseInstanceId;
+	XCTAssertEqualObjects([engine.caseService variablesOfCaseExecution:cid error:NULL],
+		(@{ @"total": @7, @"rate": @14 }));
+}
+
+/* Camunda's listeners on a case: a case execution listener on its plan
+ * item's standard events, a variable listener on the case's variables
+ * while its plan item is there, a human task's task listeners on its
+ * task, each seeing the case's variables. */
+- (void)testCaseListeners
+{
+	NSString *recorder = @"camunda:class=\"WFRecordingListener\"";
+	NSString *on = [NSString stringWithFormat:@"<camunda:caseExecutionListener event=\"%%@\" %@/>", recorder];
+	NSString *body = WFCaseItem(@"check", nil, [NSString stringWithFormat:
+		@"<cmmn:humanTask id=\"$ID\"><cmmn:extensionElements>%@%@"
+		@"<camunda:variableListener event=\"update\" %@/>"
+		@"<camunda:taskListener event=\"create\" %@><camunda:field name=\"assignee\" stringValue=\"bob\"/>"
+		@"</camunda:taskListener><camunda:taskListener event=\"assignment\" %@/>"
+		@"<camunda:taskListener event=\"complete\" %@/></cmmn:extensionElements></cmmn:humanTask>",
+		[NSString stringWithFormat:on, @"start"], [NSString stringWithFormat:on, @"complete"], recorder, recorder,
+		recorder, recorder]);
+	body = [[NSString stringWithFormat:@"<cmmn:extensionElements>%@%@%@</cmmn:extensionElements>",
+		[NSString stringWithFormat:on, @"create"], [NSString stringWithFormat:on, @"complete"],
+		[NSString stringWithFormat:on, @"close"]] stringByAppendingString:body];
+	WFProcessEngine *engine = [self caseEngine:@{ @"l.cmmn": WFCaseDocument(@"l", nil, body, nil) }];
+	[engine addPlugin:[[WFTestPlugin alloc] init]];
+	[WFTestRecorder reset];
+	NSError *error = nil;
+	NSString *cid = [self createCase:@"l" variables:@{ @"x": @1 } engine:engine].caseInstanceId;
+	XCTAssertEqualObjects([WFTestRecorder entries],
+		(@[ @"create@plan", @"start@check", @"create@def_check", @"assignment@def_check" ]));
+	XCTAssertEqualObjects([[[engine.taskService tasksForCaseInstance:cid] firstObject] assignee], @"bob");
+	[WFTestRecorder reset];
+	XCTAssertTrue([engine.caseService setVariables:@{ @"x": @2 } ofCaseExecution:cid error:&error], @"%@", error);
+	XCTAssertEqualObjects([WFTestRecorder entries], (@[ @"update@check:x" ]));
+	[WFTestRecorder reset];
+	[self completeCaseTaskOf:cid variables:nil engine:engine];
+	XCTAssertEqualObjects([WFTestRecorder entries],
+		(@[ @"complete@def_check", @"complete@check", @"complete@plan" ]));
+	[WFTestRecorder reset];
+	XCTAssertTrue([engine.caseService closeCaseInstance:cid error:&error], @"%@", error);
+	XCTAssertEqualObjects([WFTestRecorder entries], (@[ @"close@plan" ]));
+}
+
+/* A case's human task's form: its key, and an embedded one's document
+ * from the case's deployment; submitted, it completes the task. */
+- (void)testCaseHumanTaskForms
+{
+	NSError *error = nil;
+	NSData *form = [@"<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:xf=\"http://www.w3.org/2002/xforms\">"
+		@"<head><xf:model><xf:instance><review><verdict/></review></xf:instance></xf:model></head><body/></html>"
+		dataUsingEncoding:NSUTF8StringEncoding];
+	NSString *body = WFCaseItem(@"check", nil,
+		@"<cmmn:humanTask id=\"$ID\" camunda:formKey=\"embedded:deployment:review.xhtml\"/>");
+	WFProcessEngine *engine = [self caseEngine:@{ @"f.cmmn": WFCaseDocument(@"f", nil, body, nil),
+		@"review.xhtml": form }];
+	NSString *cid = [self createCase:@"f" variables:@{ @"x": @1 } engine:engine].caseInstanceId;
+	NSString *taskId = [[[engine.taskService tasksForCaseInstance:cid] firstObject] taskId];
+	WFFormData *data = [engine.formService formDataForTask:taskId error:&error];
+	XCTAssertNotNil(data, @"%@", error);
+	XCTAssertEqualObjects(data.context.caseInstanceId, cid);
+	XCTAssertEqualObjects(data.formKey, @"embedded:deployment:review.xhtml");
+	XCTAssertEqualObjects([data.context.variables objectForKey:@"x"], @1);
+	XCTAssertEqualObjects([[data.document rootElement] name], @"html");
+
+	/* A form not in the deployment refuses it. */
+	XCTAssertNil([engine.repositoryService deployResources:@{ @"g.cmmn": WFCaseDocument(@"g", nil, body, nil) }
+	                                                  name:@"g" filterDuplicates:NO error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"check: form review.xhtml is not in the deployment"]
+		.location != NSNotFound, @"%@", error);
+}
+
 /* A call activity's camunda:caseRef creates a case instance and waits
  * for it to complete; cancelled, it terminates and closes it. */
 - (void)testACallActivityCallsACase

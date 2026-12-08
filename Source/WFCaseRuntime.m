@@ -12,6 +12,8 @@
 #import "WFCallActivityBehaviour.h"
 #import "WFJobScheduler.h"
 #import "WFIdentity.h"
+#import "WFDelegation.h"
+#import "WFCommandContext+Runtime.h"
 
 static NSString * const WFCaseExecutionName = @"WFCaseExecution";
 
@@ -381,6 +383,13 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 			}
 		}
 	}
+	for (NSArray *change in changes) {
+		for (WFCaseExecutionEntity *execution in [self liveExecutionsOf:root.caseInstanceId]) {
+			if (![self notify:[change objectAtIndex:1] of:execution variable:[change objectAtIndex:0]]) {
+				return;
+			}
+		}
+	}
 	changes = all;
 	[self caseInstance:root.caseInstanceId sawPartsWhere:^BOOL(WFCaseOnPart *part) {
 		if (part == nil) {
@@ -394,6 +403,64 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		}
 		return NO;
 	}];
+}
+
+#pragma mark - Listeners
+
+/* The plan item's listeners on the event -- a standard event's, or with
+ * a variable, its change's -- called in order: NO, with the command
+ * failed, when one fails. */
+- (BOOL)notify:(NSString *)event of:(WFCaseExecutionEntity *)execution variable:(NSString *)variableName
+{
+	WFCasePlanItem *item = [self planItemOf:execution];
+	for (WFCaseListener *listener in [item listenersOn:event variable:variableName != nil]) {
+		if ([_command failed]) {
+			return NO;
+		}
+		WFDelegateExecution *context = [[WFDelegateExecution alloc] initWithCommand:_command caseExecution:execution];
+		context.eventName = event;
+		context.variableName = variableName;
+		context.fields = [_command fieldsOf:listener.delegate
+		                          variables:[self caseVariablesOfInstance:execution.caseInstanceId]];
+		NSError *error = nil;
+		if (![_command call:listener.delegate protocol:@protocol(WFExecutionListener) fields:context.fields
+		              error:&error invoke:^BOOL(id delegate, NSError **callError) {
+			return [delegate notifyWithExecution:context error:callError];
+		}]) {
+			[_command fail:WFCaseError(WFErrorHandler, @"the %@ %@listener on %@: %@", event,
+				variableName != nil ? @"variable " : @"", execution.activityId, [error localizedDescription])];
+			return NO;
+		}
+	}
+	return ![_command failed];
+}
+
+/* A case's task removed without being completed: its delete listeners
+ * first. */
+- (void)deleteTask:(WFTaskEntity *)task
+{
+	[_command fireTaskListeners:WFListenerEventDelete task:task];
+	[_command.history task:task.taskId endedBecause:@"deleted"];
+	[_command remove:task];
+}
+
+- (WFTask *)workOfTask:(WFTaskEntity *)task
+{
+	NSError *error = nil;
+	WFCaseDefinition *definition = [_command.engine.repositoryService caseDefinitionWithId:task.caseDefinitionId
+	                                                                              error:&error];
+	for (WFCasePlanItem *item in [definition wf_planItems]) {
+		if (item.kind == WFCasePlanItemKindHumanTask && [item.definitionRef isEqualToString:task.taskDefinitionKey]
+		    && [item.work isKindOfClass:[WFTask class]]) {
+			return (WFTask *)item.work;
+		}
+	}
+	return nil;
+}
+
+- (WFCaseExecutionEntity *)caseExecutionOfTask:(WFTaskEntity *)task
+{
+	return task.caseExecution ?: [self caseInstanceWithId:task.caseInstanceId];
 }
 
 #pragma mark - Creating
@@ -424,7 +491,8 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		[_command.span setAttribute:root.caseInstanceId forKey:@"workflow.case_instance.id"];
 	}
 	[_command.history caseInstanceStarted:root definition:definition];
-	if (![self setCaseVariables:variables ?: @{} on:root]) {
+	if (![self setCaseVariables:[definition variablesFromInputs:variables ?: @{}] on:root]
+	    || ![self notify:@"create" of:root variable:nil]) {
 		return nil;
 	}
 	[self activateStage:root];
@@ -452,6 +520,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	execution.state = WFCaseStateAvailable;
 	execution.required = [self holds:item.requiredRule named:@"required rule" of:item in:stage.caseInstanceId];
 	[_command.history planItemCreated:execution item:item];
+	[self notify:@"create" of:execution variable:nil];
 	return execution;
 }
 
@@ -527,6 +596,9 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 			row.endTime = [NSDate date];
 		}
 	}];
+	if (![self notify:event of:execution variable:nil]) {
+		return;
+	}
 	WFCaseExecutionEntity *stage = execution.parent;
 	NSString *caseInstanceId = execution.caseInstanceId;
 	NSString *planItemId = execution.activityId;
@@ -722,8 +794,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	[self removeTimersOf:execution];
 	for (WFTaskEntity *task in execution.tasks) {
 		if (![task isDeleted]) {
-			[_command.history task:task.taskId endedBecause:@"deleted"];
-			[_command remove:task];
+			[self deleteTask:task];
 		}
 	}
 	if ([previous isEqualToString:WFCaseStateActive] && execution.calledInstanceId != nil) {
@@ -769,6 +840,9 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		row.endTime = [NSDate date];
 	}];
 	BOOL completed = [state isEqualToString:WFCaseStateCompleted];
+	if (![self notify:completed ? @"complete" : @"terminate" of:root variable:nil]) {
+		return;
+	}
 	if (root.superExecutionId != nil && completed) {
 		WFExecutionEntity *caller = [[_command fetch:@"WFExecution"
 		                               predicate:[NSPredicate predicateWithFormat:@"executionId == %@",
@@ -776,7 +850,8 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		                                    sort:nil
 		                                   limit:1] lastObject];
 		if (caller != nil && ![caller isDeleted]) {
-			[WFCallActivityBehaviour returnFrom:[self caseVariablesOf:root] to:caller command:_command];
+			[WFCallActivityBehaviour returnFrom:[[self caseDefinitionOf:root] outputsOfVariables:[self caseVariablesOf:root]]
+			                                 to:caller command:_command];
 		}
 	}
 	if (root.superCaseExecutionId != nil) {
@@ -787,7 +862,7 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		                                       limit:1] lastObject];
 		if (WFLive(caller) && [caller.state isEqualToString:WFCaseStateActive]) {
 			if (completed) {
-				[self returnTo:caller from:[self caseVariablesOf:root]];
+				[self returnTo:caller from:[[self caseDefinitionOf:root] outputsOfVariables:[self caseVariablesOf:root]]];
 			} else {
 				[self exitCaseExecution:caller event:@"terminate"];
 			}
@@ -837,6 +912,10 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		return;
 	}
 	[_command.history taskStarted:row];
+	if (![_command fireTaskListeners:WFListenerEventCreate task:row]
+	    || (row.assignee != nil && ![_command fireTaskListeners:WFListenerEventAssignment task:row])) {
+		return;
+	}
 	NSString *taskId = row.taskId;
 	[_command.history planItemOf:execution update:^(WFHistoricCaseActivityInstanceEntity *history) {
 		history.taskId = taskId;
@@ -934,6 +1013,19 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 {
 	WFTask *task = (WFTask *)item.work;
 	NSDictionary *variables = [self caseVariablesOf:execution];
+	if ([item.decisionInputs count] > 0) {
+		NSMutableDictionary *seen = [variables mutableCopy];
+		for (WFVariableMapping *mapping in item.decisionInputs) {
+			id value = mapping.sourceExpression != nil ? [mapping.sourceExpression valueWithVariables:variables]
+			                                           : [variables objectForKey:mapping.source];
+			if (value != nil) {
+				[seen setObject:value forKey:mapping.target];
+			} else {
+				[seen removeObjectForKey:mapping.target];
+			}
+		}
+		variables = seen;
+	}
 	WFDecisionDefinition *decision = [_command decisionOf:task variables:variables tenant:execution.tenantId
 	                                     deploymentId:[self caseDefinitionOf:execution].deploymentId];
 	WFDecisionResult *result = decision != nil
@@ -1040,17 +1132,19 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 		row.state = WFCaseStateClosed;
 		row.closeTime = [NSDate date];
 	}];
+	if (![self notify:@"close" of:caseInstance variable:nil]) {
+		return NO;
+	}
 	/* Tasks a non-blocking human task left go with it. */
 	for (WFTaskEntity *task in [_command fetch:@"WFTask"
 	                             predicate:[NSPredicate predicateWithFormat:@"caseInstanceId == %@",
 	                                 caseInstance.caseInstanceId]
 	                                  sort:nil
 	                                 limit:0]) {
-		[_command.history task:task.taskId endedBecause:@"deleted"];
-		[_command remove:task];
+		[self deleteTask:task];
 	}
 	[_command remove:caseInstance];
-	return YES;
+	return ![_command failed];
 }
 
 - (BOOL)completeCaseTask:(WFTaskEntity *)task variables:(NSDictionary *)variables
@@ -1058,6 +1152,9 @@ WFPartKey(WFCaseSentry *sentry, NSUInteger index)
 	WFCaseExecutionEntity *execution = task.caseExecution;
 	WFCaseExecutionEntity *root = [self caseInstanceWithId:task.caseInstanceId];
 	if ([variables count] > 0 && root != nil && ![self setCaseVariables:variables on:root]) {
+		return NO;
+	}
+	if (![_command taskCompleting:task]) {
 		return NO;
 	}
 	[_command.history taskCompleted:task.taskId];

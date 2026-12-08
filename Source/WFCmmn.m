@@ -5,6 +5,9 @@
 #import "WFIdentity.h"
 #import "WFProcessDefinition.h"
 #import "WFTimers.h"
+#import "WFDelegation.h"
+#import "WFFeelInternal.h"
+#import "WFForm.h"
 
 NSString * const WFCaseStateAvailable = @"available";
 NSString * const WFCaseStateEnabled = @"enabled";
@@ -62,6 +65,22 @@ WFCmmnError(NSString *format, ...)
 @implementation WFCaseRule
 @end
 
+@interface WFCaseListener ()
+@property (nonatomic, readwrite, copy) NSString *event;
+@property (nonatomic, readwrite, getter=isVariableListener) BOOL variableListener;
+@property (nonatomic, readwrite, strong) WFDelegateReference *delegate;
+- (instancetype)initListener;
+@end
+
+@implementation WFCaseListener
+
+- (instancetype)initListener
+{
+	return [super init];
+}
+
+@end
+
 @interface WFCasePlanItem ()
 @property (nonatomic, readwrite, copy) NSString *planItemId;
 @property (nonatomic, readwrite, copy) NSString *name;
@@ -88,9 +107,22 @@ WFCmmnError(NSString *format, ...)
  * name any: one of each must be held. */
 @property (nonatomic, copy) NSArray<NSArray<NSString *> *> *roleRequirements;
 @property (nonatomic, readwrite, copy) NSString *performer;
+@property (nonatomic, readwrite, copy) NSArray<WFVariableMapping *> *decisionInputs;
+@property (nonatomic, readwrite, copy) NSArray<WFCaseListener *> *listeners;
 @end
 
 @implementation WFCasePlanItem
+
+- (NSArray<WFCaseListener *> *)listenersOn:(NSString *)event variable:(BOOL)variable
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (WFCaseListener *listener in self.listeners) {
+		if (listener.isVariableListener == variable && [listener.event isEqualToString:event]) {
+			[found addObject:listener];
+		}
+	}
+	return found;
+}
 
 - (BOOL)isAuthorizedFor:(WFIdentity *)identity
 {
@@ -127,6 +159,8 @@ WFCmmnError(NSString *format, ...)
 @property (nonatomic, readwrite, strong) WFCasePlanItem *planModel;
 @property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSString *> *caseFileItems;
 @property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSString *> *roles;
+@property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSString *> *inputs;
+@property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSString *> *outputs;
 /* A case file item's parent item, and the items it references, by id. */
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *caseFileItemParents;
 @property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSString *> *> *caseFileItemReferences;
@@ -150,6 +184,27 @@ WFCmmnError(NSString *format, ...)
 - (NSArray<WFCasePlanItem *> *)wf_planItems
 {
 	return self.orderedPlanItems;
+}
+
+- (NSDictionary *)variablesFromInputs:(NSDictionary *)variables
+{
+	NSMutableDictionary *bound = [NSMutableDictionary dictionaryWithCapacity:[variables count]];
+	for (NSString *name in variables) {
+		[bound setObject:[variables objectForKey:name] forKey:[self.inputs objectForKey:name] ?: name];
+	}
+	return bound;
+}
+
+- (NSDictionary *)outputsOfVariables:(NSDictionary *)variables
+{
+	NSMutableDictionary *outputs = [variables mutableCopy];
+	for (NSString *name in self.outputs) {
+		id value = [variables objectForKey:[self.outputs objectForKey:name]];
+		if (value != nil) {
+			[outputs setObject:value forKey:name];
+		}
+	}
+	return outputs;
 }
 
 - (NSArray<NSArray<NSString *> *> *)caseFileEventsOfVariable:(NSString *)name created:(BOOL)created
@@ -185,6 +240,8 @@ WFCmmnError(NSString *format, ...)
 	copy.planModel = self.planModel;
 	copy.caseFileItems = self.caseFileItems;
 	copy.roles = self.roles;
+	copy.inputs = self.inputs;
+	copy.outputs = self.outputs;
 	copy.caseFileItemParents = self.caseFileItemParents;
 	copy.caseFileItemReferences = self.caseFileItemReferences;
 	copy.planItems = self.planItems;
@@ -212,6 +269,9 @@ WFCmmnError(NSString *format, ...)
 /* The document's process and decision elements: id to the key they
  * name (externalRef), for processRef and decisionRef. */
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *externalRefs;
+/* The parameters of the document's cases, processes and decisions: id to
+ * name, for a parameter mapping's other side. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *parameters;
 /* The case being read: its plan item definitions and sentries by id,
  * wherever in it they are, and the plan items read so far. */
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSXMLElement *> *definitions;
@@ -363,11 +423,22 @@ WFIsCmmnExpressionText(NSString *text)
 	WFCmmnReadContext *context = [[WFCmmnReadContext alloc] init];
 	context.expressionLanguage = [self attr:@"expressionLanguage" of:root];
 	context.externalRefs = [NSMutableDictionary dictionary];
+	context.parameters = [NSMutableDictionary dictionary];
 	for (NSXMLElement *element in [self children:root of:WFCmmnNamespace]) {
 		NSString *name = [element localName];
 		NSString *elementId = [self attr:@"id" of:element];
 		if (([name isEqualToString:@"process"] || [name isEqualToString:@"decision"]) && elementId != nil) {
 			[context.externalRefs setObject:[self attr:@"externalRef" of:element] ?: elementId forKey:elementId];
+		}
+		if (![@[ @"case", @"process", @"decision" ] containsObject:name]) {
+			continue;
+		}
+		for (NSXMLElement *parameter in [[self children:element named:@"input"]
+		                                    arrayByAddingObjectsFromArray:[self children:element named:@"output"]]) {
+			NSString *parameterId = [self attr:@"id" of:parameter];
+			if (parameterId != nil) {
+				[context.parameters setObject:[self attr:@"name" of:parameter] ?: parameterId forKey:parameterId];
+			}
 		}
 	}
 	NSMutableArray *cases = [NSMutableArray array];
@@ -512,17 +583,269 @@ WFIsCmmnExpressionText(NSString *text)
 	return names;
 }
 
+/* The camunda extension elements of a definition that are not listeners,
+ * for what reads it to take or refuse. */
++ (NSArray<NSXMLElement *> *)extensionsOf:(NSXMLElement *)definition
+{
+	NSMutableArray *others = [NSMutableArray array];
+	for (NSXMLElement *extension in [self children:[self child:definition named:@"extensionElements"]
+	                                           of:WFCamundaCmmnNamespace]) {
+		if (![@[ @"caseExecutionListener", @"variableListener", @"taskListener" ] containsObject:[extension localName]]) {
+			[others addObject:extension];
+		}
+	}
+	return others;
+}
+
+/* A listener's delegate: camunda:class or camunda:delegateExpression,
+ * ${name}, with its camunda:field elements. */
++ (WFDelegateReference *)delegateOf:(NSXMLElement *)listener what:(NSString *)what context:(WFCmmnReadContext *)context
+{
+	NSString *kind = [listener localName];
+	BOOL script = NO;
+	for (NSXMLElement *child in [self children:listener of:WFCamundaCmmnNamespace]) {
+		script = script || [[child localName] isEqualToString:@"script"];
+	}
+	if (script || [self camunda:@"expression" of:listener] != nil || [self attr:@"expression" of:listener] != nil) {
+		return [self fail:context message:@"%@: a camunda:%@ that runs a script or calls a method (expression) is "
+			@"not supported; use camunda:class or camunda:delegateExpression", what, kind];
+	}
+	NSString *className = [self camunda:@"class" of:listener] ?: [self attr:@"class" of:listener];
+	NSString *expression = [self camunda:@"delegateExpression" of:listener] ?: [self attr:@"delegateExpression" of:listener];
+	if ([className length] == 0 && [expression length] == 0) {
+		return [self fail:context message:@"%@: a camunda:%@ needs camunda:class or camunda:delegateExpression", what,
+			kind];
+	}
+	NSString *delegateName = nil;
+	if (className == nil) {
+		NSString *text = expression;
+		if (([text hasPrefix:@"${"] || [text hasPrefix:@"#{"]) && [text hasSuffix:@"}"]) {
+			text = [[text substringWithRange:NSMakeRange(2, [text length] - 3)]
+				stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		}
+		NSCharacterSet *nameCharacters = [NSCharacterSet characterSetWithCharactersInString:
+			@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."];
+		if ([text length] == 0 || [[text stringByTrimmingCharactersInSet:nameCharacters] length] > 0) {
+			return [self fail:context message:@"%@: camunda:delegateExpression \"%@\" is not a name; register the "
+				@"delegate under a name", what, expression];
+		}
+		delegateName = text;
+	}
+	NSMutableArray *fields = [NSMutableArray array];
+	for (NSXMLElement *field in [self children:listener of:WFCamundaCmmnNamespace]) {
+		if (![[field localName] isEqualToString:@"field"]) {
+			continue;
+		}
+		NSString *fieldName = [self attr:@"name" of:field];
+		NSString *literal = [[field attributeForName:@"stringValue"] stringValue];
+		NSString *source = [self attr:@"expression" of:field];
+		for (NSXMLElement *child in [self children:field of:WFCamundaCmmnNamespace]) {
+			if ([[child localName] isEqualToString:@"string"]) {
+				literal = [child stringValue];
+			} else if ([[child localName] isEqualToString:@"expression"]) {
+				source = [child stringValue];
+			}
+		}
+		if ([fieldName length] == 0 || (literal == nil && source == nil)) {
+			return [self fail:context message:@"%@: a camunda:field needs a name and a value", what];
+		}
+		WFFeelExpression *value = source != nil
+			? [self expression:source language:nil
+			              what:[NSString stringWithFormat:@"%@: field %@", what, fieldName] context:context]
+			: [WFFeelExpression expressionWithString:WFFeelLiteralText(literal) error:NULL];
+		if (value == nil) {
+			return nil;
+		}
+		[fields addObject:[WFParameter parameter:fieldName expression:value]];
+	}
+	return className != nil ? [WFDelegateReference referenceToClass:className fields:fields]
+		: [WFDelegateReference referenceToDelegate:delegateName fields:fields];
+}
+
+/* A plan item definition's camunda:caseExecutionListener and
+ * camunda:variableListener elements; a camunda:taskListener only on a
+ * human task, whose work reads it. */
++ (BOOL)readListenersOf:(NSXMLElement *)definition item:(WFCasePlanItem *)item context:(WFCmmnReadContext *)context
+{
+	NSMutableArray *listeners = [NSMutableArray array];
+	NSArray *caseEvents = @[ @"create", @"enable", @"disable", @"reenable", @"start", @"manualStart", @"complete",
+		@"terminate", @"exit", @"parentTerminate", @"occur", @"close" ];
+	for (NSXMLElement *extension in [self children:[self child:definition named:@"extensionElements"]
+	                                           of:WFCamundaCmmnNamespace]) {
+		NSString *kind = [extension localName];
+		if ([kind isEqualToString:@"taskListener"] && item.kind != WFCasePlanItemKindHumanTask) {
+			[self fail:context message:@"%@: a camunda:taskListener is on a human task", item.planItemId];
+			return NO;
+		}
+		BOOL variable = [kind isEqualToString:@"variableListener"];
+		if (!variable && ![kind isEqualToString:@"caseExecutionListener"]) {
+			continue;
+		}
+		NSString *event = [self attr:@"event" of:extension];
+		NSArray *events = variable ? @[ @"create", @"update", @"delete" ] : caseEvents;
+		if (![events containsObject:event ?: @""]) {
+			[self fail:context message:@"%@: camunda:%@ event \"%@\" is not supported; it is one of %@", item.planItemId,
+				kind, event ?: @"", [events componentsJoinedByString:@", "]];
+			return NO;
+		}
+		if ([event isEqualToString:@"close"] && item.parent != nil) {
+			[self fail:context message:@"%@: only the case plan model is closed", item.planItemId];
+			return NO;
+		}
+		WFDelegateReference *delegate = [self delegateOf:extension what:item.planItemId context:context];
+		if (delegate == nil) {
+			return NO;
+		}
+		WFCaseListener *listener = [[WFCaseListener alloc] initListener];
+		listener.event = event;
+		listener.variableListener = variable;
+		listener.delegate = delegate;
+		[listeners addObject:listener];
+	}
+	item.listeners = listeners;
+	return YES;
+}
+
+/* A human task's camunda:taskListener elements, on its work. */
++ (BOOL)readTaskListenersOf:(NSXMLElement *)definition item:(WFCasePlanItem *)item context:(WFCmmnReadContext *)context
+{
+	NSDictionary *events = @{ @"create": @(WFListenerEventCreate), @"assignment": @(WFListenerEventAssignment),
+		@"complete": @(WFListenerEventComplete), @"delete": @(WFListenerEventDelete) };
+	for (NSXMLElement *extension in [self children:[self child:definition named:@"extensionElements"]
+	                                           of:WFCamundaCmmnNamespace]) {
+		if (![[extension localName] isEqualToString:@"taskListener"]) {
+			continue;
+		}
+		NSString *event = [self attr:@"event" of:extension];
+		NSNumber *value = [events objectForKey:event ?: @""];
+		if (value == nil) {
+			[self fail:context message:@"%@: camunda:taskListener event \"%@\" is not supported; it is one of "
+				@"create, assignment, complete, delete", item.planItemId, event ?: @""];
+			return NO;
+		}
+		WFDelegateReference *delegate = [self delegateOf:extension what:item.planItemId context:context];
+		if (delegate == nil) {
+			return NO;
+		}
+		[context.work addListener:[WFListener listenerOn:(WFListenerEvent)[value integerValue] delegate:delegate]
+		               forElement:item.planItemId];
+	}
+	return YES;
+}
+
+/* A case's or a task's input or output parameters: name to the variable
+ * of the case file item each binds to (bindingRef), or to its own name. */
++ (NSDictionary<NSString *, NSString *> *)parameters:(NSString *)kind
+                                                  of:(NSXMLElement *)element
+                                                what:(NSString *)what
+                                             context:(WFCmmnReadContext *)context
+{
+	NSMutableDictionary *parameters = [NSMutableDictionary dictionary];
+	for (NSXMLElement *parameter in [self children:element named:kind]) {
+		NSString *name = [self attr:@"name" of:parameter] ?: [self attr:@"id" of:parameter];
+		if ([name length] == 0) {
+			return [self fail:context message:@"%@: an %@ parameter needs a name", what, kind];
+		}
+		if ([self child:parameter named:@"bindingRefinement"] != nil) {
+			return [self fail:context message:@"%@: %@ parameter %@: a bindingRefinement is not supported; "
+				@"bind to the case file item", what, kind, name];
+		}
+		NSString *binding = [self attr:@"bindingRef" of:parameter];
+		NSString *variable = name;
+		if (binding != nil) {
+			variable = [context.caseFileItems objectForKey:binding];
+			if (variable == nil) {
+				return [self fail:context message:@"%@: %@ parameter %@: bindingRef %@ is no case file item of the case",
+					what, kind, name, binding];
+			}
+		}
+		if ([parameters objectForKey:name] != nil) {
+			return [self fail:context message:@"%@: two %@ parameters are named %@", what, kind, name];
+		}
+		[parameters setObject:variable forKey:name];
+	}
+	return parameters;
+}
+
+/* A process, case or decision task's parameter mappings (CMMN 1.1 5.4.10):
+ * from one of its inputs to a parameter of what it calls, the input's
+ * variable passed on under that parameter's name; from a parameter of
+ * what it calls to one of its outputs, the called instance's variable of
+ * that name set as the output's. A transformation's value is passed in
+ * place of the variable: an input's over the case's variables, an
+ * output's over the called instance's. Outputs nil: it has none. */
++ (BOOL)readParameterMappingsOf:(NSXMLElement *)definition
+                           item:(WFCasePlanItem *)item
+                         inputs:(NSMutableArray<WFVariableMapping *> *)inputs
+                        outputs:(NSMutableArray<WFVariableMapping *> *)outputs
+                        context:(WFCmmnReadContext *)context
+{
+	NSString *itemId = item.planItemId;
+	NSMutableDictionary *own = [NSMutableDictionary dictionary];
+	NSMutableSet *ownOutputs = [NSMutableSet set];
+	for (NSString *kind in @[ @"input", @"output" ]) {
+		NSDictionary *byName = [self parameters:kind of:definition what:itemId context:context];
+		if (byName == nil) {
+			return NO;
+		}
+		for (NSXMLElement *parameter in [self children:definition named:kind]) {
+			NSString *parameterId = [self attr:@"id" of:parameter];
+			NSString *name = [self attr:@"name" of:parameter] ?: parameterId;
+			if (parameterId != nil) {
+				[own setObject:[byName objectForKey:name] forKey:parameterId];
+				if ([kind isEqualToString:@"output"]) {
+					[ownOutputs addObject:parameterId];
+				}
+			}
+		}
+	}
+	for (NSXMLElement *mapping in [self children:definition named:@"parameterMapping"]) {
+		NSString *source = [self attr:@"sourceRef" of:mapping];
+		NSString *target = [self attr:@"targetRef" of:mapping];
+		BOOL input = source != nil && [own objectForKey:source] != nil && ![ownOutputs containsObject:source];
+		BOOL output = target != nil && [ownOutputs containsObject:target];
+		if (input == output) {
+			[self fail:context message:@"%@: a parameterMapping goes from one of the task's inputs or to one of "
+				@"its outputs (sourceRef %@, targetRef %@)", itemId, source ?: @"none", target ?: @"none"];
+			return NO;
+		}
+		if (output && outputs == nil) {
+			[self fail:context message:@"%@: a %@ has no outputs to map; its result goes to camunda:resultVariable",
+				itemId, item.activityType];
+			return NO;
+		}
+		NSString *from = input ? [own objectForKey:source] : [context.parameters objectForKey:source] ?: source;
+		NSString *to = input ? [context.parameters objectForKey:target] ?: target : [own objectForKey:target];
+		if ([to length] == 0 || [from length] == 0) {
+			[self fail:context message:@"%@: a parameterMapping needs a sourceRef and a targetRef", itemId];
+			return NO;
+		}
+		NSXMLElement *transformation = [self child:mapping named:@"transformation"];
+		WFVariableMapping *value = nil;
+		if (transformation != nil) {
+			NSXMLElement *body = [self child:transformation named:@"body"];
+			WFFeelExpression *expression = [self expression:[(body ?: transformation) stringValue]
+			                                        language:[self attr:@"language" of:transformation]
+			                                            what:[NSString stringWithFormat:
+			                                                @"%@: the transformation to %@", itemId, to]
+			                                         context:context];
+			if (expression == nil) {
+				return NO;
+			}
+			value = [WFVariableMapping mappingFromExpression:expression to:to];
+		} else {
+			value = [WFVariableMapping mappingFrom:from to:to];
+		}
+		[input ? inputs : outputs addObject:value];
+	}
+	return YES;
+}
+
 + (WFCaseDefinition *)caseFrom:(NSXMLElement *)element context:(WFCmmnReadContext *)context
 {
 	NSString *key = [self attr:@"id" of:element];
 	if ([key length] == 0) {
 		return [self fail:context message:@"a case needs an id"];
-	}
-	for (NSString *unsupported in @[ @"input", @"output" ]) {
-		if ([self child:element named:unsupported] != nil) {
-			return [self fail:context message:@"%@: case parameters (%@) are not supported; pass variables",
-				key, unsupported];
-		}
 	}
 	NSXMLElement *model = [self child:element named:@"casePlanModel"];
 	if (model == nil) {
@@ -556,6 +879,11 @@ WFIsCmmnExpressionText(NSString *text)
 	if (![self readRoles:element context:context]) {
 		return nil;
 	}
+	NSDictionary *inputs = [self parameters:@"input" of:element what:key context:context];
+	NSDictionary *outputs = [self parameters:@"output" of:element what:key context:context];
+	if (inputs == nil || outputs == nil) {
+		return nil;
+	}
 
 	NSString *modelId = [self attr:@"id" of:model];
 	if ([modelId length] == 0) {
@@ -574,6 +902,9 @@ WFIsCmmnExpressionText(NSString *text)
 	planModel.autoComplete = [[self attr:@"autoComplete" of:model] isEqualToString:@"true"];
 	[context.planItems setObject:planModel forKey:modelId];
 	[context.orderedPlanItems addObject:planModel];
+	if (![self readListenersOf:model item:planModel context:context]) {
+		return nil;
+	}
 	if (![self readStage:model into:planModel context:context]) {
 		return nil;
 	}
@@ -634,6 +965,8 @@ WFIsCmmnExpressionText(NSString *text)
 	definition.planModel = planModel;
 	definition.caseFileItems = context.caseFileItems;
 	definition.roles = context.roles;
+	definition.inputs = inputs;
+	definition.outputs = outputs;
 	definition.caseFileItemParents = context.caseFileItemParents;
 	definition.caseFileItemReferences = context.caseFileItemReferences;
 	definition.planItems = context.planItems;
@@ -658,8 +991,7 @@ WFIsCmmnExpressionText(NSString *text)
 /* A stage's plan items, read into it. */
 + (BOOL)readStage:(NSXMLElement *)stage into:(WFCasePlanItem *)item context:(WFCmmnReadContext *)context
 {
-	for (NSXMLElement *extension in [self children:[self child:stage named:@"extensionElements"]
-	                                           of:WFCamundaCmmnNamespace]) {
+	for (NSXMLElement *extension in [self extensionsOf:stage]) {
 		[self fail:context message:@"%@: camunda:%@ is not supported", item.planItemId, [extension localName]];
 		return NO;
 	}
@@ -1028,6 +1360,9 @@ WFIsCmmnExpressionText(NSString *text)
 	item.blocking = ![[self attr:@"isBlocking" of:definition] isEqualToString:@"false"];
 	[context.planItems setObject:item forKey:itemId];
 	[context.orderedPlanItems addObject:item];
+	if (![self readListenersOf:definition item:item context:context]) {
+		return nil;
+	}
 
 	NSXMLElement *control = [self child:element named:@"itemControl"] ?: [self child:definition named:@"defaultControl"];
 	if (item.kind == WFCasePlanItemKindEventListener) {
@@ -1065,8 +1400,7 @@ WFIsCmmnExpressionText(NSString *text)
 		return [self readStage:definition into:item context:context] ? item : nil;
 	}
 	if (item.kind != WFCasePlanItemKindMilestone && item.kind != WFCasePlanItemKindTask) {
-		for (NSXMLElement *extension in [self children:[self child:definition named:@"extensionElements"]
-		                                           of:WFCamundaCmmnNamespace]) {
+		for (NSXMLElement *extension in [self extensionsOf:definition]) {
 			NSString *name = [extension localName];
 			if (![name isEqualToString:@"in"] && ![name isEqualToString:@"out"]) {
 				return [self fail:context message:@"%@: camunda:%@ is not supported", itemId, name];
@@ -1180,15 +1514,11 @@ WFIsCmmnExpressionText(NSString *text)
 		}
 	}
 	item.discretionaryItems = discretionary;
-	for (NSString *unsupported in @[ @"formKey", @"formRef" ]) {
-		if ([self camunda:unsupported of:definition] != nil) {
-			[self fail:context message:@"%@: camunda:%@ is not supported on a case's human task", item.planItemId,
-				unsupported];
-			return NO;
-		}
+	if ([self camunda:@"formRef" of:definition] != nil) {
+		[self fail:context message:@"%@: camunda:formRef is not supported; forms are XForms", item.planItemId];
+		return NO;
 	}
-	for (NSXMLElement *extension in [self children:[self child:definition named:@"extensionElements"]
-	                                           of:WFCamundaCmmnNamespace]) {
+	for (NSXMLElement *extension in [self extensionsOf:definition]) {
 		[self fail:context message:@"%@: camunda:%@ is not supported", item.planItemId, [extension localName]];
 		return NO;
 	}
@@ -1216,7 +1546,12 @@ WFIsCmmnExpressionText(NSString *text)
 	if ([assignment count] > 0) {
 		[context.work setAssignment:assignment forElement:item.planItemId];
 	}
-	return YES;
+	NSString *formKey = [self camunda:@"formKey" of:definition];
+	if ([formKey length] > 0) {
+		[context.work setForm:[WFFormDefinition formWithKey:formKey fields:@[] businessKeyFieldId:nil handler:nil]
+		           forElement:item.planItemId];
+	}
+	return [self readTaskListenersOf:definition item:item context:context];
 }
 
 /* camunda:in and camunda:out of a process or case task. */
@@ -1285,6 +1620,34 @@ WFIsCmmnExpressionText(NSString *text)
 	return YES;
 }
 
+/* A task's reference, the key it names: its attribute (processRef,
+ * caseRef, decisionRef) or the expression element beside it
+ * (processRefExpression, ...), whose value is the key. */
++ (BOOL)readReference:(NSString *)attribute
+                   of:(NSXMLElement *)definition
+                 item:(WFCasePlanItem *)item
+              literal:(NSString **)literal
+           expression:(WFFeelExpression **)expression
+              context:(WFCmmnReadContext *)context
+{
+	NSString *elementName = [attribute stringByAppendingString:@"Expression"];
+	NSXMLElement *element = [self child:definition named:elementName];
+	NSString *text = [self attr:attribute of:definition];
+	if (element == nil) {
+		return [self readKey:text attribute:attribute item:item literal:literal expression:expression
+		             context:context];
+	}
+	if (text != nil) {
+		[self fail:context message:@"%@: %@ or %@, not both", item.planItemId, attribute, elementName];
+		return NO;
+	}
+	NSXMLElement *body = [self child:element named:@"body"];
+	*expression = [self expression:[(body ?: element) stringValue] language:[self attr:@"language" of:element]
+	                          what:[NSString stringWithFormat:@"%@: %@", item.planItemId, elementName]
+	                       context:context];
+	return *expression != nil;
+}
+
 /* A camunda tenant attribute: literal, or an expression. */
 + (BOOL)readTenant:(NSString *)attribute
                 of:(NSXMLElement *)definition
@@ -1351,17 +1714,15 @@ WFIsCmmnExpressionText(NSString *text)
 {
 	BOOL callsCase = item.kind == WFCasePlanItemKindCaseTask;
 	NSString *refName = callsCase ? @"caseRef" : @"processRef";
-	for (NSString *unsupported in @[ @"parameterMapping", @"processRefExpression", @"caseRefExpression" ]) {
-		if ([self child:definition named:unsupported] != nil) {
-			[self fail:context message:@"%@: %@ is not supported; use %@ and camunda:in and camunda:out",
-				item.planItemId, unsupported, refName];
-			return NO;
-		}
+	NSMutableArray *mappedInputs = [NSMutableArray array], *mappedOutputs = [NSMutableArray array];
+	if (![self readParameterMappingsOf:definition item:item inputs:mappedInputs outputs:mappedOutputs
+	                           context:context]) {
+		return NO;
 	}
 	NSString *literal = nil;
 	WFFeelExpression *expression = nil;
-	if (![self readKey:[self attr:refName of:definition] attribute:refName item:item literal:&literal
-	        expression:&expression context:context]) {
+	if (![self readReference:refName of:definition item:item literal:&literal expression:&expression
+	                 context:context]) {
 		return NO;
 	}
 	WFDefinitionBuilder *work = context.work;
@@ -1386,8 +1747,13 @@ WFIsCmmnExpressionText(NSString *text)
 	if (![self readTenant:[prefix stringByAppendingString:@"TenantId"] of:definition item:item context:context]) {
 		return NO;
 	}
-	for (NSXMLElement *extension in [self children:[self child:definition named:@"extensionElements"]
-	                                           of:WFCamundaCmmnNamespace]) {
+	for (WFVariableMapping *mapping in mappedInputs) {
+		[work addInput:mapping forElement:itemId];
+	}
+	for (WFVariableMapping *mapping in mappedOutputs) {
+		[work addOutput:mapping forElement:itemId];
+	}
+	for (NSXMLElement *extension in [self extensionsOf:definition]) {
 		BOOL input = [[extension localName] isEqualToString:@"in"];
 		WFVariableMapping *mapping = [self mappingFrom:extension input:input item:itemId context:context];
 		if (mapping == nil) {
@@ -1404,21 +1770,20 @@ WFIsCmmnExpressionText(NSString *text)
 
 + (BOOL)readDecisionTask:(NSXMLElement *)definition item:(WFCasePlanItem *)item context:(WFCmmnReadContext *)context
 {
-	if ([self child:definition named:@"decisionRefExpression"] != nil
-	    || [self child:definition named:@"parameterMapping"] != nil) {
-		[self fail:context message:@"%@: decisionRefExpression and parameterMapping are not supported; use decisionRef",
-			item.planItemId];
+	NSMutableArray *mappedInputs = [NSMutableArray array];
+	if (![self readParameterMappingsOf:definition item:item inputs:mappedInputs outputs:nil context:context]) {
 		return NO;
 	}
-	if ([[self children:[self child:definition named:@"extensionElements"] of:WFCamundaCmmnNamespace] count] > 0) {
+	item.decisionInputs = mappedInputs;
+	if ([[self extensionsOf:definition] count] > 0) {
 		[self fail:context message:@"%@: a decision task has no camunda:in or camunda:out; it sees the case's variables",
 			item.planItemId];
 		return NO;
 	}
 	NSString *literal = nil;
 	WFFeelExpression *expression = nil;
-	if (![self readKey:[self attr:@"decisionRef" of:definition] attribute:@"decisionRef" item:item literal:&literal
-	        expression:&expression context:context]) {
+	if (![self readReference:@"decisionRef" of:definition item:item literal:&literal expression:&expression
+	                 context:context]) {
 		return NO;
 	}
 	NSDictionary *mappings = @{ @"resultList": @(WFDecisionResultMappingResultList),

@@ -10,6 +10,8 @@
 #import "WFTaskService.h"
 #import "WFModelFormHandler.h"
 #import "WFModelForms.h"
+#import "WFCase.h"
+#import "WFCaseRuntime.h"
 
 @interface WFFormContext ()
 @property (nonatomic, readwrite, strong) WFFormDefinition *form;
@@ -19,6 +21,9 @@
 @property (nonatomic, readwrite, copy) NSString *activityId;
 @property (nonatomic, readwrite, copy) NSDictionary *variables;
 @property (nonatomic, readwrite, strong) NSXMLDocument *document;
+@property (nonatomic, readwrite, copy) NSString *caseInstanceId;
+/* A case's: the deployment its form's document is in. */
+@property (nonatomic, copy) NSString *deploymentId;
 @end
 
 @implementation WFFormContext
@@ -133,6 +138,17 @@
 	__block NSString *text = nil;
 	[_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
+		if (context.caseInstanceId != nil) {
+			/* A case's: the resource as deployed. */
+			NSString *resource = context.form.deploymentResourceName;
+			WFResourceEntity *row = resource == nil || context.deploymentId == nil ? nil
+				: [[command fetch:@"WFResource"
+				        predicate:[NSPredicate predicateWithFormat:@"name == %@ AND deployment.deploymentId == %@",
+				                      resource, context.deploymentId]
+				             sort:nil limit:1] lastObject];
+			text = row.bytes != nil ? [[NSString alloc] initWithData:row.bytes encoding:NSUTF8StringEncoding] : nil;
+			return YES;
+		}
 		NSString *formId = [NSString stringWithFormat:@"%@:%@", context.definitionId, context.activityId];
 		WFFormRecordEntity *record = [[command fetch:@"WFFormRecord"
 		                                   predicate:[NSPredicate predicateWithFormat:@"formId == %@", formId]
@@ -161,6 +177,10 @@
 		                           predicate:[NSPredicate predicateWithFormat:@"taskId == %@", taskId ?: @""]
 		                                sort:nil
 		                               limit:1] lastObject];
+		if (task != nil && task.execution == nil && task.caseInstanceId != nil) {
+			context = [self contextOfCaseTask:task command:command error:commandError];
+			return context != nil;
+		}
 		if (task == nil || task.execution == nil) {
 			if (commandError != NULL) {
 				*commandError = [NSError errorWithDomain:WFErrorDomain code:WFErrorUnknownElement
@@ -186,6 +206,27 @@
 		return YES;
 	} error:error];
 	return found ? context : nil;
+}
+
+/* A case's human task's form, and the case's variables. */
+- (WFFormContext *)contextOfCaseTask:(WFTaskEntity *)task command:(WFCommandContext *)command error:(NSError **)error
+{
+	WFFormDefinition *form = [[command.cases workOfTask:task] form];
+	if (form == nil) {
+		if (error != NULL) {
+			*error = [self noForm:[NSString stringWithFormat:@"task %@", task.taskId]];
+		}
+		return nil;
+	}
+	WFFormContext *context = [[WFFormContext alloc] wf_init];
+	context.form = form;
+	context.taskId = task.taskId;
+	context.caseInstanceId = task.caseInstanceId;
+	context.definitionId = task.caseDefinitionId;
+	context.activityId = task.taskDefinitionKey;
+	context.deploymentId = [[_engine.repositoryService caseDefinitionWithId:task.caseDefinitionId error:NULL] deploymentId];
+	context.variables = [command.cases caseVariablesOfInstance:task.caseInstanceId];
+	return context;
 }
 
 - (WFFormContext *)contextOfStartForm:(NSString *)definitionKey tenants:(NSArray *)tenants error:(NSError **)error

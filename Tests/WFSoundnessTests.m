@@ -411,6 +411,24 @@ WFCollaboration(NSString *buyer, NSString *supplier, NSString *messages)
 	XCTAssertEqualObjects([self findingsOn:xml], @[]);
 }
 
+/* A process with two message starts: whichever message comes starts it. */
+- (void)testEachMessageStartBeginsItsProcess
+{
+	NSString *xml = WFCollaboration(
+		[@"    <startEvent id=\"s\"/><exclusiveGateway id=\"x\"/><sendTask id=\"order\" messageRef=\"Order\"/>"
+			@"<receiveTask id=\"wait\" messageRef=\"Answer\"/><endEvent id=\"e\"/>"
+			@"<sendTask id=\"refuse\" messageRef=\"Refusal\"/><endEvent id=\"e2\"/>\n"
+			stringByAppendingString:WFFlows(@"s>x x>order order>wait wait>e x>refuse refuse>e2")],
+		[@"    <startEvent id=\"got\"><messageEventDefinition messageRef=\"Order\"/></startEvent>"
+			@"<userTask id=\"check\"/><endEvent id=\"answered\"><messageEventDefinition messageRef=\"Answer\"/></endEvent>"
+			@"<startEvent id=\"refused\"><messageEventDefinition messageRef=\"Refusal\"/></startEvent>"
+			@"<userTask id=\"file\"/><endEvent id=\"filed\"/>\n"
+			stringByAppendingString:[WFFlows(@"got>check check>answered refused>file file>filed")
+				stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]],
+		@"order>got answered>wait refuse>refused");
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
 /* An answer sent on one branch only: the buyer may wait for ever. */
 - (void)testAReceiverWaitsForAMessageThatIsNotSent
 {

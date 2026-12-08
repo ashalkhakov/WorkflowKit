@@ -218,7 +218,7 @@
 
 	NSDictionary *refused = @{
 		[xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent" withString:@"<bpmn:startEvent id=\"s\"/><bpmn:endEvent"]:
-			@"exactly one start event",
+			@"needs a start event, or one receive task",
 		[xml stringByReplacingOccurrencesOfString:@"<bpmn:receiveTask id=\"receive\" messageRef=\"Message_1\" instantiate=\"true\"/>"
 			withString:@"<bpmn:subProcess id=\"sub\"><bpmn:receiveTask id=\"receive\" messageRef=\"Message_1\" instantiate=\"true\"/>"
 			           @"<bpmn:endEvent id=\"ie\"/><bpmn:sequenceFlow id=\"g\" sourceRef=\"receive\" targetRef=\"ie\"/></bpmn:subProcess>"]:

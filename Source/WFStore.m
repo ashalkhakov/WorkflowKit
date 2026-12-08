@@ -573,12 +573,12 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 					         inManagedObjectContext:self->_context];
 				job.jobId = [[NSUUID UUID] UUIDString];
 				job.jobType = WFJobTypeTimerStart;
-				job.activityId = definition.timerStartActivityId;
+				job.activityId = [timer objectForKey:@"activityId"];
 				job.definitionId = record.definitionId;
 				job.createdAt = deployment.deployedAt;
 				job.dueDate = [timer objectForKey:@"due"];
 				job.repeat = [timer objectForKey:@"repeat"];
-				job.retries = (int32_t)definition.timerStartAttempts;
+				job.retries = (int32_t)[[timer objectForKey:@"attempts"] integerValue];
 				job.exclusive = YES;
 				job.tenantId = tenantId;
 			}

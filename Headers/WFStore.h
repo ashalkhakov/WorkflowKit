@@ -53,13 +53,11 @@ WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *te
 @property (nonatomic, copy) NSArray<NSString *> *candidateStarterGroups;
 /* The data stores its elements use, made as it is deployed. */
 @property (nonatomic, copy) NSArray<NSString *> *dataStoreNames;
-/* A timer start event, if any: its id, and the attempts its jobs get. */
-@property (nonatomic, copy) NSString *timerStartActivityId;
-/* Each timer's first firing, a dictionary of @"due" (an NSDate) and
- * @"repeat" (what of its cycle repeats, if any): one for a timer start
- * event, one per timer of a multiple one. */
+/* Each timer's first firing, a dictionary of @"due" (an NSDate),
+ * @"repeat" (what of its cycle repeats, if any), @"activityId" (its start
+ * event's id) and @"attempts" (an NSNumber: what its jobs get): one for
+ * each timer start event, one per timer of a multiple one. */
 @property (nonatomic, copy) NSArray<NSDictionary *> *timerStarts;
-@property (nonatomic) NSInteger timerStartAttempts;
 @end
 
 /*

@@ -4,6 +4,8 @@
 @class WFFlowNode;
 @class WFIdentity;
 @class WFTimer;
+@class WFVariableMapping;
+@class WFDelegateReference;
 
 /* What a plan item is, as its plan item definition says. */
 typedef NS_ENUM(NSInteger, WFCasePlanItemKind) {
@@ -93,6 +95,21 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
 @end
 
 /* A plan item of a case plan model or a stage, with its definition. */
+/*
+ * A camunda:caseExecutionListener or camunda:variableListener on a plan
+ * item's definition: its delegate, a WFExecutionListener, is called with
+ * the case's WFDelegateExecution when the plan item goes through its
+ * event -- a standard event (create, start, complete, occur, ..., close
+ * on the case plan model) -- or, for a variable listener, when a variable
+ * of the case is created, updated or deleted while the plan item is there.
+ */
+@interface WFCaseListener : NSObject
+@property (nonatomic, readonly, copy) NSString *event;
+@property (nonatomic, readonly, getter=isVariableListener) BOOL variableListener;
+@property (nonatomic, readonly, strong) WFDelegateReference *delegate;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
 @interface WFCasePlanItem : NSObject
 /* The plan item's id; the case plan model's own for it. */
 @property (nonatomic, readonly, copy) NSString *planItemId;
@@ -158,6 +175,13 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
  * process task, or for a case task, one that calls a case. nil for the
  * others. */
 @property (nonatomic, readonly, strong) WFFlowNode *work;
+/* Its case execution and variable listeners. */
+@property (nonatomic, readonly, copy) NSArray<WFCaseListener *> *listeners;
+/* Those called on the event: a standard event's, or a variable's change. */
+- (NSArray<WFCaseListener *> *)listenersOn:(NSString *)event variable:(BOOL)variable;
+/* A decision task's parameter mappings: what the decision sees besides
+ * the case's variables. */
+@property (nonatomic, readonly, copy) NSArray<WFVariableMapping *> *decisionInputs;
 @end
 
 /*
@@ -183,6 +207,16 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *caseFileItems;
 /* Its case roles: id to name. */
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *roles;
+/* Its input and output parameters: each name to the variable of the case
+ * file item it binds to, or to its own name. */
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *inputs;
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *outputs;
+/* The variables a case starts with, given these: an input parameter's
+ * under its case file item's name, the others as they are. */
+- (NSDictionary *)variablesFromInputs:(NSDictionary *)variables;
+/* What a case with these variables gives what called it: the variables,
+ * and each output parameter's value under its name. */
+- (NSDictionary *)outputsOfVariables:(NSDictionary *)variables;
 /* What creating (or deleting) the variable of a case file item also is:
  * its parent's addChild (removeChild), and the addReference
  * (removeReference) of each item that references it; @[name, event]
@@ -204,9 +238,12 @@ WORKFLOWKIT_EXPORT NSString * const WFCaseStateClosed;
  * sentries of plan item, case file item and camunda:variableOnPart on
  * parts and if parts; manual activation, required and repetition rules;
  * Camunda's attributes on the tasks (assignment, bindings, tenants,
- * camunda:in and camunda:out, the decision's result). What it does not
- * read -- case parameters, Camunda's listeners -- it refuses, with an
- * error saying what.
+ * camunda:in and camunda:out, the decision's result, a human task's form);
+ * case and task input and output parameters, bound to the case file, and
+ * the parameter mappings of process, case and decision tasks; the
+ * *RefExpression elements; Camunda's case execution, variable and task
+ * listeners. What it does not read it refuses, with an error saying
+ * what.
  */
 @interface WFCmmnReader : NSObject
 + (NSArray<WFCaseDefinition *> *)casesFromData:(NSData *)data error:(NSError **)error;

@@ -435,6 +435,20 @@ WKDMidwayAlong(NSArray<NSValue *> *points)
 	return nil;
 }
 
+/* The data association drawn at the point, if it has an id to select by. */
+- (WKDDataAssociation *)dataAssociationAt:(NSPoint)point
+{
+	for (WKDDataAssociation *association in self.model.dataAssociations) {
+		if (association.elementId != nil && association.source.hasBounds && association.target.hasBounds
+		    && WKDDistanceToPolyline(point, [association routeFrom:[self movedBounds:association.source]
+		                                                        to:[self movedBounds:association.target]])
+		           < 5 / self.zoom) {
+			return association;
+		}
+	}
+	return nil;
+}
+
 /* The one shape selected, if one is. */
 - (WKDNode *)selectedShape
 {
@@ -642,7 +656,7 @@ WKDPointHandle(NSPoint point, double zoom)
 - (id)canvas:(DKCanvasView *)canvas itemAtPoint:(NSPoint)point
 {
 	return [self labelAt:point] ?: [self shapeAt:point].elementId ?: [self connectionAt:point].elementId
-		?: [self bandAt:point].elementId;
+		?: [self dataAssociationAt:point].elementId ?: [self bandAt:point].elementId;
 }
 
 - (NSArray *)canvas:(DKCanvasView *)canvas itemsInRect:(NSRect)rect
@@ -737,7 +751,8 @@ WKDPointHandle(NSPoint point, double zoom)
 		if (association.source.hasBounds && association.target.hasBounds) {
 			WKDDrawAssociation(surface, [association routeFrom:[self movedBounds:association.source]
 			                                                to:[self movedBounds:association.target]],
-			                   WKDInk(), YES);
+			                   interactive && association.elementId != nil && [_picked containsObject:association.elementId]
+			                       ? WKDSelectionInk() : WKDInk(), YES);
 		}
 	}
 	for (WKDFlow *connection in self.model.flows) {
@@ -1027,6 +1042,12 @@ WKDPointHandle(NSPoint point, double zoom)
 		}
 		return;
 	}
+	WKDDataAssociation *association = [self dataAssociationAt:point];
+	if (association != nil) {
+		self.selection = extend ? [_picked setByAddingObject:association.elementId]
+		                        : [NSSet setWithObject:association.elementId];
+		return;
+	}
 	/* A pool or a lane by its band: a pool is dragged with what it holds. */
 	WKDLane *band = [self bandAt:point];
 	if (band != nil) {
@@ -1139,7 +1160,7 @@ WKDPointHandle(NSPoint point, double zoom)
 {
 	NSPoint point = [self pointOf:event];
 	NSString *hit = [self labelAt:point] ?: [self shapeAt:point].elementId ?: [self connectionAt:point].elementId
-		?: [self bandAt:point].elementId;
+		?: [self dataAssociationAt:point].elementId ?: [self bandAt:point].elementId;
 	if (hit != nil && ![_picked containsObject:hit]) {
 		self.selection = [NSSet setWithObject:hit];
 	}
