@@ -120,6 +120,30 @@ WFErrorNamingElement(NSError *error)
 @property (nonatomic, readwrite) NSUInteger line;
 @property (nonatomic, readwrite) NSUInteger column;
 @property (nonatomic, readwrite) BOOL isAdvice;
+@property (nonatomic, readwrite, copy) NSArray<WFTraceStep *> *trace;
+@end
+
+@interface WFTraceStep ()
+@property (nonatomic, readwrite, copy) NSString *elementId;
+@property (nonatomic, readwrite, copy) NSArray<NSString *> *tokens;
+@end
+
+@implementation WFTraceStep
+
++ (instancetype)stepWithElementId:(NSString *)elementId tokens:(NSArray<NSString *> *)tokens
+{
+	WFTraceStep *step = [[self alloc] init];
+	step.elementId = elementId;
+	step.tokens = tokens ?: @[];
+	return step;
+}
+
+- (NSString *)description
+{
+	return [NSString stringWithFormat:@"%@ -> [%@]", self.elementId ?: @"begin",
+		[self.tokens componentsJoinedByString:@", "]];
+}
+
 @end
 
 @implementation WFProblem
@@ -201,6 +225,7 @@ WFByPlace(id a, id b, void *context)
 	problem.resourceName = name;
 	problem.elementId = [[error userInfo] objectForKey:WFErrorElementIdKey];
 	problem.message = [error localizedDescription] ?: @"cannot be deployed";
+	problem.trace = [[error userInfo] objectForKey:WFSoundnessTraceKey];
 	NSUInteger line = 0, column = 0;
 	WFLocate(text, problem.elementId, &line, &column);
 	problem.line = line;

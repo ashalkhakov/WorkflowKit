@@ -2,13 +2,15 @@
 #import "WKDEditor.h"
 #import "WKDSelection.h"
 
-@class WFProblem;
+@class WFProblem, WKDReplay;
 
 /* Posted, by the process editor, after every change to the process, undo
  * and redo included, once the selection has followed it. */
 extern NSString * const WKDProcessEditorDidChangeNotification;
 /* Posted, by the process editor, when what the engine finds wrong changes. */
 extern NSString * const WKDProcessEditorProblemsDidChangeNotification;
+/* Posted, by the process editor, when a replay begins or ends. */
+extern NSString * const WKDProcessEditorReplayDidChangeNotification;
 
 /*
  * One process being edited: its text read into an editor and written back,
@@ -54,5 +56,13 @@ extern NSString * const WKDProcessEditorProblemsDidChangeNotification;
 @property (nonatomic, readonly, copy) NSString *problem;
 /* Checked now, rather than a moment after the last change. */
 - (void)checkNow;
+
+/* The instance that shows a soundness problem, being stepped through by
+ * the parts; nil when none. Any change to the process ends it. */
+@property (nonatomic, readonly, strong) WKDReplay *replay;
+/* The problem's instance replayed from its first step, its element
+ * selected; NO for a problem with none. */
+- (BOOL)replayProblem:(WFProblem *)problem;
+- (void)endReplay;
 
 @end

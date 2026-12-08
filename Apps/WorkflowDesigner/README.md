@@ -55,6 +55,7 @@ DMN file of 2000 rules when `WKD_TIMING` is set.
 | DiagramKit's `DKLayeredLayout` | The layered (Sugiyama) layout `WKDEditor` arranges a process with: layers by longest path, ordered to cross as little as they can, then placed by sweeps that move each layer as near its neighbours as its order and spacing allow. Edges can leave a node's bottom. |
 | `WKDProcessEditor`, `WKDSelection` | One process being edited: its text read into an editor (and read again, `-readData:error:`), its selection, the engine's problems; what the parts share. |
 | `WKDCanvasViewController`, `WKDOutlineViewController`, `WKDPaletteViewController` | The canvas, the outline and the palette, each from its XIB, following the process editor. |
+| `WKDReplay`, `WKDReplayViewController` | A soundness problem's instance replayed: its steps, and the bar (`WKDReplay.xib`) that steps or plays it while the canvas draws its tokens. |
 | `WKDProcessCommands` | The Editor menu's actions on a process, in the responder chain of whatever shows it; what they need of it is `WKDProcessCommandsHost`. |
 | `WKDProperties` | The inspector's properties: where each value lives in the XML, how to read and write it, and which hold expressions; `WKDInspection`, which of them each kind of element shows. |
 | `WKDElementModel`, `WKDTableModel` | A section's values, and a table property's rows, as what the inspector's rows bind to: set through the descriptors, refused with the reason (`-validateValue:forKey:error:`). |

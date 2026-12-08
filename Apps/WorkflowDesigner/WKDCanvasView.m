@@ -115,6 +115,125 @@ static const double WKDHandle = 7;
 	[self.canvasDelegate canvasSelectionDidChange:self];
 }
 
+#pragma mark A replay
+
+- (void)setReplayTokens:(NSCountedSet<NSString *> *)tokens
+{
+	_replayTokens = [tokens copy];
+	[self setNeedsDisplay:YES];
+}
+
+- (void)setReplayRan:(NSSet<NSString *> *)ran
+{
+	_replayRan = [ran copy];
+	[self setNeedsDisplay:YES];
+}
+
+- (void)setReplayStep:(NSString *)step
+{
+	_replayStep = [step copy];
+	[self setNeedsDisplay:YES];
+}
+
+static NSColor *
+WKDReplayColor(void)
+{
+	return [NSColor colorWithCalibratedRed:0.13 green:0.60 blue:0.30 alpha:1];
+}
+
+/* The point half way along a line. */
+static NSPoint
+WKDMidwayAlong(NSArray<NSValue *> *points)
+{
+	double length = 0;
+	for (NSUInteger i = 1; i < [points count]; i++) {
+		NSPoint a = [[points objectAtIndex:i - 1] pointValue], b = [[points objectAtIndex:i] pointValue];
+		length += hypot(b.x - a.x, b.y - a.y);
+	}
+	double left = length / 2;
+	for (NSUInteger i = 1; i < [points count]; i++) {
+		NSPoint a = [[points objectAtIndex:i - 1] pointValue], b = [[points objectAtIndex:i] pointValue];
+		double part = hypot(b.x - a.x, b.y - a.y);
+		if (part >= left && part > 0) {
+			return NSMakePoint(a.x + (b.x - a.x) * left / part, a.y + (b.y - a.y) * left / part);
+		}
+		left -= part;
+	}
+	return [points count] > 0 ? [[points firstObject] pointValue] : NSZeroPoint;
+}
+
+/* Where an id's token is drawn: half way along its flow, or at the top
+ * left of its node; NO when it is not on the diagram. */
+- (BOOL)replayPointOf:(NSString *)elementId at:(NSPoint *)point
+{
+	WKDFlow *flow = [self.model flowWithId:elementId];
+	if (flow != nil) {
+		NSArray *points = [self pointsOf:flow];
+		if ([points count] == 0) {
+			return NO;
+		}
+		*point = WKDMidwayAlong(points);
+		return YES;
+	}
+	WKDNode *node = [self.model nodeWithId:elementId];
+	if (node.hasBounds) {
+		*point = NSMakePoint(NSMinX(node.bounds) + 8, NSMinY(node.bounds) + 8);
+		return YES;
+	}
+	return NO;
+}
+
+- (NSArray<NSValue *> *)replayTokenPoints
+{
+	NSMutableArray *points = [NSMutableArray array];
+	for (NSString *elementId in [[self.replayTokens allObjects] sortedArrayUsingSelector:@selector(compare:)]) {
+		NSPoint point;
+		if ([self replayPointOf:elementId at:&point]) {
+			[points addObject:[NSValue valueWithPoint:point]];
+		}
+	}
+	return points;
+}
+
+- (void)drawReplay
+{
+	NSColor *colour = WKDReplayColor();
+	for (NSString *elementId in self.replayRan) {
+		WKDNode *node = [self.model nodeWithId:elementId];
+		if (!node.hasBounds) {
+			continue;
+		}
+		BOOL last = [elementId isEqualToString:self.replayStep];
+		NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(node.bounds, -4, -4)
+		                                                        xRadius:6 yRadius:6];
+		[[colour colorWithAlphaComponent:last ? 1 : 0.45] setStroke];
+		[outline setLineWidth:last ? 3 : 1.5];
+		[outline stroke];
+	}
+	NSDictionary *attributes = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:9],
+		NSForegroundColorAttributeName: [NSColor whiteColor] };
+	for (NSString *elementId in self.replayTokens) {
+		NSPoint point;
+		if (![self replayPointOf:elementId at:&point]) {
+			continue;
+		}
+		NSUInteger count = [self.replayTokens countForObject:elementId];
+		NSRect dot = NSMakeRect(point.x - 7, point.y - 7, 14, 14);
+		[colour setFill];
+		[[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+		[[NSColor whiteColor] setStroke];
+		NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:dot];
+		[ring setLineWidth:1.5];
+		[ring stroke];
+		if (count > 1) {
+			NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long)count];
+			NSSize size = [text sizeWithAttributes:attributes];
+			[text drawAtPoint:NSMakePoint(point.x - size.width / 2, point.y - size.height / 2)
+			   withAttributes:attributes];
+		}
+	}
+}
+
 /* What stays selected keeps its place; what is new comes after it, in the
  * diagram's order. */
 - (void)keepOrder
@@ -645,6 +764,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	if (!interactive) {
 		return;
 	}
+	[self drawReplay];
 	for (NSString *elementId in _picked) {
 		WKDNode *shape = [self.model nodeWithId:elementId];
 		WKDLane *band = [self.model laneWithId:elementId];

@@ -68,6 +68,15 @@
  * canvas's own delegate, DiagramKit's, is the view itself.) */
 @property (nonatomic, weak) id<WKDCanvasDelegate> canvasDelegate;
 
+/* An instance being replayed (WKDReplay), drawn over the diagram but not
+ * printed: a dot for each token, on its flow or at its node; what has run
+ * outlined, what ran last more strongly. Empty: none. */
+@property (nonatomic, copy) NSCountedSet<NSString *> *replayTokens;
+@property (nonatomic, copy) NSSet<NSString *> *replayRan;
+@property (nonatomic, copy) NSString *replayStep;
+/* Where the replay's tokens are drawn, in the diagram's coordinates. */
+- (NSArray<NSValue *> *)replayTokenPoints;
+
 - (IBAction)selectAll:(id)sender;
 - (void)scrollToContent;
 /* The zoom at which the whole diagram fits the visible area, at most

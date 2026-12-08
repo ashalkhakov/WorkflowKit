@@ -515,12 +515,22 @@ XML is the carrier: the models are read from it and written into it.
 ### WKDProcessEditor, WKDDecisionEditor — coordinators
 
 - **Know:** one document being edited: its text read into an editor, the
-  selection or chosen decision, the engine's problems.
-- **Do:** choose a decision, making it when the file has none of that id.
+  selection or chosen decision, the engine's problems, and the replay of
+  a soundness problem's instance, which any change ends.
+- **Do:** choose a decision, making it when the file has none of that id;
+  replay a problem that has an instance, its element selected.
+
+### WKDReplay — information holder
+
+- **Knows:** a soundness problem's instance (`WFProblem.trace`, the
+  engine's `WFTraceStep`s) and the step shown: where its tokens are, what
+  has run up to it, what ran last, and what the replay bar says.
+- **Does:** steps back and forward, kept within the instance.
 
 ### The parts and the extension — controllers, interfacers
 
-The view controllers, the canvas, the palette, `WKDProcessCommands`, and
+The view controllers (the replay bar, `WKDReplayViewController`, among
+them), the canvas, the palette, `WKDProcessCommands`, and
 the extension's tabs (`WKUProcessEditorViewController`,
 `WKUDecisionEditorViewController`) with `WKUIssues` and `WKUTextEdits`.
 

@@ -26,5 +26,7 @@
 
 /* The id of the element the issue is about; nil when it is about none. */
 - (NSString *)elementIdOf:(UDDiagnosticItem *)diagnostic;
+/* The problem the issue was made from; nil when it is not one of these. */
+- (WFProblem *)problemOf:(UDDiagnosticItem *)diagnostic;
 
 @end

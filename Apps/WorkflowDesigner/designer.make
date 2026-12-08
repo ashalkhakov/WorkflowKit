@@ -34,6 +34,8 @@ WKD_OBJC_FILES = \
 	WKDDeployment.m \
 	WKDSelection.m \
 	WKDProcessEditor.m \
+	WKDReplay.m \
+	WKDReplayViewController.m \
 	WKDDecisions.m \
 	WKDDmnModel.m \
 	WKDDmnReader.m \
@@ -62,6 +64,7 @@ WKD_OBJC_FILES = \
 
 WKD_RESOURCE_FILES = \
 	Resources/WKDCanvas.xib \
+	Resources/WKDReplay.xib \
 	Resources/WKDOutlineView.xib \
 	Resources/WKDPalette.xib \
 	Resources/WKDInspector.xib \

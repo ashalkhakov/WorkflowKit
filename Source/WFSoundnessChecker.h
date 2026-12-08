@@ -2,6 +2,9 @@
 
 @class WFProcessDefinition;
 
+/* In a finding: the WFTraceSteps of an instance that shows it. */
+extern NSString * const WFSoundnessTraceKey;
+
 /*
  * Whether a process is sound, as workflow soundness has it (El-Saber and
  * Boronat, BM-FA 2014, Definition 6; Kräuter et al., LMCS 2024, for
@@ -29,7 +32,9 @@
  * still come down a flow they wait for. Event subprocesses and
  * compensation handlers stand apart and are explored as scopes of their
  * own. Each finding is an error naming its element, its message beginning
- * with the element's id, with an example of how it comes about.
+ * with the element's id, with an example of how it comes about: in the
+ * message, the elements that run; under WFSoundnessTraceKey, each state
+ * on the way (WFTraceStep), for replaying it.
  */
 @interface WFSoundnessChecker : NSObject
 + (NSArray<NSError *> *)findingsOn:(WFProcessDefinition *)definition;

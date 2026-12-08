@@ -111,7 +111,8 @@ and as warnings where a process is not well-formed: one start and one
 end event, splits and merges in blocks, every element on a path from
 start to end, and where it is not sound: a join waiting for ever, two
 tokens on a flow, an element that can never run (`wf-build -advice` says
-the same) ([docs/UDCODE.md](docs/UDCODE.md)).
+the same); a soundness warning chosen is replayed on the canvas, step by
+step, its tokens drawn where they are ([docs/UDCODE.md](docs/UDCODE.md)).
 
 ## What works
 

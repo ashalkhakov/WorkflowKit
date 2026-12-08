@@ -108,6 +108,54 @@ WFSoundnessPhrases(void)
 	[self assertFindingsOn:xml contain:@"e" saying:@"can never run"];
 }
 
+/* A finding carries an instance that shows it, each state's tokens by
+ * the ids of what holds them, for replaying it. */
+- (void)testAFindingCarriesTheInstanceThatShowsIt
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><exclusiveGateway id=\"x\"/><userTask id=\"a\"/>\n"
+		@"    <userTask id=\"b\"/><parallelGateway id=\"join\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>x x>a x>b a>join b>join join>e")]);
+	NSArray *problems = [WFDeploymentChecker problemsInResources:@{
+		@"order.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] } advice:YES];
+	WFProblem *stuck = nil, *dead = nil;
+	for (WFProblem *problem in problems) {
+		if ([problem.message hasPrefix:@"join: waits"]) {
+			stuck = problem;
+		} else if ([problem.message hasPrefix:@"e: can never run"]) {
+			dead = problem;
+		}
+	}
+	XCTAssertNotNil(stuck, @"%@", problems);
+	XCTAssertEqual([stuck.trace count], 4u, @"%@", stuck.trace);
+	WFTraceStep *first = [stuck.trace firstObject], *last = [stuck.trace lastObject];
+	XCTAssertNil(first.elementId);
+	XCTAssertEqualObjects(first.tokens, @[@"s"]);
+	XCTAssertEqualObjects([[stuck.trace objectAtIndex:1] elementId], @"s");
+	XCTAssertEqualObjects([[stuck.trace objectAtIndex:1] tokens], @[@"flow1"]);
+	XCTAssertEqualObjects([[stuck.trace objectAtIndex:2] elementId], @"x");
+	XCTAssertEqual([last.tokens count], 1u);
+	NSArray *intoTheJoin = @[@"flow4", @"flow5"];
+	XCTAssertTrue([intoTheJoin containsObject:[last.tokens firstObject]], @"%@", last);
+	XCTAssertNil(dead.trace, @"no instance shows what never runs");
+}
+
+/* Two tokens on one flow: the last state shows both. */
+- (void)testAnUnsafeFindingEndsWithTheTwoTokens
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><parallelGateway id=\"fork\"/><userTask id=\"a\"/>\n"
+		@"    <userTask id=\"b\"/><exclusiveGateway id=\"merge\"/><userTask id=\"c\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>fork fork>a fork>b a>merge b>merge merge>c c>e")]);
+	NSDictionary *resources = @{ @"order.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] };
+	for (WFProblem *problem in [WFDeploymentChecker problemsInResources:resources advice:YES]) {
+		if ([problem.message hasPrefix:@"flow6: two tokens"]) {
+			NSArray *tokens = [[problem.trace lastObject] tokens];
+			XCTAssertEqual([[[NSCountedSet alloc] initWithArray:tokens] countForObject:@"flow6"], 2u, @"%@", tokens);
+			return;
+		}
+	}
+	XCTFail(@"no finding on flow6");
+}
+
 /* A fork that loops back starts ever more tokens. */
 - (void)testAForkThatLoopsBackIsUnsafe
 {

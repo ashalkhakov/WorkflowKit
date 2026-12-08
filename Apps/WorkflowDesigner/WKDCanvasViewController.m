@@ -1,5 +1,6 @@
 #import "WKDCanvasViewController.h"
 #import "WKDRenderer.h"
+#import "WKDReplay.h"
 
 /* The menu's items, by their tags in WKDCanvas.xib. */
 enum {
@@ -37,6 +38,9 @@ enum {
 	             object:_processEditor];
 	[center addObserver:self selector:@selector(selectionDidChange:) name:WKDSelectionDidChangeNotification
 	             object:_processEditor.selection];
+	[center addObserver:self selector:@selector(replayDidBeginOrEnd:) name:WKDProcessEditorReplayDidChangeNotification
+	             object:_processEditor];
+	[self replayDidBeginOrEnd:nil];
 }
 
 - (WKDEditor *)editor
@@ -67,6 +71,32 @@ enum {
 	NSSet *selected = [NSSet setWithArray:_processEditor.selection.selectedIds];
 	if (![selected isEqualToSet:self.canvas.selection]) {
 		self.canvas.selection = selected;
+	}
+}
+
+#pragma mark A replay
+
+- (void)replayDidBeginOrEnd:(NSNotification *)notification
+{
+	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+	[center removeObserver:self name:WKDReplayDidChangeNotification object:nil];
+	if (_processEditor.replay != nil) {
+		[center addObserver:self selector:@selector(replayDidStep:) name:WKDReplayDidChangeNotification
+		             object:_processEditor.replay];
+	}
+	[self replayDidStep:nil];
+}
+
+/* The step's tokens drawn, and what ran last kept in sight. */
+- (void)replayDidStep:(NSNotification *)notification
+{
+	WKDReplay *replay = _processEditor.replay;
+	self.canvas.replayTokens = [replay tokens];
+	self.canvas.replayRan = [replay ran];
+	self.canvas.replayStep = [replay stepElementId];
+	WKDNode *last = [self.canvas.model nodeWithId:[replay stepElementId]];
+	if (last.hasBounds) {
+		[self.canvas scrollRectToVisible:NSInsetRect(last.bounds, -40, -40)];
 	}
 }
 

@@ -15,6 +15,8 @@
 #import <UDPieceTable/UDTextModel.h>
 #import "WKUExtension.h"
 #import "WKUProcessEditorViewController.h"
+#import "WKDReplayViewController.h"
+#import "WKDReplay.h"
 #import "WKUDecisionEditorViewController.h"
 #import "WKUTextEdits.h"
 #import "WKDProcessEditor.h"
@@ -320,6 +322,58 @@
 	tab.processEditor.selection.selectedIds = @[];
 	[tab revealDiagnostic:issue];
 	XCTAssertEqualObjects(tab.processEditor.selection.selectedIds, @[ @"review" ]);
+}
+
+/* A soundness warning chosen among the issues: the instance that shows
+ * it replayed on the canvas, the replay bar over the status line until
+ * Done. */
+- (void)testASoundnessWarningIsReplayed
+{
+	/* A decision closed by a parallel join, which waits for ever. */
+	NSString *stuck =
+		@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">\n"
+		@"  <bpmn:process id=\"order\" isExecutable=\"true\">\n"
+		@"    <bpmn:startEvent id=\"s\"/>\n"
+		@"    <bpmn:exclusiveGateway id=\"x\"/>\n"
+		@"    <bpmn:userTask id=\"a\"/>\n"
+		@"    <bpmn:userTask id=\"b\"/>\n"
+		@"    <bpmn:parallelGateway id=\"join\"/>\n"
+		@"    <bpmn:endEvent id=\"e\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"x\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f2\" sourceRef=\"x\" targetRef=\"a\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f3\" sourceRef=\"x\" targetRef=\"b\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f4\" sourceRef=\"a\" targetRef=\"join\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f5\" sourceRef=\"b\" targetRef=\"join\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f6\" sourceRef=\"join\" targetRef=\"e\"/>\n"
+		@"  </bpmn:process>\n"
+		@"</bpmn:definitions>\n";
+	WKUProcessEditorViewController *tab = [self openProcess:stuck at:nil];
+	[tab view];
+	[tab.processEditor checkNow];
+	WFProblem *traced = nil;
+	for (WFProblem *problem in tab.processEditor.problems) {
+		traced = traced ?: ([problem.trace count] > 0 ? problem : nil);
+	}
+	XCTAssertNotNil(traced, @"%@", tab.processEditor.problems);
+	UDDiagnosticItem *chosen = nil;
+	for (UDDiagnosticItem *issue in _document.diagnosticStore.allDiagnostics) {
+		if ([issue.message isEqualToString:traced.message]) {
+			chosen = issue;
+		}
+	}
+	XCTAssertNotNil(chosen);
+	XCTAssertNil(tab.processEditor.replay);
+	[tab revealDiagnostic:chosen];
+	XCTAssertNotNil(tab.processEditor.replay);
+	XCTAssertEqualObjects(tab.processEditor.selection.selectedIds, @[ traced.elementId ]);
+	NSView *host = [tab.replayController.view superview];
+	XCTAssertNotNil(host);
+	XCTAssertFalse([host isHidden]);
+	XCTAssertGreaterThan([tab.canvasController.canvas.replayTokens count], (NSUInteger)0);
+	[tab.replayController done:nil];
+	XCTAssertNil(tab.processEditor.replay);
+	XCTAssertTrue([host isHidden]);
 }
 
 /* Advice on the structure: warnings among the issues, and a note in the

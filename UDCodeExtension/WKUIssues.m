@@ -19,6 +19,8 @@
 	UDDiagnosticSource _source;
 	/* Each issue's element, by its diagnostic's line and message. */
 	NSMutableDictionary<NSString *, NSString *> *_elements;
+	/* Each issue's problem, the same way. */
+	NSMutableDictionary<NSString *, WFProblem *> *_problems;
 }
 
 - (instancetype)initWithDocument:(UDCodeDocument *)document source:(UDDiagnosticSource)source
@@ -27,6 +29,7 @@
 		_document = document;
 		_source = [source copy];
 		_elements = [NSMutableDictionary dictionary];
+		_problems = [NSMutableDictionary dictionary];
 	}
 	return self;
 }
@@ -42,6 +45,7 @@ WKUIssueKey(NSInteger line, NSString *message)
 	UDCodeDocument *document = _document;
 	NSMutableArray *items = [NSMutableArray array];
 	[_elements removeAllObjects];
+	[_problems removeAllObjects];
 	NSString *text = [document.textModel getValue] ?: @"";
 	for (WFProblem *problem in problems) {
 		NSInteger line = MAX((NSInteger)problem.line, 1);
@@ -61,6 +65,7 @@ WKUIssueKey(NSInteger line, NSString *message)
 		if (problem.elementId != nil) {
 			[_elements setObject:problem.elementId forKey:WKUIssueKey(line, message)];
 		}
+		[_problems setObject:problem forKey:WKUIssueKey(line, message)];
 	}
 	[document.diagnosticStore setDiagnostics:items forSource:_source];
 }
@@ -68,6 +73,11 @@ WKUIssueKey(NSInteger line, NSString *message)
 - (NSString *)elementIdOf:(UDDiagnosticItem *)diagnostic
 {
 	return [_elements objectForKey:WKUIssueKey(diagnostic.line, diagnostic.message)];
+}
+
+- (WFProblem *)problemOf:(UDDiagnosticItem *)diagnostic
+{
+	return [_problems objectForKey:WKUIssueKey(diagnostic.line, diagnostic.message)];
 }
 
 @end

@@ -23,7 +23,7 @@
 #import "WKDProcessCommands.h"
 
 @class UDCodeDocument, WKDProcessEditor, WKDCanvasViewController, WKDOutlineViewController,
-	WKDPaletteViewController, WKDInspectorViewController;
+	WKDPaletteViewController, WKDInspectorViewController, WKDReplayViewController;
 
 @interface WKUProcessEditorViewController : NSViewController <UDEditorPanes, WKDProcessCommandsHost, NSSplitViewDelegate>
 
@@ -38,6 +38,9 @@
 @property (nonatomic, readonly, strong) WKDCanvasViewController *canvasController;
 @property (nonatomic, readonly, strong) WKDOutlineViewController *outlineController;
 @property (nonatomic, readonly, strong) WKDPaletteViewController *paletteController;
+/* The replay bar, over the status line while a soundness warning chosen
+ * among the issues is replayed on the canvas. */
+@property (nonatomic, readonly, strong) WKDReplayViewController *replayController;
 /* The inspector pane's tabs: the selected element's, and the process's. */
 @property (nonatomic, readonly, strong) WKDInspectorViewController *inspectorController;
 @property (nonatomic, readonly, strong) WKDInspectorViewController *processInspectorController;

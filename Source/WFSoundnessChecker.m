@@ -2,6 +2,9 @@
 #import "WFProcessDefinition.h"
 #import "WFFlowElements.h"
 #import "WFTypes.h"
+#import "WFDeploymentChecker.h"
+
+NSString * const WFSoundnessTraceKey = @"WFSoundnessTraceKey";
 
 /* What a place in a state holds a count of. */
 typedef NS_ENUM(NSInteger, WFPlaceKind) {
@@ -81,7 +84,9 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 
 @implementation WFScopeSoundness
 
-- (void)say:(NSString *)elementId format:(NSString *)format, ...
+/* A finding on the element, once, with the states of an instance that
+ * shows it, if any. */
+- (void)say:(NSString *)elementId trace:(NSArray<WFTraceStep *> *)trace format:(NSString *)format, ...
 {
 	if ([self.said containsObject:elementId]) {
 		return;
@@ -91,9 +96,13 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	va_start(arguments, format);
 	NSString *text = [[NSString alloc] initWithFormat:format arguments:arguments];
 	va_end(arguments);
-	[self.findings addObject:[NSError errorWithDomain:WFErrorDomain code:WFErrorInvalidDefinition userInfo:@{
+	NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{
 		NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@: %@", elementId, text],
-		WFErrorElementIdKey: elementId }]];
+		WFErrorElementIdKey: elementId }];
+	if (trace != nil) {
+		[info setObject:trace forKey:WFSoundnessTraceKey];
+	}
+	[self.findings addObject:[NSError errorWithDomain:WFErrorDomain code:WFErrorInvalidDefinition userInfo:info]];
 }
 
 - (BOOL)standsApart:(WFFlowNode *)node
@@ -606,6 +615,37 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	return [steps componentsJoinedByString:@", "];
 }
 
+/* Where a state's tokens are: an id for each. */
+- (NSArray<NSString *> *)tokensIn:(NSData *)counts
+{
+	NSMutableArray *tokens = [NSMutableArray array];
+	for (NSUInteger index = 0; index < [self.places count]; index++) {
+		WFPlace *place = [self.places objectAtIndex:index];
+		if (place.kind == WFPlaceFired || place.kind == WFPlaceEnded) {
+			continue;
+		}
+		for (uint8_t n = 0; n < [self count:index in:counts]; n++) {
+			[tokens addObject:place.kind == WFPlaceFlow ? place.flow.elementId : place.nodeId];
+		}
+	}
+	return tokens;
+}
+
+/* The states from a beginning to the one reached, then, if given, the one
+ * a step from it went to beyond what is explored. */
+- (NSArray<WFTraceStep *> *)statesTo:(NSInteger)index then:(WFStep *)beyond
+{
+	NSMutableArray *states = [NSMutableArray array];
+	for (NSInteger at = index; at >= 0; at = [[self.reached objectAtIndex:at] parent]) {
+		WFReached *state = [self.reached objectAtIndex:at];
+		[states insertObject:[WFTraceStep stepWithElementId:state.step tokens:[self tokensIn:state.counts]] atIndex:0];
+	}
+	if (beyond != nil) {
+		[states addObject:[WFTraceStep stepWithElementId:beyond.elementId tokens:[self tokensIn:beyond.counts]]];
+	}
+	return states;
+}
+
 - (NSInteger)reach:(NSData *)counts from:(NSInteger)parent step:(NSString *)step
 {
 	NSNumber *known = [self.indexes objectForKey:counts];
@@ -647,14 +687,14 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 			[self.ran addObjectsFromArray:step.ran];
 			if (step.overflow != nil) {
 				state.cut = YES;
-				[self say:step.overflow format:@"two tokens can be on it at once, so what follows it runs twice "
+				[self say:step.overflow trace:[self statesTo:(NSInteger)at then:step] format:@"two tokens can be on it at once, so what follows it runs twice "
 					@"(after %@); a parallel split's branches meet at a parallel join, not an exclusive merge",
 					[self traceTo:(NSInteger)at]];
 				continue;
 			}
 			if (step.endedTwice) {
 				state.cut = YES;
-				[self say:step.elementId format:@"is reached twice in one instance (after %@); the branches that "
+				[self say:step.elementId trace:[self statesTo:(NSInteger)at then:step] format:@"is reached twice in one instance (after %@); the branches that "
 					@"reach it are better joined first", [self traceTo:(NSInteger)at]];
 				continue;
 			}
@@ -681,7 +721,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 - (void)judge
 {
 	if (self.tooMany) {
-		[self say:self.scopeId format:@"has more than %lu states to explore; its soundness is not checked",
+		[self say:self.scopeId trace:nil format:@"has more than %lu states to explore; its soundness is not checked",
 			(unsigned long)[WFSoundnessChecker stateLimit]];
 		return;
 	}
@@ -723,10 +763,10 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 		for (NSString *nodeId in [self waitingIn:state.counts]) {
 			WFFlowNode *node = [self.scope.nodes objectForKey:nodeId];
 			if ([node isKindOfClass:[WFGateway class]] && [(WFGateway *)node kind] == WFGatewayKindParallel) {
-				[self say:nodeId format:@"waits for ever for a flow no token comes down (after %@); a parallel join "
+				[self say:nodeId trace:[self statesTo:(NSInteger)index then:nil] format:@"waits for ever for a flow no token comes down (after %@); a parallel join "
 					@"closes a parallel split, an exclusive merge an exclusive one", [self traceTo:(NSInteger)index]];
 			} else {
-				[self say:nodeId format:@"a token stops here and the instance cannot end (after %@)",
+				[self say:nodeId trace:[self statesTo:(NSInteger)index then:nil] format:@"a token stops here and the instance cannot end (after %@)",
 					[self traceTo:(NSInteger)index]];
 			}
 		}
@@ -734,7 +774,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	if (!stuck) {
 		for (NSUInteger index = 0; index < count; index++) {
 			if (![canEnd containsIndex:index]) {
-				[self say:self.scopeId format:@"can go on for ever without ending (after %@); a way out of its loop "
+				[self say:self.scopeId trace:[self statesTo:(NSInteger)index then:nil] format:@"can go on for ever without ending (after %@); a way out of its loop "
 					@"lets it end", [self traceTo:(NSInteger)index]];
 				break;
 			}
@@ -774,7 +814,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	}
 	for (WFFlowNode *node in [self nodes]) {
 		if ([onAPath containsObject:node.elementId] && ![self.ran containsObject:node.elementId]) {
-			[self say:node.elementId format:@"can never run: no instance gets a token to it"];
+			[self say:node.elementId trace:nil format:@"can never run: no instance gets a token to it"];
 		}
 	}
 }

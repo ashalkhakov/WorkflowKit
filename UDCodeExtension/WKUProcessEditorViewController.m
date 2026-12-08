@@ -14,6 +14,7 @@
 #import "WKDOutlineViewController.h"
 #import "WKDPaletteViewController.h"
 #import "WKDInspectorViewController.h"
+#import "WKDReplayViewController.h"
 #import "WKDDeployment.h"
 #import "WKDDecisions.h"
 #import "WKDPane.h"
@@ -42,10 +43,12 @@ static const CGFloat WKUOutlineMinimum = 160;
 @property (nonatomic, weak) IBOutlet NSSplitView *split;
 @property (nonatomic, weak) IBOutlet NSView *outlineHost;
 @property (nonatomic, weak) IBOutlet NSView *canvasHost;
+@property (nonatomic, weak) IBOutlet NSView *replayHost;
 @property (nonatomic, weak) IBOutlet NSTextField *statusField;
 @property (nonatomic, readwrite, strong) WKDProcessEditor *processEditor;
 @property (nonatomic, readwrite, copy) NSString *problem;
 @property (nonatomic, readwrite, strong) WKDCanvasViewController *canvasController;
+@property (nonatomic, readwrite, strong) WKDReplayViewController *replayController;
 @property (nonatomic, readwrite, strong) WKDOutlineViewController *outlineController;
 @property (nonatomic, readwrite, strong) WKDPaletteViewController *paletteController;
 @property (nonatomic, readwrite, strong) WKDInspectorViewController *inspectorController;
@@ -165,6 +168,7 @@ static const CGFloat WKUOutlineMinimum = 160;
 		inspector.refused = refused;
 		inspector.explained = explained;
 	}
+	self.replayController = [[WKDReplayViewController alloc] initWithProcessEditor:processEditor];
 	self.commands = [[WKDProcessCommands alloc] initWithProcessEditor:processEditor];
 	self.commands.host = self;
 	/* In the chain from now on, wherever the tab already is. */
@@ -176,6 +180,8 @@ static const CGFloat WKUOutlineMinimum = 160;
 	[center addObserver:self selector:@selector(selectionDidChange:) name:WKDSelectionDidChangeNotification
 	             object:processEditor.selection];
 	[center addObserver:self selector:@selector(problemsDidChange:) name:WKDProcessEditorProblemsDidChangeNotification
+	             object:processEditor];
+	[center addObserver:self selector:@selector(replayDidBeginOrEnd:) name:WKDProcessEditorReplayDidChangeNotification
 	             object:processEditor];
 	[self findIssues];
 }
@@ -268,7 +274,30 @@ static const CGFloat WKUOutlineMinimum = 160;
 	}
 	[self.editorView setHidden:!shown];
 	[self.problemView setHidden:shown];
+	[self showReplay];
 	[self updateStatus];
+}
+
+/* The replay bar over the status line while there is a replay, the
+ * outline and the canvas above it. */
+- (void)showReplay
+{
+	if (![self isViewLoaded] || self.replayHost == nil) {
+		return;
+	}
+	BOOL replaying = self.processEditor.replay != nil;
+	if (replaying && [self.replayController.view superview] != self.replayHost) {
+		WKDFillHost(self.replayHost, self.replayController.view);
+	}
+	[self.replayHost setHidden:!replaying];
+	NSRect host = [self.replayHost frame], split = [self.split frame];
+	CGFloat bottom = replaying ? NSMaxY(host) : NSMinY(host);
+	[self.split setFrame:NSMakeRect(NSMinX(split), bottom, NSWidth(split), NSMaxY(split) - bottom)];
+}
+
+- (void)replayDidBeginOrEnd:(NSNotification *)notification
+{
+	[self showReplay];
 }
 
 - (void)selectionDidChange:(NSNotification *)notification
@@ -386,6 +415,10 @@ static const CGFloat WKUOutlineMinimum = 160;
 {
 	NSString *elementId = [_issues elementIdOf:diagnostic];
 	if (elementId == nil) {
+		return;
+	}
+	/* A soundness problem: the instance that shows it, replayed. */
+	if ([self.processEditor replayProblem:[_issues problemOf:diagnostic]]) {
 		return;
 	}
 	/* The process's own: its inspector; an element of it: selected. */
