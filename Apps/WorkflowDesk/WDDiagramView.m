@@ -205,7 +205,7 @@ WDBadge(id<DKSurface> surface, NSPoint centre, NSUInteger count, DKColor colour)
 	[bands addObjectsFromArray:self.model.lanes];
 	for (WKDLane *band in bands) {
 		if (band.hasBounds) {
-			WKDDrawLane(surface, band.bounds, band.name, band.horizontal);
+			WKDDrawLane(surface, band.bounds, band.name, band.horizontal, band.isBlackBox);
 		}
 	}
 	/* The data read and written, then the way taken, under the shapes. */

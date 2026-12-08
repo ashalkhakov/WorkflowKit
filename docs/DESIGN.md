@@ -332,6 +332,9 @@ or a cardinality, parallel or sequential) and a standard loop.
   The processes of a collaboration that message flows join are explored
   together, with the messages between them: a receiver waiting for a
   message that is not sent, and a message never received, are findings.
+  Subprocesses and event subprocesses are scopes inside the process,
+  explored with it; errors are caught by the nearest scope that catches
+  them.
 - **Does:** explores every state the scope's tokens can reach, breadth
   first, up to a limit, and names each finding's element with the steps
   that lead to it.
@@ -381,20 +384,30 @@ or a cardinality, parallel or sequential) and a standard loop.
 ### WFCaseDefinition, WFCasePlanItem — information holders
 
 - **Know:** the case plan model, plan items and sentries; a stage's or
-  human task's discretionary items and their applicability rules; an
-  event listener's timer and what starts it; the case file's items, each
-  the case variable of its name.
+  human task's discretionary items -- tasks, stages, plan fragments and
+  the plan items in them -- with their applicability rules and authorized
+  roles; the case's roles, and a human task's performer; an event
+  listener's timer (a cycle too) and what starts it; the case file's
+  items, each the case variable of its name, their children and
+  references.
+- **Decide:** whether an identity may plan a discretionary item or make
+  a user event listener occur (`-isAuthorizedFor:`, through
+  `WFIdentity`'s `-isInGroup:`); what creating or deleting a case file
+  item's variable is to its parent and to the items referencing it
+  (`-caseFileEventsOfVariable:created:`).
 
 ### WFCaseRuntime — controller
 
 - **Knows:** its command; how often each plan item has repeated in it.
 - **Decides:** when sentries are satisfied, and so when plan items become
   enabled, active, completed or terminated; when a stage or case completes;
-  which discretionary items apply now; when an event listener occurs.
+  which discretionary items apply now, and to whom; when an event listener
+  occurs, and whether a timer's firing is its cycle's last.
 - **Does:** makes case instances and plan item executions, moves them
   through their lifecycle, does their work (human tasks, called processes
-  and cases, decisions), arms timer listeners, plans discretionary items,
-  and keeps the case variables.
+  and cases, decisions), arms timer listeners, plans discretionary items
+  (a plan fragment's plan items into the stage), and keeps the case
+  variables, telling the sentries their case file events.
 - **Collaborates with:** `WFCommandContext` (rows, processes it starts),
   `WFJobScheduler` (timer listeners' jobs), `WFHistoryRecorder`,
   `WFCallActivityBehaviour`, the case services.
@@ -478,7 +491,9 @@ XML is the carrier: the models are read from it and written into it.
   whether a message flow may join two nodes or pools
   (`-refusalOfMessageFlowFrom:to:except:`, the model's),
   what goes with it when it moves, is copied or removed
-  (`idsGoingWithIt`); whether a gateway is a split, a flow directed, and
+  (`idsGoingWithIt`); whether a pool is a black box (`isBlackBox`: no
+  process in the document, its name across its middle, where
+  `WKDLaneNameRect` puts it); whether a gateway is a split, a flow directed, and
   a flow's route between its ends' shapes; a data association's route,
   its waypoints while they meet its ends, else straight across.
 - **Collaborate with:** `WKDBpmnReader`, `WKDBpmnWriter` (interfacers).

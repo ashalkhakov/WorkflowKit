@@ -151,6 +151,9 @@
 @property (nonatomic, readonly, strong) NSXMLElement *process;
 /* Its name down its left side; NO: along its top. */
 @property (nonatomic, readonly) BOOL horizontal;
+/* A black-box pool: a pool whose process is not in the document, with
+ * nothing drawn inside, so its name is across its middle. */
+@property (nonatomic, readonly) BOOL isBlackBox;
 /* The lane it divides; nil for a pool and the lanes dividing it. */
 @property (nonatomic, readonly, weak) WKDLane *parent;
 @property (nonatomic, readonly) NSUInteger depth;

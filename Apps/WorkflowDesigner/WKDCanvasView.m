@@ -363,7 +363,7 @@ WKDMidwayAlong(NSArray<NSValue *> *points)
 		}
 	}
 	for (WKDLane *pool in self.model.pools) {
-		if (pool.hasBounds && NSPointInRect(point, WKDLaneBandRect(pool.bounds, pool.horizontal))) {
+		if (pool.hasBounds && NSPointInRect(point, WKDLaneNameRect(pool.bounds, pool.horizontal, pool.isBlackBox))) {
 			return pool;
 		}
 	}
@@ -703,9 +703,9 @@ WKDPointHandle(NSPoint point, double zoom)
 	[bands addObjectsFromArray:self.model.lanes];
 	for (WKDLane *band in bands) {
 		if (band.hasBounds && ![band.elementId isEqualToString:_renaming]) {
-			WKDDrawLane(surface, [self movedBand:band], band.name, band.horizontal);
+			WKDDrawLane(surface, [self movedBand:band], band.name, band.horizontal, band.isBlackBox);
 		} else if (band.hasBounds) {
-			WKDDrawLane(surface, [self movedBand:band], nil, band.horizontal);
+			WKDDrawLane(surface, [self movedBand:band], nil, band.horizontal, band.isBlackBox);
 		}
 	}
 	for (WKDNode *shape in self.model.nodes) {
@@ -1213,8 +1213,9 @@ WKDPointHandle(NSPoint point, double zoom)
 	}
 	WKDLane *band = [self.model laneWithId:elementId];
 	if (band.hasBounds) {
-		NSRect at = WKDLaneBandRect(band.bounds, band.horizontal);
-		return NSMakeRect(NSMinX(at) + 2, NSMidY(at) - 11, 200, 22);
+		NSRect at = WKDLaneNameRect(band.bounds, band.horizontal, band.isBlackBox);
+		return band.isBlackBox ? NSMakeRect(NSMidX(at) - 100, NSMidY(at) - 11, 200, 22)
+		                       : NSMakeRect(NSMinX(at) + 2, NSMidY(at) - 11, 200, 22);
 	}
 	return NSZeroRect;
 }

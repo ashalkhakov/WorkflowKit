@@ -665,10 +665,54 @@ WKDNodeOutline(NSString *type, NSRect rect)
 	}
 }
 
+/* The text shortened, an ellipsis at its end, until it is no wider than
+ * room. */
+static NSString *
+WKDShortened(id<DKSurface> surface, NSString *text, DKFont *font, double room)
+{
+	BOOL cut = NO;
+	while ([text length] > 1 && [surface sizeOfText:(cut ? [text stringByAppendingString:@"…"] : text) font:font].width
+	       > room) {
+		text = [text substringToIndex:[text length] - 1];
+		cut = YES;
+	}
+	return cut ? [text stringByAppendingString:@"…"] : text;
+}
+
+/* WKDLines' lines, at most count of them: the last takes the rest, and
+ * each is shortened to the width. */
+static NSArray<NSString *> *
+WKDLinesAtMost(id<DKSurface> surface, NSString *text, DKFont *font, double width, NSUInteger count)
+{
+	NSArray *all = WKDLines(surface, text, font, width);
+	NSMutableArray *lines = [NSMutableArray array];
+	for (NSUInteger i = 0; i < [all count] && i < count; i++) {
+		NSString *line = i + 1 < count ? [all objectAtIndex:i]
+			: [[all subarrayWithRange:NSMakeRange(i, [all count] - i)] componentsJoinedByString:@" "];
+		[lines addObject:WKDShortened(surface, line, font, width)];
+	}
+	return lines;
+}
+
 void
-WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal)
+WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal, BOOL blackBox)
 {
 	WKDStroke(surface, [DKPath pathWithRect:rect], WKDInk(), 1.2, DKStrokeSolid);
+	DKFont *font = [DKFont systemFontOfSize:11 bold:NO];
+	double leading = [surface sizeOfText:@"Xg" font:font].height;
+	if (blackBox) {
+		/* Level, centred, on as many lines as it holds. */
+		if ([name length] > 0) {
+			NSArray *lines = WKDLinesAtMost(surface, name, font, NSWidth(rect) - 16,
+			                          MAX(1, (NSUInteger)floor((NSHeight(rect) - 8) / leading)));
+			double first = NSMidY(rect) - leading * ((double)[lines count] - 1) / 2;
+			for (NSUInteger i = 0; i < [lines count]; i++) {
+				[surface drawText:[lines objectAtIndex:i] centeredAt:NSMakePoint(NSMidX(rect), first + leading * i)
+				             font:font color:WKDInk() rotation:DKTextRotationNone];
+			}
+		}
+		return;
+	}
 	NSRect band = WKDLaneBandRect(rect, horizontal);
 	DKPath *edge = horizontal ? WKDLine(NSMakePoint(NSMaxX(band), NSMinY(band)), NSMakePoint(NSMaxX(band), NSMaxY(band)))
 	                          : WKDLine(NSMakePoint(NSMinX(band), NSMaxY(band)), NSMakePoint(NSMaxX(band), NSMaxY(band)));
@@ -676,16 +720,22 @@ WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal)
 	if ([name length] == 0) {
 		return;
 	}
-	DKFont *font = [DKFont systemFontOfSize:11 bold:NO];
+	/* Along the band, on as many lines as its width holds. */
 	double room = (horizontal ? NSHeight(band) : NSWidth(band)) - 8;
-	NSString *text = name;
-	while ([text length] > 1 && [surface sizeOfText:text font:font].width > room) {
-		text = [[text substringToIndex:[text length] - 2] stringByAppendingString:@"…"];
-	}
+	double across = (horizontal ? NSWidth(band) : NSHeight(band)) - 4;
+	NSUInteger count = MAX(1, (NSUInteger)floor(across / leading));
+	NSArray *lines = WKDLinesAtMost(surface, name, font, room, count);
 	/* A horizontal pool's or lane's name turned a quarter anticlockwise,
-	 * read from the bottom up; a vertical one's level. */
-	[surface drawText:text centeredAt:NSMakePoint(NSMidX(band), NSMidY(band)) font:font color:WKDInk()
-	         rotation:horizontal ? DKTextRotationQuarterAnticlockwise : DKTextRotationNone];
+	 * read from the bottom up, its first line nearest the band's left
+	 * edge; a vertical one's level, from the top. */
+	double first = -leading * ((double)[lines count] - 1) / 2;
+	for (NSUInteger i = 0; i < [lines count]; i++) {
+		double offset = first + leading * i;
+		NSPoint at = horizontal ? NSMakePoint(NSMidX(band) + offset, NSMidY(band))
+		                        : NSMakePoint(NSMidX(band), NSMidY(band) + offset);
+		[surface drawText:[lines objectAtIndex:i] centeredAt:at font:font color:WKDInk()
+		         rotation:horizontal ? DKTextRotationQuarterAnticlockwise : DKTextRotationNone];
+	}
 }
 
 void

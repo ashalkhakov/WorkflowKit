@@ -24,6 +24,9 @@ extern const double WKDLaneBandWidth;
 /* The band of a pool or a lane in the rectangle: down its left side, or
  * along its top when it is not drawn horizontally. */
 NSRect WKDLaneBandRect(NSRect rect, BOOL horizontal);
+/* Where a pool's or a lane's name is: its band, or a black-box pool's
+ * whole rectangle. */
+NSRect WKDLaneNameRect(NSRect rect, BOOL horizontal, BOOL blackBox);
 
 /*
  * A BPMN element by its local name -- startEvent, userTask, transaction --

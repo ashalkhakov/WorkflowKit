@@ -283,6 +283,11 @@ WKDEdgeTowards(NSRect rect, NSPoint point)
 
 @implementation WKDLane
 
+- (BOOL)isBlackBox
+{
+	return self.isPool && self.process == nil;
+}
+
 - (instancetype)init
 {
 	if ((self = [super init])) {

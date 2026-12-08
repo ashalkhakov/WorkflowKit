@@ -232,6 +232,12 @@ WKDLaneBandRect(NSRect rect, BOOL horizontal)
 }
 
 NSRect
+WKDLaneNameRect(NSRect rect, BOOL horizontal, BOOL blackBox)
+{
+	return blackBox ? rect : WKDLaneBandRect(rect, horizontal);
+}
+
+NSRect
 WKDFlowLabelRect(NSArray<NSValue *> *points)
 {
 	if ([points count] < 2) {

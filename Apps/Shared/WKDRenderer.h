@@ -47,8 +47,10 @@ void WKDDrawMessageFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKCol
  * laid over a node in its own shape. */
 DKPath *WKDNodeOutline(NSString *type, NSRect rect);
 /* A pool or a lane: its outline, and its band with its name in it, read
- * from the bottom up as BPMN's notation turns it. */
-void WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal);
+ * from the bottom up as BPMN's notation turns it, on as many lines as the
+ * band holds. A black-box pool has no band: its name is level across its
+ * middle. */
+void WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal, BOOL blackBox);
 /* A selection outline around the rectangle. */
 void WKDDrawSelection(id<DKSurface> surface, NSRect rect);
 /* The distance from the point to the polyline. */
