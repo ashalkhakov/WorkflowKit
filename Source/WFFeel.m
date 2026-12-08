@@ -26,14 +26,32 @@
 	return [self expressionWithString:text camunda7:YES error:error];
 }
 
++ (instancetype)expressionWithString:(NSString *)text knownNames:(NSArray<NSString *> *)names
+                               error:(NSError **)error
+{
+	WFFeelNode *root = WFFeelParseWithNames(text, names, error);
+	return root != nil ? [[self alloc] initWithRoot:root] : nil;
+}
+
++ (instancetype)expressionWithRoot:(WFFeelNode *)root
+{
+	return [[self alloc] initWithRoot:root];
+}
+
 + (instancetype)unaryTestsWithString:(NSString *)text error:(NSError **)error
 {
+	return [self unaryTestsWithString:text knownNames:nil error:error];
+}
+
++ (instancetype)unaryTestsWithString:(NSString *)text knownNames:(NSArray<NSString *> *)names
+                               error:(NSError **)error
+{
 	NSError *testsError = nil;
-	WFFeelNode *root = WFFeelParseUnaryTests(text, &testsError);
+	WFFeelNode *root = WFFeelParseUnaryTestsWithNames(text, names, &testsError);
 	/* Not tests of the value: an expression that is true when the entry
 	 * matches, over the input variable (cellInput <= limit). */
 	if (root == nil) {
-		root = WFFeelParse(text, NO, NULL);
+		root = WFFeelParseWithNames(text, names, NULL);
 	}
 	if (root == nil && error != NULL) {
 		*error = testsError;
@@ -52,7 +70,12 @@
 
 - (id)valueWithVariables:(NSDictionary *)variables
 {
-	return WFFeelPublicValue(WFFeelEvaluate(self.root, variables ?: @{}));
+	return WFFeelPublicValue([self feelValueWithVariables:variables]);
+}
+
+- (id)feelValueWithVariables:(NSDictionary *)variables
+{
+	return WFFeelEvaluate(self.root, variables ?: @{});
 }
 
 - (BOOL)evaluateWithVariables:(NSDictionary *)variables error:(NSError **)error

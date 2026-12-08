@@ -26,7 +26,8 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	XCTAssertTrue([WKDTitles([editor typesFor:@"review"]) containsObject:@"Service Task"]);
 	XCTAssertEqualObjects([editor typesFor:@"ship"], @[], @"a subprocess stays one");
 	XCTAssertEqualObjects(WKDTitles([editor typesFor:@"ok"]),
-	                      (@[ @"Exclusive Gateway", @"Parallel Gateway", @"Inclusive Gateway", @"Event-based Gateway" ]));
+	                      (@[ @"Exclusive Gateway", @"Parallel Gateway", @"Inclusive Gateway", @"Event-based Gateway",
+	                         @"Complex Gateway" ]));
 	NSArray *refused = WKDTitles([editor typesFor:@"refused"]);
 	XCTAssertTrue([refused containsObject:@"Terminate End Event"]);
 	XCTAssertTrue([refused containsObject:@"Timer Catch Event"]);
@@ -37,6 +38,66 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	XCTAssertFalse([start containsObject:@"Error Start Event"], @"only an event subprocess starts on an error");
 	XCTAssertTrue([WKDTitles([editor typesFor:@"late"]) containsObject:@"Message Boundary Event"]);
 	XCTAssertFalse([WKDTitles([editor typesFor:@"late"]) containsObject:@"End Event"]);
+}
+
+- (void)testACancelEndEventIsOnlyInATransaction
+{
+	XCTAssertFalse([WKDTitles([[self modeller] typesFor:@"shipEnd"]) containsObject:@"Cancel End Event"],
+	               @"a plain subprocess is not canceled");
+	NSString *xml = [[WKDModellerFile stringByReplacingOccurrencesOfString:@"<bpmn:subProcess id=\"ship\""
+	                                                            withString:@"<bpmn:transaction id=\"ship\""]
+		stringByReplacingOccurrencesOfString:@"</bpmn:subProcess>" withString:@"</bpmn:transaction>"];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(xml) undoManager:nil];
+	XCTAssertTrue([WKDTitles([editor typesFor:@"shipEnd"]) containsObject:@"Cancel End Event"]);
+	XCTAssertFalse([WKDTitles([editor typesFor:@"refused"]) containsObject:@"Cancel End Event"],
+	               @"nor is the process");
+	XCTAssertFalse([WKDTitles([editor typesFor:@"late"]) containsObject:@"Cancel Boundary Event"],
+	               @"only on a transaction");
+	NSString *reason = nil;
+	XCTAssertTrue([editor changeType:@"shipEnd" to:[WKDNodeType type:@"endEvent"
+	                                               eventDefinition:@"cancelEventDefinition" title:nil]
+	                           error:&reason], @"%@", reason);
+	XCTAssertEqualObjects([editor.model nodeWithId:@"shipEnd"].eventDefinition, @"cancelEventDefinition");
+}
+
+/* An event subprocess in the subprocess ship (undoShip) and one in the
+ * process (onSignal), each with a none start. */
+- (WKDEditor *)withEventSubProcesses
+{
+	NSString *xml = [[[WKDModellerFile stringByReplacingOccurrencesOfString:@"</bpmn:subProcess>"
+		withString:@"<bpmn:subProcess id=\"undoShip\" triggeredByEvent=\"true\">"
+		           @"<bpmn:startEvent id=\"undoStart\"/></bpmn:subProcess></bpmn:subProcess>"
+		           @"<bpmn:subProcess id=\"onSignal\" triggeredByEvent=\"true\">"
+		           @"<bpmn:startEvent id=\"signalStart\"/></bpmn:subProcess>"]
+		stringByReplacingOccurrencesOfString:@"<bpmndi:BPMNShape id=\"shipStart_di\""
+		withString:@"<bpmndi:BPMNShape id=\"undoShip_di\" bpmnElement=\"undoShip\" isExpanded=\"true\">"
+		           @"<dc:Bounds x=\"490\" y=\"150\" width=\"120\" height=\"60\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"undoStart_di\" bpmnElement=\"undoStart\">"
+		           @"<dc:Bounds x=\"500\" y=\"162\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"onSignal_di\" bpmnElement=\"onSignal\" isExpanded=\"true\">"
+		           @"<dc:Bounds x=\"470\" y=\"260\" width=\"120\" height=\"60\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"signalStart_di\" bpmnElement=\"signalStart\">"
+		           @"<dc:Bounds x=\"480\" y=\"272\" width=\"36\" height=\"36\"/></bpmndi:BPMNShape>"
+		           @"<bpmndi:BPMNShape id=\"shipStart_di\""]
+		self];
+	return [[WKDEditor alloc] initWithDocument:WKDParse(xml) undoManager:nil];
+}
+
+- (void)testACompensationStartIsOnlyInASubprocessEventSubprocess
+{
+	WKDEditor *editor = [self withEventSubProcesses];
+	XCTAssertEqualObjects([editor.model nodeWithId:@"undoStart"].parent.elementId, @"undoShip");
+	XCTAssertTrue([WKDTitles([editor typesFor:@"undoStart"]) containsObject:@"Compensation Start Event"]);
+	NSArray *process = WKDTitles([editor typesFor:@"signalStart"]);
+	XCTAssertTrue([process containsObject:@"Error Start Event"], @"it is an event subprocess");
+	XCTAssertFalse([process containsObject:@"Compensation Start Event"], @"but the process is not compensated");
+	XCTAssertFalse([WKDTitles([editor typesFor:@"shipStart"]) containsObject:@"Compensation Start Event"],
+	               @"nor does a subprocess start on it");
+	NSString *reason = nil;
+	XCTAssertTrue([editor changeType:@"undoStart" to:[WKDNodeType type:@"startEvent"
+	                                                   eventDefinition:@"compensateEventDefinition" title:nil]
+	                           error:&reason], @"%@", reason);
+	XCTAssertEqualObjects([editor.model nodeWithId:@"undoStart"].eventDefinition, @"compensateEventDefinition");
 }
 
 - (void)testATaskBecomesAnother
@@ -55,6 +116,36 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	                @"its parameters stay");
 	XCTAssertEqual([[editor.model flowsOf:review] count], (NSUInteger)2, @"and its flows");
 	XCTAssertNotNil([editor.model nodeWithId:@"late"].host, @"and what is attached to it");
+}
+
+- (void)testATypeChangeIsUndone
+{
+	NSUndoManager *undo = [[NSUndoManager alloc] init];
+	[undo setGroupsByEvent:NO];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(WKDModellerFile) undoManager:undo];
+	NSString *before = [editor.document XMLString];
+	[undo beginUndoGrouping];
+	XCTAssertTrue([editor changeType:@"review" to:[WKDNodeType type:@"serviceTask" eventDefinition:nil title:nil] error:NULL]);
+	[undo endUndoGrouping];
+	NSString *after = [editor.document XMLString];
+	[undo beginUndoGrouping];
+	XCTAssertTrue([editor changeType:@"late" to:[WKDNodeType type:@"boundaryEvent" eventDefinition:@"messageEventDefinition"
+	                                                           title:nil] error:NULL]);
+	[undo endUndoGrouping];
+	WKDNode *review = [editor.model nodeWithId:@"review"], *late = [editor.model nodeWithId:@"late"];
+	XCTAssertNil(late.timerValue, @"what the timer held goes with it");
+	XCTAssertEqualObjects(late.eventDefinition, @"messageEventDefinition");
+
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertEqualObjects(late.timerValue, @"PT1H");
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], before);
+	XCTAssertEqualObjects(review.type, @"userTask");
+	XCTAssertEqualObjects(review.candidateGroups, @"clerks");
+	[undo redo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertNil(review.candidateGroups);
 }
 
 - (void)testAGatewayBecomesAnother

@@ -1,67 +1,12 @@
 #import "WKDDeployment.h"
+#import "WKDDecisions.h"
+#import "WKDModel.h"
 #import "WKDXML.h"
 #if __has_include(<WorkflowKit/WorkflowKit.h>)
 #import <WorkflowKit/WorkflowKit.h>
 #else
 #import "WorkflowKit.h"
 #endif
-
-static NSString * const WKDEmbeddedPrefix = @"embedded:deployment:";
-
-NSArray<NSString *> *
-WKDEmbeddedForms(NSXMLDocument *document)
-{
-	NSMutableArray *forms = [NSMutableArray array];
-	for (NSXMLElement *element in WKDDescendants([document rootElement], WKDBpmnNamespace, nil)) {
-		NSString *key = WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"formKey");
-		if ([key hasPrefix:WKDEmbeddedPrefix]) {
-			NSString *name = [key substringFromIndex:[WKDEmbeddedPrefix length]];
-			if ([name length] > 0 && ![forms containsObject:name]) {
-				[forms addObject:name];
-			}
-		}
-	}
-	return forms;
-}
-
-NSArray<NSString *> *
-WKDDecisionRefs(NSXMLDocument *document)
-{
-	NSMutableArray *keys = [NSMutableArray array];
-	for (NSXMLElement *element in WKDDescendants([document rootElement], WKDBpmnNamespace, @"businessRuleTask")) {
-		NSString *key = WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"decisionRef");
-		if ([key length] > 0 && ![key hasPrefix:@"${"] && ![key hasPrefix:@"#{"] && ![key hasPrefix:@"="]
-		    && ![keys containsObject:key]) {
-			[keys addObject:key];
-		}
-	}
-	return keys;
-}
-
-/* The DMN files beside the process, name to text: those open in an
- * editor as they are there. */
-static NSDictionary<NSString *, NSString *> *
-WKDDecisionFiles(NSURL *directory, NSDictionary<NSString *, NSString *> *edited)
-{
-	NSMutableDictionary *files = [NSMutableDictionary dictionary];
-	NSArray *names = directory != nil
-		? [[NSFileManager defaultManager] contentsOfDirectoryAtPath:[directory path] error:NULL] : @[];
-	for (NSString *name in names) {
-		if ([[name pathExtension] isEqualToString:@"dmn"]) {
-			NSString *text = [NSString stringWithContentsOfURL:[directory URLByAppendingPathComponent:name]
-			                                          encoding:NSUTF8StringEncoding error:NULL];
-			if (text != nil) {
-				[files setObject:text forKey:name];
-			}
-		}
-	}
-	for (NSString *name in edited) {
-		if ([[name pathExtension] isEqualToString:@"dmn"]) {
-			[files setObject:[edited objectForKey:name] forKey:name];
-		}
-	}
-	return files;
-}
 
 /* The ids of the decisions a DMN file defines. */
 static NSArray<NSString *> *
@@ -80,40 +25,108 @@ WKDDecisionsIn(NSString *text)
 	return ids;
 }
 
-NSString *
-WKDDecisionFileDefining(NSString *decisionKey, NSURL *directory, NSDictionary<NSString *, NSString *> *edited)
+static BOOL
+WKDWriteDocument(NSXMLDocument *document, NSURL *url, NSError **error)
 {
-	NSDictionary *files = WKDDecisionFiles(directory, edited);
+	return [[document XMLDataWithOptions:NSXMLNodePrettyPrint | NSXMLNodeCompactEmptyElement]
+	           writeToURL:url options:NSDataWritingAtomic error:error];
+}
+
+@implementation WKDDeployment
+{
+	NSDictionary<NSString *, NSString *> *_edited;
+}
+
+- (instancetype)initWithModel:(WKDModel *)model
+                    directory:(NSURL *)directory
+                       edited:(NSDictionary<NSString *, NSString *> *)edited
+{
+	if ((self = [super init])) {
+		_model = model;
+		_directory = directory;
+		_edited = [edited copy] ?: @{};
+	}
+	return self;
+}
+
+- (NSArray<NSString *> *)embeddedForms
+{
+	NSMutableArray *forms = [NSMutableArray array];
+	for (WKDNode *node in _model.nodes) {
+		NSString *name = node.embeddedForm;
+		if (name != nil && ![forms containsObject:name]) {
+			[forms addObject:name];
+		}
+	}
+	return forms;
+}
+
+- (NSArray<NSString *> *)decisionKeys
+{
+	NSMutableArray *keys = [NSMutableArray array];
+	for (WKDNode *node in _model.nodes) {
+		NSString *key = node.elementType.evaluatesDecision ? node.decisionKey : nil;
+		if (key != nil && ![keys containsObject:key]) {
+			[keys addObject:key];
+		}
+	}
+	return keys;
+}
+
+/* The text of a file beside it, as an editor has it if one does. */
+- (NSString *)textOf:(NSString *)name
+{
+	NSString *text = [_edited objectForKey:name];
+	return text != nil || _directory == nil ? text
+		: [NSString stringWithContentsOfURL:[_directory URLByAppendingPathComponent:name]
+		                           encoding:NSUTF8StringEncoding error:NULL];
+}
+
+/* The DMN files beside it, name to text. */
+- (NSDictionary<NSString *, NSString *> *)decisionFiles
+{
+	NSMutableSet *names = [NSMutableSet setWithArray:[_edited allKeys]];
+	if (_directory != nil) {
+		[names addObjectsFromArray:[[NSFileManager defaultManager] contentsOfDirectoryAtPath:[_directory path]
+		                                                                                error:NULL]];
+	}
+	NSMutableDictionary *files = [NSMutableDictionary dictionary];
+	for (NSString *name in names) {
+		NSString *text = [[name pathExtension] isEqualToString:@"dmn"] ? [self textOf:name] : nil;
+		if (text != nil) {
+			[files setObject:text forKey:name];
+		}
+	}
+	return files;
+}
+
+- (NSString *)fileDefiningDecision:(NSString *)key
+{
+	NSDictionary *files = [self decisionFiles];
 	for (NSString *name in [[files allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-		if ([WKDDecisionsIn([files objectForKey:name]) containsObject:decisionKey]) {
+		if ([WKDDecisionsIn([files objectForKey:name]) containsObject:key]) {
 			return name;
 		}
 	}
 	return nil;
 }
 
-NSDictionary<NSString *, NSString *> *
-WKDDeploymentResources(NSXMLDocument *document, NSString *fileName, NSURL *directory,
-                       NSDictionary<NSString *, NSString *> *edited, NSArray<NSString *> **missing)
+- (NSDictionary<NSString *, NSString *> *)resourcesNamed:(NSString *)fileName missing:(NSArray<NSString *> **)missing
 {
 	NSMutableDictionary *resources = [NSMutableDictionary dictionary];
-	[resources setObject:[document XMLStringWithOptions:NSXMLNodePrettyPrint] forKey:fileName];
+	[resources setObject:[_model.document XMLStringWithOptions:NSXMLNodePrettyPrint] forKey:fileName];
 	NSMutableArray *absent = [NSMutableArray array];
-	for (NSString *form in WKDEmbeddedForms(document)) {
-		NSString *text = [edited objectForKey:form];
-		text = text != nil ? text : directory != nil
-			? [NSString stringWithContentsOfURL:[directory URLByAppendingPathComponent:form]
-			                           encoding:NSUTF8StringEncoding error:NULL]
-			: nil;
+	for (NSString *form in [self embeddedForms]) {
+		NSString *text = [self textOf:form];
 		if (text != nil) {
 			[resources setObject:text forKey:form];
 		} else {
 			[absent addObject:form];
 		}
 	}
-	NSArray *keys = WKDDecisionRefs(document);
+	NSArray *keys = [self decisionKeys];
 	if ([keys count] > 0) {
-		NSDictionary *files = WKDDecisionFiles(directory, edited);
+		NSDictionary *files = [self decisionFiles];
 		for (NSString *name in files) {
 			for (NSString *decisionId in WKDDecisionsIn([files objectForKey:name])) {
 				if ([keys containsObject:decisionId]) {
@@ -128,18 +141,23 @@ WKDDeploymentResources(NSXMLDocument *document, NSString *fileName, NSURL *direc
 	return [absent count] == 0 ? resources : nil;
 }
 
-NSString *
-WKDEmbeddedFormOf(NSXMLDocument *document, NSXMLElement *element)
+- (NSDictionary<NSString *, NSData *> *)formsBeside
 {
-	NSString *key = WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"formKey");
-	NSString *name = [key hasPrefix:WKDEmbeddedPrefix] ? [key substringFromIndex:[WKDEmbeddedPrefix length]] : nil;
-	return [name length] > 0 ? name : nil;
+	NSMutableDictionary *forms = [NSMutableDictionary dictionary];
+	NSArray *names = [[self embeddedForms] arrayByAddingObjectsFromArray:
+		[WFModelForms importsOfProcess:[_model.document XMLData]]];
+	for (NSString *name in _directory != nil ? names : @[]) {
+		NSData *bytes = [NSData dataWithContentsOfURL:[_directory URLByAppendingPathComponent:name]];
+		if (bytes != nil) {
+			[forms setObject:bytes forKey:name];
+		}
+	}
+	return forms;
 }
 
-NSXMLDocument *
-WKDGeneratedForm(NSXMLDocument *document, NSString *elementId, NSError **error)
+- (NSXMLDocument *)formGeneratedFor:(NSString *)elementId error:(NSError **)error
 {
-	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:[document XMLString] error:error];
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:[_model.document XMLString] error:error];
 	if (definition == nil) {
 		return nil;
 	}
@@ -148,3 +166,28 @@ WKDGeneratedForm(NSXMLDocument *document, NSString *elementId, NSError **error)
 	return [form XFormsDocument];
 }
 
+- (NSURL *)formFileOf:(WKDNode *)node error:(NSError **)error
+{
+	NSString *name = node.embeddedForm ?: [node.elementId stringByAppendingPathExtension:@"xhtml"];
+	NSURL *url = [_directory URLByAppendingPathComponent:name];
+	if (![[NSFileManager defaultManager] fileExistsAtPath:[url path]]) {
+		NSXMLDocument *made = [self formGeneratedFor:node.elementId error:error];
+		if (made == nil || !WKDWriteDocument(made, url, error)) {
+			return nil;
+		}
+	}
+	return url;
+}
+
+- (NSURL *)decisionFileOf:(WKDNode *)node key:(NSString *)key error:(NSError **)error
+{
+	NSString *name = [self fileDefiningDecision:key] ?: [key stringByAppendingPathExtension:@"dmn"];
+	NSURL *url = [_directory URLByAppendingPathComponent:name];
+	if (![[NSFileManager defaultManager] fileExistsAtPath:[url path]]
+	    && !WKDWriteDocument([WKDDmnEditor newDecisionsDocumentWithDecision:key named:node.name], url, error)) {
+		return nil;
+	}
+	return url;
+}
+
+@end

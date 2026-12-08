@@ -6,12 +6,11 @@ Each directory is one deployment: its BPMN files, with the decisions
 
 - `Tests/WFExamplesTests.inc` deploys each directory and runs it through
   the scenario its documentation describes, on every store.
-- The example server deploys all of them, with the plugin they call:
-  `make -C Server run` (which builds `Examples/Plugins` first), or the
-  `wf-serve` scheme in Xcode. Try them in WorkflowDesk, and open their
-  files in UDCode with WorkflowKit's extension (`docs/UDCODE.md`). Elsewhere,
-  `wf-serve -Deployments Examples/Processes -Plugins Examples/Plugins/obj`
-  does the same.
+- The example server deploys all of them, with the plugin they call, as
+  `wf-build` builds them: `make -C Server run` (which builds them and
+  `Examples/Plugins` first), or the `wf-serve` scheme in Xcode. Try them in
+  WorkflowDesk, and open their files in UDCode with WorkflowKit's extension
+  (`docs/UDCODE.md`).
 
 Service, send and script tasks are external tasks; the topic each one
 names is what a worker answers. The delegates and listeners the processes
@@ -43,7 +42,9 @@ Two processes are drawn in a pool divided into lanes, as most modelled
 processes are: `loan-application` (the loan system, underwriters and
 payments) and `expense-review` (the employee, finance and the reviewers).
 The engine runs a pool's process and ignores its lanes; the designer
-keeps each node listed by the lane it is drawn in.
+keeps each node listed by the lane it is drawn in. `purchasing` has two
+pools, each with a process of its own, and messages between them.
+`release-baseline` is drawn as the paper it comes from draws it.
 
 The diagrams are laid out by the designer's own Arrange, and the pictures
 are drawn by its renderer: after changing a file, run
@@ -118,6 +119,23 @@ are drawn by its renderer: after changing a file, run
 - An error boundary catching the BPMN error `card-declined` that a worker
   answers with.
 
+## Conference registration
+
+`conference-registration/` — a seat and a hotel room, reserved and paid
+for as one transaction.
+
+![Conference registration](../../docs/examples/conference-registration.png)
+
+- A transaction subprocess, cancelled by a cancel end event when the fee
+  is not paid: what it reserved is given back, newest first, and the path
+  leaves through its cancel boundary event to tell the attendee.
+- A compensation boundary event on the seat's reservation, with its
+  handler.
+- A subprocess compensated by its compensation event subprocess, which
+  cancels the room by the number the hotel gave: a variable of the
+  subprocess (an input parameter with no value), which the handler sees
+  as the subprocess left it.
+
 ## Customer onboarding
 
 `customer-onboarding/` — wait for documents, then check what the customer
@@ -126,7 +144,9 @@ needs.
 ![Customer onboarding](../../docs/examples/customer-onboarding.png)
 
 - An event-based gateway between a message (`documents-received`) and a
-  timer (`P7D`), in a loop: the customer is reminded every week.
+  timer (`P7D`), in a loop: the customer is reminded every week. The
+  reminder comes back through an exclusive merge before the gateway, so
+  the gateway only splits and the loop is plain to see.
 - An inclusive split and join: only the checks whose conditions hold run
   (`expectedVolume > 100000`, `not(country in ["DE", "FR", "NL"])`).
 - A non-interrupting timer boundary (`P2D`) that chases someone while the
@@ -183,6 +203,26 @@ needs.
 - An asynchronous continuation (`camunda:asyncBefore`) with a retry cycle
   (`R3/PT5M`), and a manual task.
 
+## Purchasing
+
+`purchasing/` — a buyer and a supplier: one collaboration, two processes.
+
+![Purchasing](../../docs/examples/purchasing.png)
+
+- Message flows between the two pools. The buyer's send task starts the
+  supplier's process at its message start event. The supplier's send
+  task reaches the buyer's receive task, and its message end event
+  reaches the buyer's message catch event.
+- A conversation whose correlation key is the purchase order number:
+  each message carries `poNumber`. Each side keeps the number as it sends
+  or receives. A confirmation or an invoice goes to the one buyer's
+  instance with that number, not to another waiting order.
+- A start event with fields, so WorkflowDesk can start an order.
+
+The test starts two orders, `PO-1` and `PO-2`. It confirms and ships the
+second at the supplier and pays its invoice. The first order still
+awaits its confirmation.
+
 ## Inventory
 
 `inventory/` — three processes.
@@ -197,3 +237,40 @@ needs.
   other.
 - A timer start event with a cycle (`R/P7D`), a signal end event, and a
   signal start event in another process that the signal starts.
+
+## Release baseline
+
+`release-baseline/` — configuration management releases a baseline: the
+process of Figure 2 in El-Saber and Boronat, *BPMN Formalization and
+Verification using Maude* (BM-FA 2014), made executable.
+
+![Release baseline](../../docs/examples/release-baseline.png)
+
+- Its four documents are data objects: `authorizationList`,
+  `changeRequest`, `ciDocument` and `baseline`. Each is a context with a
+  `state`, and the paper's states are the references' `dataState`s:
+  a change request goes from initial to open to closed, a CI document
+  from inUse to documented, a baseline from released to readOnly.
+- Each task sets the state it shows through a data output association
+  whose `transformation` builds the document
+  (`{number: number, approved: approved, waiting: waiting, state: "initial"}`)
+  or changes it (`context put(changeRequest, "state", "open")`). Check
+  Authorization and Retrieve CI read a document as well: input
+  associations that copy nothing and show what the task uses.
+- Exclusive gateways decide over the documents:
+  `authorizationList.state = "granted"`, `changeRequest.approved`,
+  `changeRequest.waiting > 0`.
+- A parallel split runs two loops side by side: one chooses and opens
+  change requests, the other retrieves, changes and documents the CIs
+  and closes the requests. Each loop repeats while requests wait, and the
+  join waits for both.
+- The process runs the model as the paper draws it. In the paper,
+  Retrieve CI waits until a change request is open. In the engine the
+  two loops run side by side, so a case worker finishes opening a
+  request before retrieving its CI. The soundness checks to come look
+  at what such a model allows.
+
+The test grants the authorization, then takes two change requests
+through both loops: `CR-1` with another waiting, then `CR-2`, the last
+one. The baseline is then released and made read-only. A second request,
+not authorized, goes straight to the end.

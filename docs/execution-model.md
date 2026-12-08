@@ -58,7 +58,7 @@ own, and its instance comes and goes as XML through the form's handler
 Who may use the API is twofold. What a caller may do at all is the OAuth
 scopes its identity provider grants, named for what they allow
 (`Tasks.Work`, `Operations.Read`, `Operations.Manage`,
-`Deployments.Create`, and `ExternalTasks.Work` for workers), declared on the sets and operations and checked by
+`ExternalTasks.Work` for workers, and `Cases.Work` for case workers), declared on the sets and operations and checked by
 ODataKit before anything runs. Which rows it sees is the processes': a
 person's tasks and those offered to them, and the definitions they may
 start, matched by user, group or claim; a few scopes lift those limits for
@@ -72,6 +72,13 @@ parses each process into an immutable `WFProcessDefinition` graph. The engine
 deployment whose content differs is the next version. Content that is
 identical to the latest version is not deployed again (duplicate filtering).
 New instances start on the latest version. Running instances stay on theirs.
+
+An application deploys only what wf-build built, as it launches
+(`docs/deployments.md`). A launch stores its deployments in one
+transaction or none. A built deployment it no longer ships is withdrawn:
+its definitions are suspended, and it is activated if a later launch ships
+it again. A migration plan shipped beside a process moves the instances of
+its older versions.
 
 A definition is loaded from its stored BPMN when it is first needed and then
 cached, so an engine that restarts needs nothing re-deployed. This needs the
@@ -144,6 +151,29 @@ execution of it, newest first; when the last is done, the thrower goes on
 or its path ends. Handlers see the variables of the scope as they are
 now, not a snapshot from when the activity completed.
 
+A subprocess with a **compensation event subprocess** keeps its scope
+execution when it completes, as an **event scope**: out of the tree (no
+parent; it hangs off the scope execution where the subprocess's
+compensation waits, through its own relationship, and goes with it),
+holding the subprocess's variables as it left them -- an instance's own
+copied in, for a multi-instance one -- and the compensations waiting in
+it. The subprocess's compensation subscription names it. Compensating the
+subprocess makes the event scope a compensation execution of the thrower,
+which runs the event subprocess in it; when that ends, so does the event
+scope. A compensation throw in an event subprocess compensates the scope
+around it -- here, the event scope -- and an interrupting event subprocess
+keeps the compensations of the scope it interrupts.
+
+A **transaction** is an embedded subprocess whose cancel end event cancels
+it. The cancel takes the compensation subscriptions off the transaction's
+scope execution -- off each instance's, for a multi-instance one -- and
+interrupts the transaction through its cancel boundary event, as any
+interrupting boundary does. Subprocesses in it that were still running go
+with their own subscriptions. The taken subscriptions are queued on the
+path at the boundary event, which works through them as a compensation
+thrower does and then leaves through the boundary's flows; with
+`asyncBefore` on the boundary, a job starts on the queue.
+
 A **call activity** starts another process instance, with a tree of its
 own. Its root points at the execution at the call activity (the super
 execution), which points back at it; both are Core Data relationships, and
@@ -164,10 +194,15 @@ the same way.
 
 ## How the engine advances
 
-Behaviour lives in one class per element type (`WFActivityBehavior`):
+Behaviour lives in objects, one class for each way an element works, made
+for the element and the command that runs it (`+behaviourOf:command:`):
+gateways (`WFGatewayBehaviour`), tasks (`WFTaskBehaviour`), events
+(`WFEventBehaviour`), subprocesses, call activities, and multi-instance
+bodies and loops. `docs/DESIGN.md` has a card for each.
 
-- `-execute:` enters the activity.
-- `-signal:` resumes a wait state.
+- `-execute:` enters the element; a gateway's `-arrive:` brings a path to it.
+- A wait state is resumed by what it waits for: an event's subscription
+  firing (`-triggeredOn:subscription:`), a task completed.
 - An activity is left by taking outgoing transitions.
 
 The engine never recurses through the graph. It keeps an **agenda** of small
@@ -210,7 +245,7 @@ keep the common case free of them.
 
 A service task is either of two kinds, as in the reference:
 
-- **Delegate.** An in-process `WFServiceDelegate` runs *inside* the command,
+- **Delegate.** An in-process `WFActivityDelegate` runs *inside* the command,
   synchronously, and its failure rolls the command back. It is meant for
   quick, local work. Combined with `asyncBefore`, it runs from a job with
   retries.
@@ -285,10 +320,29 @@ and later compensation and conditional), event name, execution, activity.
 A message is correlated by:
 - its name;
 - the process instance's **business key**;
-- equality on process variables.
+- equality on process variables;
+- its **conversation keys**: the values the message gives the correlation
+  properties of the recipient's collaboration, which the instance keeps as
+  root variables of the properties' names the first time it sends or
+  receives such a message.
 
 It can also start an instance through a message start event. Business key
 plus variables replaces today's separate correlation table.
+
+A message thrown by an event or sent by a send task goes along the
+**message flows** from its element to other processes of the same file,
+in the same command: to the one instance waiting where the flow ends,
+matched by the conversation keys or else the sender's business key, or,
+with none waiting, to a new instance on the target's message start. No
+receiver or more than one fails the command. The engine's delegate hears
+of every message thrown, after commit. `WFMessageCorrelation`, a
+collaborator of the command, does all of this, for the runtime service's
+`correlateMessage:` too.
+
+A **multiple** event's parts are events under its id. Catching, any part
+fires it, or with `parallelMultiple` all of them. Throwing, its message
+and signal parts go first, then the one escalation, compensation, error,
+terminate or cancel part acts as that event alone would.
 
 Timers are jobs. Boundary events subscribe on the host activity's scope
 execution, and interrupting ones cancel that scope.
@@ -348,6 +402,31 @@ tasks, jobs, external tasks -- set across the instance and the instances
 it called, so each place that picks work up filters on its own table.
 A suspended definition is checked where any instance starts.
 
+## Cases
+
+A CMMN case runs on case executions (`WFCaseExecution`), a tree beside the
+process's: the case instance at the root, then one execution per plan
+item instance, each in its lifecycle's state. There are no tokens and no
+flows. What moves a case is a transition -- a plan item created, enabled,
+started, completed, terminated, exited, or a variable of the case
+changed -- and each transition is offered to the sentries of the live
+executions, which remember the on parts that have happened
+(`satisfiedParts`). A sentry whose parts have all happened, and whose if
+part holds, enters its available plan item or exits its live one. A
+stage looks again at whether it is done after each of its plan items
+completes, terminates or is disabled.
+
+The case instance holds the case's variables; plan items have none of
+their own. A plan item's execution goes once it is completed or
+terminated, and its history keeps the last state; the case instance stays
+until a case worker closes it. Each task's work is a BPMN element the
+reader builds (a user task, a call activity, a business rule task), so
+human tasks are ordinary task rows, and process and case tasks call as a
+call activity does. A process started by a process task points back at
+the case execution (`superCaseExecutionId`); a case started by a call
+activity points back at its execution (`superExecutionId`). A case worker's
+call runs as one command, as any other.
+
 ## History
 
 History is written in the same transaction as the runtime change, at the
@@ -356,7 +435,7 @@ configured level:
 | Level | Records |
 |---|---|
 | NONE | nothing |
-| ACTIVITY | process instances, activity instances, task instances |
+| ACTIVITY | process instances, activity instances, task instances, case instances and their plan items' instances |
 | AUDIT (default) | the above, and the latest value of each variable |
 | FULL | the above, every variable update, incidents, and a job log |
 
@@ -370,9 +449,9 @@ relationships, so a command faults in only the executions it touches.
 
 | Group | Entities |
 |---|---|
-| Repository | `WFDeployment`, `WFResource` (BPMN bytes), `WFDefinitionRecord` (key, version, deployment, resource, suspended) |
-| Runtime | `WFExecution` (parent/children, process instance, activity id, activity instance id, active, concurrent, scope, business key, suspended, super execution and called instance), `WFVariable`, `WFTask`, `WFIdentityLink`, `WFEventSubscription`, `WFJob`, `WFExternalTask`, `WFIncident` |
-| History | `WFHistoricProcessInstance`, `WFHistoricActivityInstance`, `WFHistoricTaskInstance`, `WFHistoricVariable`, `WFHistoricVariableUpdate`, `WFHistoricIncident`, `WFHistoricJobLog` |
+| Repository | `WFDeployment` (built by wf-build, withdrawn), `WFResource` (BPMN bytes), `WFDefinitionRecord` (key, version, deployment, resource, suspended), `WFCaseRecord`; `WFProperty` `deployments`, the row every launch's batch writes |
+| Runtime | `WFExecution` (parent/children, process instance, activity id, activity instance id, active, concurrent, scope, business key, suspended, super execution and called instance), `WFVariable`, `WFTask`, `WFIdentityLink`, `WFEventSubscription`, `WFJob`, `WFExternalTask`, `WFIncident`, `WFCaseExecution` |
+| History | `WFHistoricProcessInstance`, `WFHistoricActivityInstance`, `WFHistoricTaskInstance`, `WFHistoricVariable`, `WFHistoricVariableUpdate`, `WFHistoricIncident`, `WFHistoricJobLog`, `WFHistoricCaseInstance`, `WFHistoricCaseActivityInstance` |
 
 ## BPMN extensions and expressions
 
@@ -423,7 +502,7 @@ predates FEEL; Camunda 8 moved to FEEL.
 
 - **No Java.** Delegates, listeners and scripts are Objective-C objects found
   by key. No JavaScript.
-- **No identity service**, no CMMN, no DMN, no forms engine.
+- **No identity service.**
 - **One node first.** The job executor is written for many, but only one is
   tested.
 - **`asyncAfter` with several outgoing flows**, which the reference's

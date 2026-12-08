@@ -13,7 +13,10 @@ WorkflowKitTests_OBJC_FILES = \
 	WFFeelTests.m \
 	WFExpressionTextTests.m \
 	WFDmnTests.m \
+	WFCmmnTests.m \
 	WFDeploymentCheckerTests.m \
+	WFStructureAdviceTests.m \
+	WFSoundnessTests.m \
 	WFBuiltDeploymentTests.m \
 	WFInMemoryTests.m \
 	WFSQLiteTests.m

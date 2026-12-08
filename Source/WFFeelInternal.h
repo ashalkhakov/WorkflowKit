@@ -76,7 +76,10 @@ typedef NS_ENUM(NSInteger, WFFeelNodeKind) {
 	WFFeelNodeIf,           /* if children[0] then children[1] else children[2] */
 	WFFeelNodeFor,          /* for names[i] in children[i] ... return children.lastObject */
 	WFFeelNodeSome,         /* some names[i] in children[i] ... satisfies children.lastObject */
-	WFFeelNodeEvery         /* every ... likewise */
+	WFFeelNodeEvery,        /* every ... likewise */
+	WFFeelNodeFunction,     /* function(names...) children[0] */
+	WFFeelNodeInvoke,       /* children[0](children[1...]); names the arguments' when named */
+	WFFeelNodeInstanceOf    /* children[0] instance of name (a type) */
 };
 
 typedef NS_ENUM(NSInteger, WFFeelOperator) {
@@ -103,6 +106,8 @@ typedef NS_ENUM(NSInteger, WFFeelOperator) {
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, strong) id value;
 @property (nonatomic, copy) NSArray<WFFeelNode *> *children;
+/* An iteration's variables, a context's keys, a function's parameters, a
+ * call's argument names when they are named (nil when positional). */
 @property (nonatomic, copy) NSArray<NSString *> *names;
 @property (nonatomic) BOOL startIncluded;
 @property (nonatomic) BOOL endIncluded;
@@ -124,12 +129,18 @@ typedef NS_ENUM(NSInteger, WFFeelOperator) {
  * + - * /, comparisons, && || ! and their word forms, parentheses. nil, with an
  * error saying where, for text that is neither. */
 WFFeelNode *WFFeelParse(NSString *text, BOOL camunda7, NSError **error);
+/* FEEL with names the caller knows, read as one name wherever they are
+ * written -- names with spaces, with words FEEL reserves, or with
+ * characters such as - and / (DMN's input data and decisions). Words
+ * that follow each other are one name anyway (Customer Age). */
+WFFeelNode *WFFeelParseWithNames(NSString *text, NSArray<NSString *> *knownNames, NSError **error);
 
 /* A DMN input entry: the tests the input value, the variable named ?, is
  * checked against -- a comparison (< 10), a range ([1..10], (1..10]), a
  * value, several of them separated by commas, not(...) of them, or - for
  * any value at all -- as `? in (tests)`. */
 WFFeelNode *WFFeelParseUnaryTests(NSString *text, NSError **error);
+WFFeelNode *WFFeelParseUnaryTestsWithNames(NSString *text, NSArray<NSString *> *knownNames, NSError **error);
 
 /* The node's value over the variables: FEEL's null is NSNull. Never nil. */
 id WFFeelEvaluate(WFFeelNode *node, NSDictionary *variables);
@@ -141,11 +152,31 @@ NSArray<NSString *> *WFFeelMultiWordBuiltins(void);
 
 @interface WFFeelExpression (WFInternal)
 - (WFFeelNode *)root;
++ (instancetype)expressionWithRoot:(WFFeelNode *)root;
+/* The value as FEEL has it, not as the public API gives it out. */
+- (id)feelValueWithVariables:(NSDictionary *)variables;
 /* An input entry, as WFFeelParseUnaryTests reads it, or else a boolean
  * expression over the variables and the input variable: evaluated with
  * the input value under ?, it is true when the value passes. */
 + (instancetype)unaryTestsWithString:(NSString *)text error:(NSError **)error;
++ (instancetype)unaryTestsWithString:(NSString *)text knownNames:(NSArray<NSString *> *)names
+                               error:(NSError **)error;
 @end
+
+/* A function value: one a FEEL function definition makes, a built-in's,
+ * or DMN's business knowledge model. Called with its arguments in the
+ * order of its parameters, each missing one null. */
+@interface WFFeelFunctionValue : NSObject
+@property (nonatomic, copy, readonly) NSArray<NSString *> *parameters;
++ (instancetype)functionWithParameters:(NSArray<NSString *> *)parameters
+                                  body:(id (^)(NSArray *arguments))body;
+- (id)applyTo:(NSArray *)arguments;
+@end
+
+/* Calls a function value: positional arguments, or named ones when names
+ * is not nil. Null when the value is not a function, or the arguments do
+ * not fit its parameters. */
+id WFFeelApply(id function, NSArray *arguments, NSArray<NSString *> *names);
 
 /* A range's value: [1..10], (0..1], x between a and b. */
 @interface WFFeelRange : NSObject
@@ -177,9 +208,54 @@ NSArray<NSString *> *WFFeelMultiWordBuiltins(void);
 + (instancetype)seconds:(double)seconds;
 @end
 
+/* A time of day without a date: seconds since midnight, with the offset
+ * from UTC or the time zone it was written with, if any. Without either
+ * it is taken as UTC where it meets one that has. */
+@interface WFFeelTimeValue : NSObject
+@property (nonatomic, readonly) double seconds;
+/* Seconds east of UTC, nil when the time has none. For a time zone, its
+ * offset now. */
+@property (nonatomic, readonly) NSNumber *offset;
+/* Europe/Paris, nil when the time has none. */
+@property (nonatomic, readonly) NSString *zoneName;
+/* nil for a time of day there is not. */
++ (instancetype)seconds:(double)seconds offset:(NSNumber *)offset zoneName:(NSString *)zoneName;
+/* Its seconds since midnight in UTC, maybe out of 0..86400. */
+- (double)utcSeconds;
+@end
+
+/* A date and time written with an offset or a time zone, which its
+ * properties and text keep: one written with Z or neither is an NSDate,
+ * in UTC. */
+@interface WFFeelZonedDateTime : NSObject
+@property (nonatomic, strong, readonly) NSDate *instant;
+@property (nonatomic, strong, readonly) NSTimeZone *zone;
+/* Europe/Paris; nil for a fixed offset. */
+@property (nonatomic, copy, readonly) NSString *zoneName;
++ (instancetype)instant:(NSDate *)instant zone:(NSTimeZone *)zone zoneName:(NSString *)zoneName;
+@end
+
+/* An NSDate's or a zoned date and time's instant; nil for anything else. */
+NSDate *WFFeelInstant(id value);
+/* Whether the value is a date and time, zoned or not. */
+BOOL WFFeelIsDateTime(id value);
+
 /* ISO-8601 text as FEEL reads it: nil when it is not one. */
 WFFeelDateValue *WFFeelParseDate(NSString *text);
+/* The instant of a date and time: 2020-01-02T10:30:00, with Z, an offset
+ * or @Europe/Paris. */
 NSDate *WFFeelParseDateTime(NSString *text);
+/* The same as FEEL's value: an NSDate, or a WFFeelZonedDateTime for one
+ * with an offset other than Z or a time zone. */
+id WFFeelParseDateTimeValue(NSString *text);
+/* 10:30:00, with .fraction and Z, an offset or @Europe/Paris if there. */
+WFFeelTimeValue *WFFeelParseTime(NSString *text);
+/* The date and time of a date and a time of day. */
+id WFFeelCombineDateTime(WFFeelDateValue *date, WFFeelTimeValue *time);
+/* The time of day of a date and time, in its zone. */
+WFFeelTimeValue *WFFeelTimeOf(id dateTime);
+/* The date a date and time falls on, in its zone. */
+WFFeelDateValue *WFFeelDateOfDateTime(id dateTime);
 WFFeelDuration *WFFeelParseDuration(NSString *text);
 /* A date and time, a date, or a duration. */
 id WFFeelParseTemporal(NSString *text);
@@ -195,8 +271,16 @@ WFFeelDateValue *WFFeelToday(void);
 /* A value as the public API gives it out. */
 id WFFeelPublicValue(id value);
 
-/* Between the evaluator and the built-in functions. */
+/* Between the evaluator and the built-in functions: positional
+ * arguments, or named ones when names is not nil. */
 id WFFeelCall(NSString *name, NSArray *arguments);
+id WFFeelCallNamed(NSString *name, NSArray *arguments, NSArray<NSString *> *names);
+/* Whether the value is of the FEEL type: number, string, boolean, date,
+ * time, date and time, days and time duration, years and months duration,
+ * list, context, range, function, Any, Null, or list<T>. */
+BOOL WFFeelIsInstanceOf(id value, NSString *type);
+/* Whether the text is a type instance of takes. */
+BOOL WFFeelIsTypeName(NSString *type);
 /* A comparison: a boolean NSNumber, or NSNull when the values do not
  * compare. */
 id WFFeelCompareValues(WFFeelOperator op, id a, id b);

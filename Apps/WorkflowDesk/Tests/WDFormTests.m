@@ -1,5 +1,5 @@
 #import <XCTest/XCTest.h>
-#import "WDFormDocument.h"
+#import "WDForm.h"
 
 /* A form as the engine writes one for fields, and as one is deployed. */
 static NSString * const WDFieldsForm =
@@ -15,10 +15,17 @@ static NSString * const WDDeployedForm =
 	@"<model><instance src=\"order.xml\"/><instance id=\"other\"><x/></instance></model></h:head>"
 	@"<h:body/></h:html>";
 
-@interface WDFormDocumentTests : XCTestCase
+/* The document the form view runs for the form. */
+static NSString *
+WDShow(NSString *document, NSString *instance, NSError **error)
+{
+	return [[[WDForm alloc] initWithDocument:document instance:instance] documentToShow:error];
+}
+
+@interface WDFormTests : XCTestCase
 @end
 
-@implementation WDFormDocumentTests
+@implementation WDFormTests
 
 - (NSXMLDocument *)parse:(NSString *)text
 {
@@ -47,7 +54,7 @@ static NSString * const WDDeployedForm =
 - (void)testTheTasksInstanceReplacesTheDefault
 {
 	NSError *error = nil;
-	NSString *merged = WDFormDocumentWithInstance(WDFieldsForm,
+	NSString *merged = WDShow(WDFieldsForm,
 		@"<data><amount>12</amount><approved>true</approved></data>", &error);
 	XCTAssertNotNil(merged, @"%@", error);
 	NSXMLDocument *document = [self parse:merged];
@@ -69,7 +76,7 @@ static NSString * const WDDeployedForm =
 {
 	NSString *form = [WDFieldsForm stringByReplacingOccurrencesOfString:@"amount" withString:@"applicationId"];
 	NSError *error = nil;
-	NSString *merged = WDFormDocumentWithInstance(form,
+	NSString *merged = WDShow(form,
 		@"<data><applicationId>A-1</applicationId><approved/></data>", &error);
 	XCTAssertNotNil(merged, @"%@", error);
 	XCTAssertTrue([merged rangeOfString:@"<applicationId>A-1</applicationId>"].location != NSNotFound, @"%@", merged);
@@ -79,7 +86,7 @@ static NSString * const WDDeployedForm =
 - (void)testTheFirstModelsFirstInstanceIsTheDefault
 {
 	NSError *error = nil;
-	NSString *merged = WDFormDocumentWithInstance(WDDeployedForm, @"<order><n>1</n></order>", &error);
+	NSString *merged = WDShow(WDDeployedForm, @"<order><n>1</n></order>", &error);
 	XCTAssertNotNil(merged, @"%@", error);
 	NSXMLDocument *document = [self parse:merged];
 	NSXMLElement *first = [self instanceOf:document at:0];
@@ -92,20 +99,20 @@ static NSString * const WDDeployedForm =
 
 - (void)testNoInstanceLeavesTheForm
 {
-	NSString *merged = WDFormDocumentWithInstance(WDFieldsForm, @"", NULL);
+	NSString *merged = WDShow(WDFieldsForm, @"", NULL);
 	XCTAssertEqualObjects([[[[self instanceOf:[self parse:merged] at:0] children] firstObject] localName], @"data");
 }
 
 - (void)testWhatIsNotAFormIsAnError
 {
 	NSError *error = nil;
-	XCTAssertNil(WDFormDocumentWithInstance(@"<html", @"<data/>", &error));
+	XCTAssertNil(WDShow(@"<html", @"<data/>", &error));
 	XCTAssertNotNil(error);
 	error = nil;
-	XCTAssertNil(WDFormDocumentWithInstance(@"<html xmlns=\"http://www.w3.org/1999/xhtml\"/>", @"<data/>", &error));
+	XCTAssertNil(WDShow(@"<html xmlns=\"http://www.w3.org/1999/xhtml\"/>", @"<data/>", &error));
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"model"].location != NSNotFound, @"%@", error);
 	error = nil;
-	XCTAssertNil(WDFormDocumentWithInstance(WDFieldsForm, @"<data>", &error));
+	XCTAssertNil(WDShow(WDFieldsForm, @"<data>", &error));
 	XCTAssertNotNil(error);
 }
 

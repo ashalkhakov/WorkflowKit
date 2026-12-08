@@ -8,29 +8,21 @@
 #import "WFModelForms.h"
 #endif
 
-typedef NSString *(^WKDRead)(NSXMLElement *element, NSXMLDocument *document);
 /* NO, with why, when it cannot be written. */
 typedef BOOL (^WKDWrite)(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason);
 
-/* A table's entries in what holds them -- the element, or a master row's
- * entry -- each read as a row, written from one, made, and what is left
- * empty when they go tidied away. */
-typedef NSArray<NSXMLElement *> *(^WKDEntries)(NSXMLElement *container);
-typedef NSArray<NSString *> *(^WKDReadRow)(NSXMLElement *entry, NSXMLDocument *document);
-typedef void (^WKDWriteRow)(NSXMLElement *entry, NSArray<NSString *> *values, NSXMLDocument *document);
-typedef NSXMLElement *(^WKDMakeEntry)(NSXMLElement *container, NSXMLDocument *document);
-typedef void (^WKDTidy)(NSXMLElement *container);
-
 @interface WKDProperty ()
-@property (nonatomic, copy) WKDRead read;
 @property (nonatomic, copy) WKDWrite write;
-@property (nonatomic, copy) WKDEntries entries;
-@property (nonatomic, copy) WKDReadRow readRow;
-@property (nonatomic, copy) WKDWriteRow writeRow;
-@property (nonatomic, copy) WKDMakeEntry makeEntry;
-@property (nonatomic, copy) WKDTidy tidy;
-/* A detail's table, whose rows' entries hold its entries. */
+/* A table's rows, of this class (WKDTables.h); a detail's master table,
+ * whose rows' values hold its rows under its key. */
+@property (nonatomic, strong) Class entryClass;
 @property (nonatomic, weak) WKDProperty *masterTable;
+/* The model element's setting it shows and sets (WKDSettings.h), in place
+ * of reading and writing the XML; and what shows for none. */
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *defaultValue;
+/* Or what it shows, read from the model some other way. */
+@property (nonatomic, copy) NSString *(^reads)(WKDEditor *editor, NSString *elementId);
 @end
 
 @implementation WKDColumn
@@ -41,6 +33,12 @@ typedef void (^WKDTidy)(NSXMLElement *container);
 	}
 	return self;
 }
+
+- (NSString *)problemWithText:(NSString *)text
+{
+	return self.holdsExpression ? [[WFFeelExpression problemInText:text ?: @"" place:self.place] localizedDescription] : nil;
+}
+
 @end
 
 @implementation WKDRow
@@ -57,8 +55,17 @@ typedef void (^WKDTidy)(NSXMLElement *container);
 
 - (NSString *)valueIn:(WKDEditor *)editor of:(NSString *)elementId
 {
-	NSXMLElement *element = [editor elementWithId:elementId];
-	return element != nil ? self.read(element, editor.document) ?: @"" : @"";
+	if (self.reads != nil) {
+		return self.reads(editor, elementId) ?: @"";
+	}
+	if (self.key != nil) {
+		id value = [[editor settingsHolder:elementId] setting:self.key];
+		if ([value isKindOfClass:[NSNumber class]]) {
+			return [value boolValue] ? @"true" : @"false";
+		}
+		return [value length] > 0 ? value : self.defaultValue ?: @"";
+	}
+	return @"";
 }
 
 - (BOOL)setValue:(NSString *)value in:(WKDEditor *)editor of:(NSString *)elementId error:(NSString **)reason
@@ -67,6 +74,11 @@ typedef void (^WKDTidy)(NSXMLElement *container);
 		: [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 	if ([trimmed isEqualToString:[self valueIn:editor of:elementId]]) {
 		return YES;
+	}
+	if (self.key != nil) {
+		id value = self.kind == WKDPropertyCheck ? [NSNumber numberWithBool:[trimmed isEqualToString:@"true"]]
+			: [trimmed isEqualToString:self.defaultValue] ? nil : trimmed;
+		return [editor setSetting:self.key to:value of:elementId action:self.label];
 	}
 	return self.write(editor, elementId, trimmed ?: @"", reason);
 }
@@ -79,27 +91,22 @@ typedef void (^WKDTidy)(NSXMLElement *container);
 	}
 }
 
-/* What holds the table's entries: the element, or a master row's entry. */
-- (NSXMLElement *)containerIn:(NSXMLElement *)element master:(NSUInteger)master
+/* The table's values: the element's, or a master row's details. */
+- (NSArray<WKDValue *> *)valuesIn:(WKDEditor *)editor of:(NSString *)elementId master:(NSUInteger)master
 {
-	if (master == NSNotFound || self.masterTable == nil) {
-		return element;
+	if (self.masterTable == nil || master == NSNotFound) {
+		return [[editor settingsHolder:elementId] setting:self.key] ?: @[];
 	}
-	NSArray *masters = self.masterTable.entries(element);
-	return master < [masters count] ? [masters objectAtIndex:master] : nil;
+	NSArray *masters = [self.masterTable valuesIn:editor of:elementId master:NSNotFound];
+	return master < [masters count] ? [[masters objectAtIndex:master] valueForKey:self.key] : @[];
 }
 
 - (NSArray<WKDRow *> *)rowsIn:(WKDEditor *)editor of:(NSString *)elementId master:(NSUInteger)master
 {
-	NSXMLElement *element = [editor elementWithId:elementId];
-	NSXMLElement *container = element != nil ? [self containerIn:element master:master] : nil;
-	if (container == nil || self.entries == nil) {
-		return @[];
-	}
 	NSMutableArray *rows = [NSMutableArray array];
-	NSArray *entries = self.entries(container);
-	for (NSUInteger i = 0; i < [entries count]; i++) {
-		WKDRow *row = [WKDRow rowWithValues:self.readRow([entries objectAtIndex:i], editor.document)];
+	NSArray *values = [self valuesIn:editor of:elementId master:master];
+	for (NSUInteger i = 0; i < [values count]; i++) {
+		WKDRow *row = [WKDRow rowWithValues:[(WKDValue *)[values objectAtIndex:i] row]];
 		row.source = i;
 		[rows addObject:row];
 	}
@@ -128,31 +135,28 @@ WKDTrimmed(NSArray<NSString *> *values)
 	if (same) {
 		return YES;
 	}
-	return [editor edit:elementId action:self.label with:^(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *container = [self containerIn:element master:master];
-		if (container == nil) {
-			return;
-		}
-		NSArray *existing = self.entries(container);
-		NSMutableArray *kept = [NSMutableArray array];
-		for (WKDRow *row in rows) {
-			NSXMLElement *entry = row.source < [existing count] ? [existing objectAtIndex:row.source]
-				: self.makeEntry(container, document);
-			NSArray *values = WKDTrimmed(row.values);
-			if (![self.readRow(entry, document) isEqualToArray:values]) {
-				self.writeRow(entry, values, document);
-			}
-			[kept addObject:entry];
-		}
-		for (NSXMLElement *entry in existing) {
-			if ([kept indexOfObjectIdenticalTo:entry] == NSNotFound) {
-				[entry detach];
-			}
-		}
-		if (self.tidy != nil) {
-			self.tidy(container);
-		}
-	}];
+	/* Each row its value's, details kept, a new one's made. */
+	NSArray *was = [self valuesIn:editor of:elementId master:master];
+	NSMutableArray *values = [NSMutableArray array];
+	for (WKDRow *row in rows) {
+		WKDValue *value = row.source < [was count] ? [was objectAtIndex:row.source] : [[self.entryClass alloc] init];
+		[values addObject:[value valueWithRow:WKDTrimmed(row.values)]];
+	}
+	if (self.masterTable == nil || master == NSNotFound) {
+		return [editor setSetting:self.key to:values of:elementId action:self.label];
+	}
+	NSMutableArray *masters = [[self.masterTable valuesIn:editor of:elementId master:NSNotFound] mutableCopy];
+	if (master >= [masters count]) {
+		return YES;
+	}
+	[masters replaceObjectAtIndex:master withObject:[[masters objectAtIndex:master] valueWithDetail:values forKey:self.key]];
+	return [editor setSetting:self.masterTable.key to:masters of:elementId action:self.label];
+}
+
+
+- (NSString *)problemWithText:(NSString *)text
+{
+	return self.holdsExpression ? [[WFFeelExpression problemInText:text ?: @"" place:self.place] localizedDescription] : nil;
 }
 
 @end
@@ -160,551 +164,131 @@ WKDTrimmed(NSArray<NSString *> *values)
 @implementation WKDSection
 @end
 
-#pragma mark Building properties
+@interface WKDProperty (WKDMaking)
++ (WKDProperty *)labelled:(NSString *)label key:(NSString *)key;
++ (WKDProperty *)checkLabelled:(NSString *)label key:(NSString *)key;
++ (WKDProperty *)propertyLabelled:(NSString *)label kind:(WKDPropertyKind)kind write:(WKDWrite)write;
++ (WKDProperty *)labelled:(NSString *)label reference:(NSString *)refKey to:(NSString *)local by:(NSString *)by;
++ (WKDProperty *)tableLabelled:(NSString *)label key:(NSString *)key entryClass:(Class)entryClass
+                       columns:(NSArray<WKDColumn *> *)columns blankRow:(NSArray<NSString *> *)blankRow;
+- (WKDProperty *)choosingFrom:(NSArray *)values titled:(NSArray *)titles;
+- (WKDProperty *)holdingExpressionAt:(WFExpressionPlace)place;
+@end
 
-static WKDProperty *
-WKDMake(NSString *label, WKDPropertyKind kind, WKDRead read, WKDWrite write)
+@interface WKDColumn (WKDMaking)
++ (WKDColumn *)textColumn:(NSString *)title share:(double)share;
++ (WKDColumn *)valueColumn:(NSString *)title share:(double)share;
++ (WKDColumn *)choiceColumn:(NSString *)title values:(NSArray *)values titles:(NSArray *)titles share:(double)share;
+@end
+
+@interface WKDSection (WKDMaking)
++ (WKDSection *)sectionTitled:(NSString *)title properties:(NSArray *)properties;
+@end
+
+#pragma mark Reading and writing the XML
+
+/* What the inspector shows an element as: its BPMN type's local name. */
+static NSString *
+WKDTypeOf(WKDModelElement *element)
+{
+	if ([element isKindOfClass:[WKDProcess class]]) {
+		return @"process";
+	}
+	if ([element isKindOfClass:[WKDNode class]]) {
+		return ((WKDNode *)element).type;
+	}
+	if ([element isKindOfClass:[WKDFlow class]]) {
+		WKDFlow *flow = (WKDFlow *)element;
+		return flow.isMessageFlow ? @"messageFlow" : flow.isAssociation ? @"association" : @"sequenceFlow";
+	}
+	if ([element isKindOfClass:[WKDLane class]]) {
+		return ((WKDLane *)element).isPool ? @"participant" : @"lane";
+	}
+	if ([element isKindOfClass:[WKDDefinition class]]) {
+		return ((WKDDefinition *)element).kind;
+	}
+	return element != nil ? @"dataAssociation" : nil;
+}
+
+@implementation WKDProperty (WKDMaking)
+
+/* A setting of the model's element, as text. */
++ (WKDProperty *)labelled:(NSString *)label key:(NSString *)key
+{
+	WKDProperty *property = [[WKDProperty alloc] init];
+	property.label = label;
+	property.kind = WKDPropertyText;
+	property.key = key;
+	return property;
+}
+
+/* A flag of the model's element, as a check box. */
++ (WKDProperty *)checkLabelled:(NSString *)label key:(NSString *)key
+{
+	WKDProperty *property = [self labelled:label key:key];
+	property.kind = WKDPropertyCheck;
+	return property;
+}
+
++ (WKDProperty *)propertyLabelled:(NSString *)label kind:(WKDPropertyKind)kind write:(WKDWrite)write
 {
 	WKDProperty *property = [[WKDProperty alloc] init];
 	property.label = label;
 	property.kind = kind;
-	property.read = read;
 	property.write = write;
 	return property;
 }
 
-/* A change to the element itself, named for the property. */
-static WKDWrite
-WKDEditing(NSString *label, void (^edit)(NSXMLElement *element, NSXMLDocument *document, NSString *value,
-                                         WKDEditor *editor))
-{
-	return ^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
-		__weak WKDEditor *weakEditor = editor;
-		return [editor edit:elementId action:label with:^(NSXMLElement *element, NSXMLDocument *document) {
-			edit(element, document, value, weakEditor);
-		}];
-	};
-}
-
-static WKDProperty *
-WKDPlain(NSString *label, NSString *attribute)
-{
-	return WKDMake(label, WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDAttribute(element, attribute);
-	}, WKDEditing(label, ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		WKDSetAttribute(element, attribute, [value length] > 0 ? value : nil);
-	}));
-}
-
-/* camunda:<local>. */
-static WKDProperty *
-WKDCamunda(NSString *label, NSString *local)
-{
-	return WKDMake(label, WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDQualifiedAttribute(document, element, WKDCamundaNamespace, local);
-	}, WKDEditing(label, ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, local, value);
-	}));
-}
-
-/* A check box over a true/false attribute: unset is the default, and
- * writing the default unsets it. */
-static WKDProperty *
-WKDFlag(NSString *label, NSString *uri, NSString *local, BOOL byDefault)
-{
-	NSString *fallback = byDefault ? @"true" : @"false";
-	return WKDMake(label, WKDPropertyCheck, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSString *value = uri != nil ? WKDQualifiedAttribute(document, element, uri, local) : WKDAttribute(element, local);
-		return [value isEqualToString:@"true"] || [value isEqualToString:@"false"] ? value : fallback;
-	}, WKDEditing(label, ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		NSString *written = [value isEqualToString:fallback] ? nil : value;
-		if (uri != nil) {
-			WKDSetQualifiedAttribute(document, element, uri, local, written);
-		} else {
-			WKDSetAttribute(element, local, written);
-		}
-	}));
-}
-
-static WKDProperty *
-WKDChoice(WKDProperty *property, NSArray *values, NSArray *titles)
-{
-	property.kind = WKDPropertyChoice;
-	property.values = values;
-	property.titles = titles;
-	return property;
-}
-
-/* An expression as BPMN writes one: a child element of type
- * tFormalExpression. */
-static void
-WKDSetExpression(NSXMLDocument *document, NSXMLElement *parent, NSString *local, NSString *value)
-{
-	NSXMLElement *child = WKDSetChildText(document, parent, WKDBpmnNamespace, local, value);
-	if (child != nil && WKDQualifiedAttribute(document, child, WKDXSINamespace, @"type") == nil) {
-		WKDSetQualifiedAttribute(document, child, WKDXSINamespace, @"type", @"bpmn:tFormalExpression");
-	}
-}
-
-/* The text of a child of the element's child: an event definition's timer,
- * the loop's cardinality. */
-/* An expression, or literal text that may be one, the engine reads. */
-static WKDProperty *
-WKDHoldingExpression(WKDProperty *property, WFExpressionPlace place)
-{
-	property.holdsExpression = YES;
-	property.place = place;
-	return property;
-}
-
-static WKDProperty *
-WKDNestedExpression(NSString *label, NSString *outer, NSString *inner, BOOL formal)
-{
-	return WKDHoldingExpression(WKDMake(label, WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDChildText(WKDChild(element, WKDBpmnNamespace, outer), WKDBpmnNamespace, inner);
-	}, WKDEditing(label, ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		NSXMLElement *container = WKDEnsureChild(document, element, WKDBpmnNamespace, outer);
-		if (formal) {
-			WKDSetExpression(document, container, inner, value);
-		} else {
-			WKDSetChildText(document, container, WKDBpmnNamespace, inner, value);
-		}
-	})), WFExpressionPlaceExpression);
-}
-
-/* An attribute of the element's child: the loop's camunda:collection. */
-static WKDProperty *
-WKDNestedCamunda(NSString *label, NSString *outer, NSString *local)
-{
-	return WKDMake(label, WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *child = WKDChild(element, WKDBpmnNamespace, outer);
-		return child != nil ? WKDQualifiedAttribute(document, child, WKDCamundaNamespace, local) : nil;
-	}, WKDEditing(label, ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		NSXMLElement *child = WKDEnsureChild(document, element, WKDBpmnNamespace, outer);
-		WKDSetQualifiedAttribute(document, child, WKDCamundaNamespace, local, value);
-	}));
-}
-
-#pragma mark General
-
-static WKDProperty *
-WKDIdProperty(void)
-{
-	WKDProperty *property = WKDMake(@"Id", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDAttribute(element, @"id");
-	}, ^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
-		return [editor renameElement:elementId to:value error:reason];
-	});
-	property.identifies = YES;
-	property.refusal = ^NSString *(WKDEditor *editor, NSString *elementId, NSString *value) {
-		return [editor refusalToRename:elementId to:value];
-	};
-	return property;
-}
-
-static WKDProperty *
-WKDNameProperty(NSString *type)
-{
-	if ([type isEqualToString:@"textAnnotation"]) {
-		WKDProperty *text = WKDMake(@"Text", WKDPropertyLongText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-			return WKDChildText(element, WKDBpmnNamespace, @"text");
-		}, WKDEditing(@"Text", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-			WKDSetChildText(document, element, WKDBpmnNamespace, @"text", value);
-		}));
-		return text;
-	}
-	return WKDPlain(@"Name", @"name");
-}
-
-static WKDProperty *
-WKDDocumentation(void)
-{
-	return WKDMake(@"Documentation", WKDPropertyLongText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDChildText(element, WKDBpmnNamespace, @"documentation");
-	}, WKDEditing(@"Documentation", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		WKDSetChildText(document, element, WKDBpmnNamespace, @"documentation", value);
-	}));
-}
-
-static WKDSection *
-WKDMakeSection(NSString *title, NSArray *properties)
-{
-	WKDSection *section = [[WKDSection alloc] init];
-	section.title = title;
-	section.properties = properties;
-	return section;
-}
-
-#pragma mark Flows
-
-static NSArray *
-WKDFlowSections(void)
-{
-	WKDProperty *condition = WKDMake(@"Condition", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDChildText(element, WKDBpmnNamespace, @"conditionExpression");
-	}, WKDEditing(@"Condition", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		WKDSetExpression(document, element, @"conditionExpression", value);
-	}));
-	condition.placeholder = @"amount > 100";
-	WKDHoldingExpression(condition, WFExpressionPlaceExpression);
-	/* The source's default: written on the source, not the flow. */
-	WKDProperty *isDefault = WKDMake(@"Default flow", WKDPropertyCheck, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *source = WKDElementWithId(document, WKDAttribute(element, @"sourceRef"));
-		return [WKDAttribute(source, @"default") isEqualToString:WKDAttribute(element, @"id")] ? @"true" : @"false";
-	}, ^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
-		NSXMLElement *flow = [editor elementWithId:elementId];
-		NSString *sourceId = WKDAttribute(flow, @"sourceRef");
-		return [editor edit:sourceId action:@"Default Flow" with:^(NSXMLElement *source, NSXMLDocument *document) {
-			if ([value isEqualToString:@"true"]) {
-				WKDSetAttribute(source, @"default", elementId);
-			} else if ([WKDAttribute(source, @"default") isEqualToString:elementId]) {
-				WKDSetAttribute(source, @"default", nil);
-			}
-		}];
-	});
-	return @[ WKDMakeSection(@"Flow", @[ condition, isDefault ]) ];
-}
-
-#pragma mark Activities
-
-static NSArray *
-WKDUserTaskProperties(void)
-{
-	NSMutableArray *properties = [NSMutableArray array];
-	for (NSArray *pair in @[ @[ @"Assignee", @"assignee" ], @[ @"Candidate users", @"candidateUsers" ],
-	                          @[ @"Candidate groups", @"candidateGroups" ], @[ @"Due date", @"dueDate" ],
-	                          @[ @"Follow-up date", @"followUpDate" ], @[ @"Priority", @"priority" ] ]) {
-		[properties addObject:WKDHoldingExpression(WKDCamunda(pair[0], pair[1]), WFExpressionPlaceAttribute)];
-	}
-	((WKDProperty *)properties[2]).placeholder = @"managers, department:purchasing";
-	((WKDProperty *)properties[0]).placeholder = @"ann, ${owner}, =reviewer";
-	return properties;
-}
-
-/* A form or a flow of a model the process imports (ORMKit's: WFModelForms),
- * by its form key: a choice of those beside the process, or none. A key
- * naming one the process no longer imports is offered as it is, and said. */
-static WKDProperty *
-WKDModelForm(WKDEditor *editor)
-{
-	NSDictionary *beside = editor.resourcesBeside != nil ? editor.resourcesBeside() ?: @{} : @{};
-	NSArray<WFModelForm *> *forms = [WFModelForms formsImportedBy:[editor.document XMLData] resources:beside];
-	NSMutableArray *values = [NSMutableArray arrayWithObject:@""], *titles = [NSMutableArray arrayWithObject:@"None"];
-	for (WFModelForm *form in forms) {
-		[values addObject:form.formKey];
-		[titles addObject:form.title];
-	}
-	WKDProperty *property = WKDMake(@"Model form", WKDPropertyChoice, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSString *key = WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"formKey");
-		return [key hasPrefix:@"ormkit:"] ? key : @"";
-	}, WKDEditing(@"Model form", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *weakEditor) {
-		NSString *key = WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"formKey");
-		if ([value length] > 0 || [key hasPrefix:@"ormkit:"]) {
-			WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, @"formKey", [value length] > 0 ? value : nil);
-		}
-	}));
-	return WKDChoice(property, values, titles);
-}
-
-static NSArray *
-WKDFormProperties(void)
-{
-	WKDProperty *key = WKDCamunda(@"Form key", @"formKey");
-	key.placeholder = @"embedded:deployment:order.xhtml";
-	/* The form beside the process, in the form designer: made from the
-	 * fields first when there is none. */
-	WKDProperty *edit = [[WKDProperty alloc] init];
-	edit.label = @"Edit Form…";
-	edit.kind = WKDPropertyButton;
-	edit.actionName = @"editForm:";
-	return @[ key, WKDCamunda(@"Form handler", @"formHandlerClass"), edit ];
-}
-
-/* How a service or send task runs: by a worker on a topic, or a delegate
- * the host registers, by class name or expression. */
-static NSArray *
-WKDImplementationProperties(void)
-{
-	WKDProperty *kind = WKDMake(@"Implementation", WKDPropertyChoice, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		if ([WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"type") isEqualToString:@"external"]) {
-			return @"external";
-		}
-		if (WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"class") != nil) {
-			return @"class";
-		}
-		if (WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"delegateExpression") != nil) {
-			return @"expression";
-		}
-		return @"";
-	}, WKDEditing(@"Implementation", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		NSDictionary *kept = @{ @"external": @[ @"type", @"topic" ], @"class": @[ @"class" ],
-		                        @"expression": @[ @"delegateExpression" ] };
-		for (NSString *local in @[ @"type", @"topic", @"class", @"delegateExpression" ]) {
-			if (![[kept objectForKey:value] containsObject:local]) {
-				WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, local, nil);
-			}
-		}
-		if ([value isEqualToString:@"external"]) {
-			WKDSetQualifiedAttribute(document, element, WKDCamundaNamespace, @"type", @"external");
-		}
-	}));
-	kind.values = @[ @"", @"external", @"class", @"expression" ];
-	kind.titles = @[ @"None", @"External task", @"Delegate class", @"Delegate expression" ];
-	WKDProperty *topic = WKDCamunda(@"Topic", @"topic");
-	topic.placeholder = @"For an external task";
-	WKDProperty *class = WKDCamunda(@"Delegate class", @"class");
-	WKDProperty *expression = WKDCamunda(@"Delegate expression", @"delegateExpression");
-	expression.placeholder = @"${mailer}";
-	WKDHoldingExpression(expression, WFExpressionPlaceAttribute);
-	return @[ kind, topic, class, expression, WKDCamunda(@"Task priority", @"taskPriority") ];
-}
-
-static NSArray *
-WKDBindingChoice(void)
-{
-	return @[ @[ @"", @"deployment", @"version" ], @[ @"Latest", @"Same deployment", @"Version" ] ];
-}
-
-static NSArray *
-WKDBusinessRuleProperties(void)
-{
-	NSArray *binding = WKDBindingChoice();
-	/* The decision, in the decision editor: a file of its own made for it
-	 * when no DMN file beside the process defines it. */
-	WKDProperty *edit = [[WKDProperty alloc] init];
-	edit.label = @"Edit Decision…";
-	edit.kind = WKDPropertyButton;
-	edit.actionName = @"editDecision:";
-	return @[ WKDCamunda(@"Decision", @"decisionRef"), edit,
-	          WKDChoice(WKDCamunda(@"Binding", @"decisionRefBinding"), binding[0], binding[1]),
-	          WKDCamunda(@"Version", @"decisionRefVersion"),
-	          WKDCamunda(@"Result variable", @"resultVariable"),
-	          WKDChoice(WKDCamunda(@"Map result", @"mapDecisionResult"),
-	                    @[ @"", @"singleResult", @"singleEntry", @"collectEntries" ],
-	                    @[ @"Result list", @"Single result", @"Single entry", @"Collect entries" ]) ];
-}
-
-static NSArray *
-WKDCallActivityProperties(void)
-{
-	NSArray *binding = WKDBindingChoice();
-	return @[ WKDPlain(@"Called process", @"calledElement"),
-	          WKDChoice(WKDCamunda(@"Binding", @"calledElementBinding"), binding[0], binding[1]),
-	          WKDCamunda(@"Version", @"calledElementVersion") ];
-}
-
-static WKDProperty *
-WKDScriptAction(void)
-{
-	WKDProperty *action = WKDMake(@"Action", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDQualifiedAttribute(document, element, WKDExtensionNamespace, @"action");
-	}, WKDEditing(@"Action", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		WKDSetQualifiedAttribute(document, element, WKDExtensionNamespace, @"action", value);
-	}));
-	action.placeholder = @"The service handler's action key";
-	return action;
-}
-
-/* The retry cycle: camunda:failedJobRetryTimeCycle among the extensions. */
-static WKDProperty *
-WKDRetryCycle(void)
-{
-	WKDProperty *retry = WKDMake(@"Retry cycle", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *extensions = WKDChild(element, WKDBpmnNamespace, @"extensionElements");
-		return WKDChildText(extensions, WKDCamundaNamespace, @"failedJobRetryTimeCycle");
-	}, WKDEditing(@"Retry Cycle", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		NSXMLElement *extensions = WKDChild(element, WKDBpmnNamespace, @"extensionElements");
-		if ([value length] == 0) {
-			[WKDChild(extensions, WKDCamundaNamespace, @"failedJobRetryTimeCycle") detach];
-			if (extensions != nil && [[extensions children] count] == 0) {
-				[extensions detach];
-			}
-			return;
-		}
-		extensions = WKDEnsureChild(document, element, WKDBpmnNamespace, @"extensionElements");
-		WKDSetChildText(document, extensions, WKDCamundaNamespace, @"failedJobRetryTimeCycle", value);
-	}));
-	retry.placeholder = @"R3/PT10M";
-	return retry;
-}
-
-static NSArray *
-WKDAsyncProperties(BOOL activity)
-{
-	NSMutableArray *properties = [NSMutableArray arrayWithObjects:
-		WKDFlag(@"Asynchronous before", WKDCamundaNamespace, @"asyncBefore", NO),
-		WKDFlag(@"Asynchronous after", WKDCamundaNamespace, @"asyncAfter", NO),
-		WKDFlag(@"Exclusive", WKDCamundaNamespace, @"exclusive", YES), nil];
-	if (activity) {
-		[properties addObject:WKDRetryCycle()];
-	}
-	return properties;
-}
-
-/* Multi-instance: none, parallel or sequential, and what it runs over. */
-static NSArray *
-WKDLoopProperties(void)
-{
-	WKDProperty *loop = WKDMake(@"Instances", WKDPropertyChoice, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *characteristics = WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics");
-		if (characteristics == nil) {
-			return @"";
-		}
-		return [WKDAttribute(characteristics, @"isSequential") isEqualToString:@"true"] ? @"sequential" : @"parallel";
-	}, WKDEditing(@"Multi-instance", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		if ([value length] == 0) {
-			[WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics") detach];
-			return;
-		}
-		NSXMLElement *characteristics = WKDEnsureChild(document, element, WKDBpmnNamespace,
-		                                               @"multiInstanceLoopCharacteristics");
-		WKDSetAttribute(characteristics, @"isSequential", [value isEqualToString:@"sequential"] ? @"true" : nil);
-	}));
-	loop.values = @[ @"", @"parallel", @"sequential" ];
-	loop.titles = @[ @"One", @"Parallel", @"Sequential" ];
-	WKDProperty *collection = WKDNestedCamunda(@"Collection", @"multiInstanceLoopCharacteristics", @"collection");
-	collection.placeholder = @"reviewers";
-	WKDHoldingExpression(collection, WFExpressionPlaceExpression);
-	return @[ loop, collection,
-	          WKDNestedCamunda(@"Element variable", @"multiInstanceLoopCharacteristics", @"elementVariable"),
-	          WKDNestedExpression(@"Cardinality", @"multiInstanceLoopCharacteristics", @"loopCardinality", YES),
-	          WKDNestedExpression(@"Completion", @"multiInstanceLoopCharacteristics", @"completionCondition", YES) ];
-}
-
-#pragma mark Events
-
-/* The definition child's local name, if the event has one. */
-static NSString *
-WKDDefinitionOf(NSXMLElement *element)
-{
-	for (NSXMLElement *child in WKDChildren(element, WKDBpmnNamespace, nil)) {
-		if ([[child localName] hasSuffix:@"EventDefinition"]) {
-			return [child localName];
-		}
-	}
-	return nil;
-}
-
-/* A timer's kind -- a date, a duration, a cycle -- and its text. */
-static NSArray *
-WKDTimerProperties(void)
-{
-	NSArray *kinds = @[ @"timeDuration", @"timeDate", @"timeCycle" ];
-	WKDRead currentKind = ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *timer = WKDChild(element, WKDBpmnNamespace, @"timerEventDefinition");
-		for (NSString *kind in kinds) {
-			if (WKDChild(timer, WKDBpmnNamespace, kind) != nil) {
-				return kind;
-			}
-		}
-		return @"timeDuration";
-	};
-	WKDProperty *kind = WKDMake(@"Timer", WKDPropertyChoice, currentKind,
-		WKDEditing(@"Timer", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-			NSXMLElement *timer = WKDEnsureChild(document, element, WKDBpmnNamespace, @"timerEventDefinition");
-			NSString *text = nil;
-			for (NSString *other in kinds) {
-				NSXMLElement *child = WKDChild(timer, WKDBpmnNamespace, other);
-				if (child != nil) {
-					text = [child stringValue];
-					[child detach];
-				}
-			}
-			WKDSetExpression(document, timer, value, text ?: @"");
-		}));
-	kind.values = kinds;
-	kind.titles = @[ @"Duration", @"Date", @"Cycle" ];
-	WKDProperty *value = WKDMake(@"When", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *timer = WKDChild(element, WKDBpmnNamespace, @"timerEventDefinition");
-		return WKDChildText(timer, WKDBpmnNamespace, currentKind(element, document));
-	}, WKDEditing(@"Timer", ^(NSXMLElement *element, NSXMLDocument *document, NSString *text, WKDEditor *editor) {
-		NSXMLElement *timer = WKDEnsureChild(document, element, WKDBpmnNamespace, @"timerEventDefinition");
-		WKDSetExpression(document, timer, currentKind(element, document), text);
-	}));
-	value.placeholder = @"PT1H, 2026-12-31T09:00, R3/PT10M";
-	WKDHoldingExpression(value, WFExpressionPlaceAttribute);
-	return @[ kind, value ];
-}
-
 /* A reference to a top-level definition, by what the engine reads it by:
  * a message or a signal by its name, an error or an escalation by its code. */
-static WKDProperty *
-WKDReference(NSString *label, NSString *holder, NSString *attribute, NSString *local, NSString *key)
++ (WKDProperty *)labelled:(NSString *)label reference:(NSString *)refKey to:(NSString *)local by:(NSString *)by
 {
-	WKDRead locate = ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *target = holder != nil ? WKDChild(element, WKDBpmnNamespace, holder) : element;
-		NSXMLElement *definition = WKDElementWithId(document, WKDAttribute(target, attribute));
-		return definition != nil ? WKDAttribute(definition, key) : nil;
+	WKDProperty *property = [self propertyLabelled:label kind:WKDPropertyText
+	                                         write:^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
+		return [editor setReference:refKey to:value of:elementId kind:local by:by action:label];
+	}];
+	property.reads = ^NSString *(WKDEditor *editor, NSString *elementId) {
+		WKDDefinition *definition = [editor.model definitionWithId:[[editor settingsHolder:elementId] setting:refKey]];
+		return [by isEqualToString:@"name"] ? definition.name : definition.code;
 	};
-	return WKDMake(label, WKDPropertyText, locate, ^BOOL(WKDEditor *editor, NSString *elementId, NSString *value,
-	                                                    NSString **reason) {
-		__weak WKDEditor *weakEditor = editor;
-		return [editor edit:elementId action:label with:^(NSXMLElement *element, NSXMLDocument *document) {
-			NSXMLElement *target = holder != nil ? WKDEnsureChild(document, element, WKDBpmnNamespace, holder) : element;
-			NSString *definitionId = [value length] > 0 ? [weakEditor definitionOf:local key:key value:value] : nil;
-			WKDSetAttribute(target, attribute, definitionId);
-		}];
-	});
+	return property;
 }
 
-static NSArray *
-WKDEventProperties(NSXMLElement *element)
+/* A table of the model's element, its rows values of the class. */
++ (WKDProperty *)tableLabelled:(NSString *)label key:(NSString *)key entryClass:(Class)entryClass
+                       columns:(NSArray<WKDColumn *> *)columns blankRow:(NSArray<NSString *> *)blankRow
 {
-	NSString *type = [element localName];
-	NSString *definition = WKDDefinitionOf(element);
-	NSMutableArray *properties = [NSMutableArray array];
-	if ([definition isEqualToString:@"timerEventDefinition"]) {
-		[properties addObjectsFromArray:WKDTimerProperties()];
-	} else if ([definition isEqualToString:@"messageEventDefinition"]) {
-		[properties addObject:WKDReference(@"Message", definition, @"messageRef", @"message", @"name")];
-	} else if ([definition isEqualToString:@"signalEventDefinition"]) {
-		[properties addObject:WKDReference(@"Signal", definition, @"signalRef", @"signal", @"name")];
-	} else if ([definition isEqualToString:@"errorEventDefinition"]) {
-		[properties addObject:WKDReference(@"Error code", definition, @"errorRef", @"error", @"errorCode")];
-		if (![type isEqualToString:@"endEvent"]) {
-			[properties addObject:WKDNestedCamunda(@"Code variable", definition, @"errorCodeVariable")];
-		}
-	} else if ([definition isEqualToString:@"escalationEventDefinition"]) {
-		[properties addObject:WKDReference(@"Escalation code", definition, @"escalationRef", @"escalation",
-		                                   @"escalationCode")];
-	} else if ([definition isEqualToString:@"conditionalEventDefinition"]) {
-		[properties addObject:WKDNestedExpression(@"Condition", definition, @"condition", YES)];
-		[properties addObject:WKDNestedCamunda(@"Variable", definition, @"variableName")];
-		[properties addObject:WKDNestedCamunda(@"Variable events", definition, @"variableEvents")];
-	} else if ([definition isEqualToString:@"linkEventDefinition"]) {
-		WKDProperty *link = WKDMake(@"Link", WKDPropertyText, ^NSString *(NSXMLElement *e, NSXMLDocument *d) {
-			return WKDAttribute(WKDChild(e, WKDBpmnNamespace, @"linkEventDefinition"), @"name");
-		}, WKDEditing(@"Link", ^(NSXMLElement *e, NSXMLDocument *d, NSString *value, WKDEditor *editor) {
-			WKDSetAttribute(WKDEnsureChild(d, e, WKDBpmnNamespace, @"linkEventDefinition"), @"name",
-			                [value length] > 0 ? value : nil);
-		}));
-		[properties addObject:link];
-	}
-	if ([type isEqualToString:@"boundaryEvent"]) {
-		[properties addObject:WKDFlag(@"Interrupting", nil, @"cancelActivity", YES)];
-	}
-	return properties;
+	WKDProperty *property = [[WKDProperty alloc] init];
+	property.label = label;
+	property.kind = WKDPropertyTable;
+	property.columns = columns;
+	property.blankRow = blankRow;
+	property.key = key;
+	property.entryClass = entryClass;
+	return property;
 }
 
-#pragma mark Sections
-
-static NSArray *
-WKDProcessSections(void)
+- (WKDProperty *)choosingFrom:(NSArray *)values titled:(NSArray *)titles
 {
-	WKDProperty *groups = WKDCamunda(@"Starter groups", @"candidateStarterGroups");
-	groups.placeholder = @"Anyone may start it";
-	return @[ WKDMakeSection(@"Process", @[ WKDIdProperty(), WKDPlain(@"Name", @"name"),
-	                                        WKDFlag(@"Executable", nil, @"isExecutable", NO),
-	                                        WKDDocumentation() ]),
-	          WKDMakeSection(@"Starting", @[ groups, WKDCamunda(@"Starter users", @"candidateStarterUsers") ]),
-	          WKDMakeSection(@"Running", @[ WKDCamunda(@"History days", @"historyTimeToLive"),
-	                                        WKDCamunda(@"Task priority", @"taskPriority") ]) ];
+	self.kind = WKDPropertyChoice;
+	self.values = values;
+	self.titles = titles;
+	return self;
 }
 
-#pragma mark Tables
+/* An expression, or literal text that may be one, the engine reads. */
+- (WKDProperty *)holdingExpressionAt:(WFExpressionPlace)place
+{
+	self.holdsExpression = YES;
+	self.place = place;
+	return self;
+}
 
-static WKDColumn *
-WKDTextColumn(NSString *title, double share)
+@end
+
+@implementation WKDColumn (WKDMaking)
+
++ (WKDColumn *)textColumn:(NSString *)title share:(double)share
 {
 	WKDColumn *column = [[WKDColumn alloc] init];
 	column.title = title;
@@ -714,157 +298,370 @@ WKDTextColumn(NSString *title, double share)
 }
 
 /* Text the engine reads as literal unless it is ${...} or =FEEL. */
-static WKDColumn *
-WKDValueColumn(NSString *title, double share)
++ (WKDColumn *)valueColumn:(NSString *)title share:(double)share
 {
-	WKDColumn *column = WKDTextColumn(title, share);
+	WKDColumn *column = [self textColumn:title share:share];
 	column.holdsExpression = YES;
 	column.place = WFExpressionPlaceAttribute;
 	return column;
 }
 
-static WKDColumn *
-WKDChoiceColumn(NSString *title, NSArray *values, NSArray *titles, double share)
++ (WKDColumn *)choiceColumn:(NSString *)title values:(NSArray *)values titles:(NSArray *)titles share:(double)share
 {
-	WKDColumn *column = WKDTextColumn(title, share);
+	WKDColumn *column = [self textColumn:title share:share];
 	column.kind = WKDPropertyChoice;
 	column.values = values;
 	column.titles = titles;
 	return column;
 }
 
-static WKDProperty *
-WKDTable(NSString *label, NSArray<WKDColumn *> *columns, NSArray<NSString *> *blankRow, WKDEntries entries,
-         WKDReadRow read, WKDWriteRow write, WKDMakeEntry make, WKDTidy tidy)
+@end
+
+@implementation WKDSection (WKDMaking)
+
++ (WKDSection *)sectionTitled:(NSString *)title properties:(NSArray *)properties
 {
-	WKDProperty *property = [[WKDProperty alloc] init];
-	property.label = label;
-	property.kind = WKDPropertyTable;
-	property.columns = columns;
-	property.blankRow = blankRow;
-	property.entries = entries;
-	property.readRow = read;
-	property.writeRow = write;
-	property.makeEntry = make;
-	property.tidy = tidy;
+	WKDSection *section = [[WKDSection alloc] init];
+	section.title = title;
+	section.properties = properties;
+	return section;
+}
+
+@end
+
+@implementation WKDInspection
+
++ (WKDProperty *)identifier
+{
+	WKDProperty *property = [WKDProperty propertyLabelled:@"Id" kind:WKDPropertyText
+	                                                write:^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
+		return [editor renameElement:elementId to:value error:reason];
+	}];
+	property.reads = ^NSString *(WKDEditor *editor, NSString *elementId) {
+		return elementId;
+	};
+	property.identifies = YES;
+	property.refusal = ^NSString *(WKDEditor *editor, NSString *elementId, NSString *value) {
+		return [editor refusalToRename:elementId to:value];
+	};
 	return property;
 }
 
-static NSXMLElement *
-WKDExtensions(NSXMLElement *element)
++ (WKDProperty *)nameOf:(NSString *)type
 {
-	return WKDChild(element, WKDBpmnNamespace, @"extensionElements");
+	/* A text annotation's text is its name. */
+	if ([type isEqualToString:@"textAnnotation"]) {
+		WKDProperty *text = [WKDProperty labelled:@"Text" key:@"name"];
+		text.kind = WKDPropertyLongText;
+		return text;
+	}
+	return [WKDProperty labelled:@"Name" key:@"name"];
 }
 
-static BOOL
-WKDHoldsElements(NSXMLElement *element)
++ (WKDProperty *)documentation
 {
-	for (NSXMLNode *child in [element children]) {
-		if ([child kind] == NSXMLElementKind) {
+	WKDProperty *documentation = [WKDProperty labelled:@"Documentation" key:@"documentation"];
+	documentation.kind = WKDPropertyLongText;
+	return documentation;
+}
+
++ (NSArray *)flowSections
+{
+	WKDProperty *condition = [WKDProperty labelled:@"Condition" key:@"condition"];
+	condition.placeholder = @"amount > 100";
+	[condition holdingExpressionAt:WFExpressionPlaceExpression];
+	/* The source's default: written on the source, not the flow. */
+	WKDProperty *isDefault = [WKDProperty propertyLabelled:@"Default flow" kind:WKDPropertyCheck
+	                                                 write:^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
+		return [editor setFlow:elementId isDefault:[value isEqualToString:@"true"]];
+	}];
+	isDefault.reads = ^NSString *(WKDEditor *editor, NSString *elementId) {
+		WKDFlow *flow = [editor.model flowWithId:elementId];
+		return flow != nil && flow.source.defaultFlow == flow ? @"true" : @"false";
+	};
+	return @[ [WKDSection sectionTitled:@"Flow" properties:@[ condition, isDefault ]] ];
+}
+
+/* A complex gateway's activationCondition, which sees the tokens waiting
+ * at it as activationCount and activationCounts. */
++ (WKDProperty *)activationCondition
+{
+	WKDProperty *condition = [WKDProperty labelled:@"Activation condition" key:@"activationCondition"];
+	condition.placeholder = @"activationCount >= 2";
+	return [condition holdingExpressionAt:WFExpressionPlaceExpression];
+}
+
+/* An ad-hoc subprocess's ordering, whether what still runs is canceled
+ * when it completes, and its completion condition. */
++ (NSArray *)adHoc
+{
+	WKDProperty *ordering = [[WKDProperty labelled:@"Ordering" key:@"ordering"]
+		choosingFrom:@[ @"Parallel", @"Sequential" ] titled:@[ @"Parallel", @"Sequential: one at a time" ]];
+	ordering.defaultValue = @"Parallel";
+	WKDProperty *condition = [WKDProperty labelled:@"Completion condition" key:@"completionCondition"];
+	condition.placeholder = @"done";
+	return @[ ordering, [WKDProperty checkLabelled:@"Cancel remaining instances" key:@"cancelRemainingInstances"],
+	          [condition holdingExpressionAt:WFExpressionPlaceExpression] ];
+}
+
++ (NSArray *)userTask
+{
+	NSMutableArray *properties = [NSMutableArray array];
+	for (NSArray *pair in @[ @[ @"Assignee", @"assignee" ], @[ @"Candidate users", @"candidateUsers" ],
+	                          @[ @"Candidate groups", @"candidateGroups" ], @[ @"Due date", @"dueDate" ],
+	                          @[ @"Follow-up date", @"followUpDate" ], @[ @"Priority", @"priority" ] ]) {
+		[properties addObject:[[WKDProperty labelled:pair[0] key:pair[1]] holdingExpressionAt:WFExpressionPlaceAttribute]];
+	}
+	((WKDProperty *)properties[2]).placeholder = @"managers, department:purchasing";
+	((WKDProperty *)properties[0]).placeholder = @"ann, ${owner}, =reviewer";
+	return properties;
+}
+
+/* A form or a flow of a model the process imports (ORMKit's: WFModelForms),
+ * by its form key: a choice of those beside the process, or none. A key
+ * naming one the process no longer imports is offered as it is, and said. */
++ (WKDProperty *)modelFormIn:(WKDEditor *)editor
+{
+	NSDictionary *beside = editor.resourcesBeside != nil ? editor.resourcesBeside() ?: @{} : @{};
+	NSArray<WFModelForm *> *forms = [WFModelForms formsImportedBy:[editor.document XMLData] resources:beside];
+	NSMutableArray *values = [NSMutableArray arrayWithObject:@""], *titles = [NSMutableArray arrayWithObject:@"None"];
+	for (WFModelForm *form in forms) {
+		[values addObject:form.formKey];
+		[titles addObject:form.title];
+	}
+	WKDProperty *property = [WKDProperty propertyLabelled:@"Model form" kind:WKDPropertyChoice
+	                                                write:^BOOL(WKDEditor *editor, NSString *elementId, NSString *value, NSString **reason) {
+		NSString *key = [[editor settingsHolder:elementId] setting:@"formKey"];
+		if ([value length] == 0 && ![key hasPrefix:@"ormkit:"]) {
 			return YES;
 		}
-	}
-	return NO;
+		return [editor setSetting:@"formKey" to:value of:elementId action:@"Model form"];
+	}];
+	property.reads = ^NSString *(WKDEditor *editor, NSString *elementId) {
+		NSString *key = [[editor settingsHolder:elementId] setting:@"formKey"];
+		return [key hasPrefix:@"ormkit:"] ? key : @"";
+	};
+	return [property choosingFrom:values titled:titles];
 }
 
-/* What is left empty goes: a wrapper with nothing in it, then the
- * extension elements. */
-static void
-WKDTidyExtensions(NSXMLElement *element, NSString *wrapper)
++ (NSArray *)form
 {
-	NSXMLElement *extensions = WKDExtensions(element);
-	if (wrapper != nil) {
-		NSXMLElement *holder = WKDChild(extensions, WKDCamundaNamespace, wrapper);
-		if (holder != nil && !WKDHoldsElements(holder)) {
-			[holder detach];
-		}
-	}
-	if (extensions != nil && !WKDHoldsElements(extensions)) {
-		[extensions detach];
-	}
+	WKDProperty *key = [WKDProperty labelled:@"Form key" key:@"formKey"];
+	key.placeholder = @"embedded:deployment:order.xhtml";
+	/* The form beside the process, in the form designer: made from the
+	 * fields first when there is none. */
+	WKDProperty *edit = [[WKDProperty alloc] init];
+	edit.label = @"Edit Form…";
+	edit.kind = WKDPropertyButton;
+	edit.actionName = @"editForm:";
+	return @[ key, [WKDProperty labelled:@"Form handler" key:@"formHandlerClass"], edit ];
 }
 
-/* A new camunda: element at the end of what holds it. */
-static NSXMLElement *
-WKDAppendCamunda(NSXMLDocument *document, NSXMLElement *holder, NSString *local)
+/* How a service or send task runs: by a worker on a topic, or a delegate
+ * the host registers, by class name or expression. */
++ (NSArray *)implementation
 {
-	NSXMLElement *entry = WKDNewElement(document, WKDCamundaNamespace, local);
-	[holder addChild:entry];
-	return entry;
+	WKDProperty *kind = [WKDProperty labelled:@"Implementation" key:@"implementation"];
+	kind.kind = WKDPropertyChoice;
+	kind.values = @[ @"", @"external", @"class", @"expression" ];
+	kind.titles = @[ @"None", @"External task", @"Delegate class", @"Delegate expression" ];
+	WKDProperty *topic = [WKDProperty labelled:@"Topic" key:@"topic"];
+	topic.placeholder = @"For an external task";
+	WKDProperty *class = [WKDProperty labelled:@"Delegate class" key:@"delegateClass"];
+	WKDProperty *expression = [WKDProperty labelled:@"Delegate expression" key:@"delegateExpression"];
+	expression.placeholder = @"${mailer}";
+	[expression holdingExpressionAt:WFExpressionPlaceAttribute];
+	return @[ kind, topic, class, expression, [WKDProperty labelled:@"Task priority" key:@"taskPriority"] ];
 }
 
-/* A parameter's value as text: the element's own, or a camunda:list or
- * camunda:map written as the FEEL the engine reads it as. */
-static NSString *
-WKDParameterText(NSXMLElement *parameter)
++ (NSArray *)bindings
 {
-	NSXMLElement *structured = [WKDChildren(parameter, WKDCamundaNamespace, nil) firstObject];
-	if (structured == nil) {
-		return [[parameter stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-	}
-	NSString *(^item)(NSXMLElement *) = ^NSString *(NSXMLElement *value) {
-		NSString *text = WKDParameterText(value);
-		if ([text hasPrefix:@"="]) {
-			return [text substringFromIndex:1];
-		}
-		if (([text hasPrefix:@"${"] || [text hasPrefix:@"#{"]) && [text hasSuffix:@"}"]) {
-			return [text substringWithRange:NSMakeRange(2, [text length] - 3)];
-		}
-		return [NSString stringWithFormat:@"\"%@\"", [text stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]];
-	};
-	NSMutableArray *parts = [NSMutableArray array];
-	if ([[structured localName] isEqualToString:@"list"]) {
-		for (NSXMLElement *value in WKDChildren(structured, WKDCamundaNamespace, nil)) {
-			[parts addObject:item(value)];
-		}
-		return [NSString stringWithFormat:@"=[%@]", [parts componentsJoinedByString:@", "]];
-	}
-	if ([[structured localName] isEqualToString:@"map"]) {
-		for (NSXMLElement *entry in WKDChildren(structured, WKDCamundaNamespace, @"entry")) {
-			[parts addObject:[NSString stringWithFormat:@"\"%@\": %@", WKDAttribute(entry, @"key") ?: @"", item(entry)]];
-		}
-		return [NSString stringWithFormat:@"={%@}", [parts componentsJoinedByString:@", "]];
-	}
-	return [NSString stringWithFormat:@"camunda:%@", [structured localName]];
+	return @[ @[ @"", @"deployment", @"version", @"versionTag" ],
+	          @[ @"Latest", @"Same deployment", @"Version", @"Version tag" ] ];
 }
 
-/* camunda:inputOutput's input or output parameters: a name and a value,
- * literal, ${...} or =FEEL. */
-static WKDProperty *
-WKDParameters(BOOL inputs)
++ (NSArray *)businessRule
 {
-	NSString *local = inputs ? @"inputParameter" : @"outputParameter";
-	WKDEntries entries = ^NSArray *(NSXMLElement *element) {
-		NSXMLElement *holder = WKDChild(WKDExtensions(element), WKDCamundaNamespace, @"inputOutput");
-		return holder != nil ? WKDChildren(holder, WKDCamundaNamespace, local) : @[];
-	};
-	WKDReadRow read = ^NSArray *(NSXMLElement *entry, NSXMLDocument *document) {
-		return @[ WKDAttribute(entry, @"name") ?: @"", WKDParameterText(entry) ];
-	};
-	WKDWriteRow write = ^(NSXMLElement *entry, NSArray *values, NSXMLDocument *document) {
-		WKDSetAttribute(entry, @"name", [values[0] length] > 0 ? values[0] : nil);
-		if (![values[1] isEqualToString:WKDParameterText(entry)]) {
-			[entry setStringValue:values[1]];
+	NSArray *binding = [self bindings];
+	WKDProperty *tenant = [WKDProperty labelled:@"Tenant" key:@"decisionRefTenantId"];
+	tenant.placeholder = @"The process's tenant; a tenant id, or ${expression}";
+	/* The decision, in the decision editor: a file of its own made for it
+	 * when no DMN file beside the process defines it. */
+	WKDProperty *edit = [[WKDProperty alloc] init];
+	edit.label = @"Edit Decision…";
+	edit.kind = WKDPropertyButton;
+	edit.actionName = @"editDecision:";
+	return @[ [WKDProperty labelled:@"Decision" key:@"decisionRef"], edit,
+	          [[WKDProperty labelled:@"Binding" key:@"decisionRefBinding"] choosingFrom:binding[0] titled:binding[1]],
+	          [WKDProperty labelled:@"Version" key:@"decisionRefVersion"],
+	          [WKDProperty labelled:@"Version tag" key:@"decisionRefVersionTag"], tenant,
+	          [WKDProperty labelled:@"Result variable" key:@"resultVariable"],
+	          [[WKDProperty labelled:@"Map result" key:@"mapDecisionResult"] choosingFrom:@[ @"", @"singleResult", @"singleEntry", @"collectEntries" ] titled:@[ @"Result list", @"Single result", @"Single entry", @"Collect entries" ]] ];
+}
+
++ (NSArray *)callActivity
+{
+	NSArray *binding = [self bindings];
+	/* A call activity calls a process or a case: naming one forgets the
+	 * other (-[WKDNode setSetting:to:]). */
+	WKDProperty *called = [WKDProperty labelled:@"Called process" key:@"calledElement"];
+	called.placeholder = @"A process key, or ${expression}";
+	WKDProperty *calledCase = [WKDProperty labelled:@"Called case" key:@"caseRef"];
+	calledCase.placeholder = @"Or a CMMN case key, or ${expression}";
+	WKDProperty *mapping = [WKDProperty labelled:@"Mapping delegate" key:@"variableMappingDelegateExpression"];
+	mapping.placeholder = @"${mapper}";
+	WKDProperty *tenant = [WKDProperty labelled:@"Tenant" key:@"calledElementTenantId"];
+	tenant.placeholder = @"The process's tenant; a tenant id, or ${expression}";
+	WKDProperty *caseTenant = [WKDProperty labelled:@"Case tenant" key:@"caseTenantId"];
+	caseTenant.placeholder = @"The process's tenant; a tenant id, or ${expression}";
+	return @[ called,
+	          [[WKDProperty labelled:@"Binding" key:@"calledElementBinding"] choosingFrom:binding[0] titled:binding[1]],
+	          [WKDProperty labelled:@"Version" key:@"calledElementVersion"],
+	          [WKDProperty labelled:@"Version tag" key:@"calledElementVersionTag"], tenant,
+	          [WKDProperty labelled:@"Mapping class" key:@"variableMappingClass"], mapping,
+	          calledCase,
+	          [[WKDProperty labelled:@"Case binding" key:@"caseBinding"] choosingFrom:@[ @"", @"deployment", @"version" ] titled:@[ @"Latest", @"Same deployment", @"Version" ]],
+	          [WKDProperty labelled:@"Case version" key:@"caseVersion"], caseTenant ];
+}
+
++ (WKDProperty *)scriptAction
+{
+	WKDProperty *action = [WKDProperty labelled:@"Action" key:@"scriptAction"];
+	action.placeholder = @"The service handler's action key";
+	return action;
+}
+
+/* The retry cycle: camunda:failedJobRetryTimeCycle among the extensions. */
++ (WKDProperty *)retryCycle
+{
+	WKDProperty *retry = [WKDProperty labelled:@"Retry cycle" key:@"retryTimeCycle"];
+	retry.placeholder = @"R3/PT10M";
+	return retry;
+}
+
++ (NSArray *)asyncOfActivity:(BOOL)activity
+{
+	NSMutableArray *properties = [NSMutableArray arrayWithObjects:
+		[WKDProperty checkLabelled:@"Asynchronous before" key:@"asyncBefore"],
+		[WKDProperty checkLabelled:@"Asynchronous after" key:@"asyncAfter"],
+		[WKDProperty checkLabelled:@"Exclusive" key:@"exclusive"], nil];
+	if (activity) {
+		[properties addObject:[self retryCycle]];
+	}
+	return properties;
+}
+
+/* The loop: none, multi-instance -- parallel or sequential, and what it
+ * runs over -- or a standard loop, with its condition and maximum. Only
+ * the node's kind of loop shows its fields. */
++ (NSArray *)loopOf:(WKDNode *)activity
+{
+	WKDProperty *loop = [[WKDProperty labelled:@"Loop" key:@"loop"]
+		choosingFrom:@[ @"", @"parallel", @"sequential", @"standard" ]
+		titled:@[ @"None", @"Parallel instances", @"Sequential instances", @"Standard loop" ]];
+	if ([activity.loop isEqualToString:@"standard"]) {
+		WKDProperty *condition = [[WKDProperty labelled:@"Loop condition" key:@"loopCondition"]
+			holdingExpressionAt:WFExpressionPlaceExpression];
+		condition.placeholder = @"not(approved)";
+		WKDProperty *maximum = [WKDProperty labelled:@"Loop maximum" key:@"loopMaximum"];
+		maximum.placeholder = @"10";
+		return @[ loop, condition, [WKDProperty checkLabelled:@"Test before" key:@"testBefore"], maximum ];
+	}
+	if (activity.loop == nil) {
+		return @[ loop ];
+	}
+	WKDProperty *collection = [[WKDProperty labelled:@"Collection" key:@"collection"]
+		holdingExpressionAt:WFExpressionPlaceExpression];
+	collection.placeholder = @"reviewers";
+	/* loopDataOutputRef, a variable's name, and outputDataItem's name. */
+	WKDProperty *outputs = [WKDProperty labelled:@"Output collection" key:@"loopDataOutputRef"];
+	outputs.placeholder = @"verdicts";
+	WKDProperty *output = [WKDProperty labelled:@"Output element" key:@"outputElement"];
+	output.placeholder = @"verdict";
+	/* Which events the body throws as instances complete; their events
+	 * and complex behavior definitions are edited in the text. */
+	WKDProperty *behavior = [[WKDProperty labelled:@"Behavior" key:@"behavior"]
+		choosingFrom:@[ @"All", @"None", @"One", @"Complex" ]
+		titled:@[ @"All: no events", @"None: an event each time", @"One: an event the first time", @"Complex: by condition" ]];
+	behavior.defaultValue = @"All";
+	return @[ loop, collection,
+	          [WKDProperty labelled:@"Element variable" key:@"elementVariable"],
+	          [[WKDProperty labelled:@"Cardinality" key:@"loopCardinality"] holdingExpressionAt:WFExpressionPlaceExpression],
+	          [[WKDProperty labelled:@"Completion" key:@"instancesCompletion"] holdingExpressionAt:WFExpressionPlaceExpression],
+	          outputs, output, behavior,
+	          [WKDProperty checkLabelled:@"Body asynchronous before" key:@"bodyAsyncBefore"],
+	          [WKDProperty checkLabelled:@"Body asynchronous after" key:@"bodyAsyncAfter"],
+	          [WKDProperty checkLabelled:@"Body exclusive" key:@"bodyExclusive"] ];
+}
+
+/* A timer's kind -- a date, a duration, a cycle -- and its text. */
++ (NSArray *)timer
+{
+	WKDProperty *kind = [[WKDProperty labelled:@"Timer" key:@"timerKind"]
+		choosingFrom:@[ @"timeDuration", @"timeDate", @"timeCycle" ] titled:@[ @"Duration", @"Date", @"Cycle" ]];
+	WKDProperty *value = [[WKDProperty labelled:@"When" key:@"timerValue"] holdingExpressionAt:WFExpressionPlaceAttribute];
+	value.placeholder = @"PT1H, 2026-12-31T09:00, R3/PT10M";
+	return @[ kind, value ];
+}
+
++ (NSArray *)eventOf:(WKDNode *)node
+{
+	NSString *type = node.type;
+	NSString *definition = node.eventDefinition;
+	NSMutableArray *properties = [NSMutableArray array];
+	if ([definition isEqualToString:@"timerEventDefinition"]) {
+		[properties addObjectsFromArray:[self timer]];
+	} else if ([definition isEqualToString:@"messageEventDefinition"]) {
+		[properties addObject:[WKDProperty labelled:@"Message" reference:@"messageRef" to:@"message" by:@"name"]];
+	} else if ([definition isEqualToString:@"signalEventDefinition"]) {
+		[properties addObject:[WKDProperty labelled:@"Signal" reference:@"signalRef" to:@"signal" by:@"name"]];
+	} else if ([definition isEqualToString:@"errorEventDefinition"]) {
+		[properties addObject:[WKDProperty labelled:@"Error code" reference:@"errorRef" to:@"error" by:@"errorCode"]];
+		if (![type isEqualToString:@"endEvent"]) {
+			[properties addObject:[WKDProperty labelled:@"Code variable" key:@"errorCodeVariable"]];
 		}
-	};
-	WKDMakeEntry make = ^NSXMLElement *(NSXMLElement *element, NSXMLDocument *document) {
-		NSXMLElement *extensions = WKDEnsureChild(document, element, WKDBpmnNamespace, @"extensionElements");
-		NSXMLElement *holder = WKDEnsureChild(document, extensions, WKDCamundaNamespace, @"inputOutput");
-		NSXMLElement *entry = WKDNewElement(document, WKDCamundaNamespace, local);
-		/* Inputs before outputs, as the schema has them. */
-		NSXMLElement *firstOutput = inputs ? WKDChild(holder, WKDCamundaNamespace, @"outputParameter") : nil;
-		if (firstOutput != nil) {
-			[holder insertChild:entry atIndex:[firstOutput index]];
-		} else {
-			[holder addChild:entry];
-		}
-		return entry;
-	};
-	WKDProperty *table = WKDTable(inputs ? @"Inputs" : @"Outputs",
-		@[ WKDTextColumn(@"Variable", 1), WKDValueColumn(@"Value", 1.6) ], @[ @"", @"" ], entries, read, write, make,
-		^(NSXMLElement *element) {
-			WKDTidyExtensions(element, @"inputOutput");
-		});
+	} else if ([definition isEqualToString:@"escalationEventDefinition"]) {
+		[properties addObject:[WKDProperty labelled:@"Escalation code" reference:@"escalationRef" to:@"escalation" by:@"escalationCode"]];
+	} else if ([definition isEqualToString:@"conditionalEventDefinition"]) {
+		[properties addObject:[[WKDProperty labelled:@"Condition" key:@"eventCondition"] holdingExpressionAt:WFExpressionPlaceExpression]];
+		[properties addObject:[WKDProperty labelled:@"Variable" key:@"variableName"]];
+		[properties addObject:[WKDProperty labelled:@"Variable events" key:@"variableEvents"]];
+	} else if ([definition isEqualToString:@"linkEventDefinition"]) {
+		[properties addObject:[WKDProperty labelled:@"Link" key:@"linkName"]];
+	} else if ([definition isEqualToString:@"compensateEventDefinition"]
+	           && ([type isEqualToString:@"intermediateThrowEvent"] || [type isEqualToString:@"endEvent"])) {
+		/* What a compensation throw compensates, and whether it waits. */
+		WKDProperty *activity = [WKDProperty labelled:@"Activity" key:@"compensatedActivity"];
+		activity.placeholder = @"Every completed activity";
+		[properties addObject:activity];
+		[properties addObject:[WKDProperty checkLabelled:@"Wait for completion" key:@"waitForCompletion"]];
+	}
+	if ([type isEqualToString:@"boundaryEvent"]) {
+		[properties addObject:[WKDProperty checkLabelled:@"Interrupting" key:@"interrupting"]];
+	}
+	return properties;
+}
+
++ (NSArray *)processSections
+{
+	WKDProperty *groups = [WKDProperty labelled:@"Starter groups" key:@"candidateStarterGroups"];
+	groups.placeholder = @"Anyone may start it";
+	return @[ [WKDSection sectionTitled:@"Process" properties:@[ [self identifier], [WKDProperty labelled:@"Name" key:@"name"],
+	                                        [WKDProperty checkLabelled:@"Executable" key:@"isExecutable"],
+	                                        [WKDProperty labelled:@"Version tag" key:@"versionTag"],
+	                                        [self documentation] ]],
+	          [WKDSection sectionTitled:@"Starting" properties:@[ groups, [WKDProperty labelled:@"Starter users" key:@"candidateStarterUsers"] ]],
+	          [WKDSection sectionTitled:@"Running" properties:@[ [WKDProperty labelled:@"History days" key:@"historyTimeToLive"],
+	                                        [WKDProperty labelled:@"Task priority" key:@"taskPriority"] ]] ];
+}
+
++ (WKDProperty *)parametersAsInputs:(BOOL)inputs
+{
+	WKDProperty *table = [WKDProperty tableLabelled:inputs ? @"Inputs" : @"Outputs"
+	                                            key:inputs ? @"inputParameters" : @"outputParameters"
+	                                     entryClass:[WKDParameter class]
+	                                        columns:@[ [WKDColumn textColumn:@"Variable" share:1], [WKDColumn valueColumn:@"Value" share:1.6] ]
+	                                       blankRow:@[ @"", @"" ]];
 	table.placeholder = inputs ? @"Local variables, set as the activity is entered"
 		: @"Variables set where the activity is, as it completes";
 	return table;
@@ -872,458 +669,221 @@ WKDParameters(BOOL inputs)
 
 /* camunda:field, on a delegate or a listener: a name, and text or an
  * expression. */
-static WKDProperty *
-WKDFields(BOOL inExtensions)
++ (WKDProperty *)fields
 {
-	WKDEntries entries = ^NSArray *(NSXMLElement *container) {
-		NSXMLElement *holder = inExtensions ? WKDExtensions(container) : container;
-		return holder != nil ? WKDChildren(holder, WKDCamundaNamespace, @"field") : @[];
-	};
-	WKDReadRow read = ^NSArray *(NSXMLElement *field, NSXMLDocument *document) {
-		NSString *expression = WKDAttribute(field, @"expression")
-			?: WKDChildText(field, WKDCamundaNamespace, @"expression");
-		NSString *text = WKDAttribute(field, @"stringValue") ?: WKDChildText(field, WKDCamundaNamespace, @"string");
-		return @[ WKDAttribute(field, @"name") ?: @"", expression != nil ? @"expression" : @"string",
-		          expression ?: text ?: @"" ];
-	};
-	WKDWriteRow write = ^(NSXMLElement *field, NSArray *values, NSXMLDocument *document) {
-		WKDSetAttribute(field, @"name", [values[0] length] > 0 ? values[0] : nil);
-		WKDSetAttribute(field, @"stringValue", nil);
-		WKDSetAttribute(field, @"expression", nil);
-		for (NSXMLElement *child in WKDChildren(field, WKDCamundaNamespace, nil)) {
-			[child detach];
-		}
-		WKDSetAttribute(field, [values[1] isEqualToString:@"expression"] ? @"expression" : @"stringValue", values[2]);
-	};
-	WKDMakeEntry make = ^NSXMLElement *(NSXMLElement *container, NSXMLDocument *document) {
-		NSXMLElement *holder = inExtensions
-			? WKDEnsureChild(document, container, WKDBpmnNamespace, @"extensionElements") : container;
-		return WKDAppendCamunda(document, holder, @"field");
-	};
-	WKDProperty *table = WKDTable(@"Fields",
-		@[ WKDTextColumn(@"Field", 1), WKDChoiceColumn(@"As", @[ @"string", @"expression" ], @[ @"Text", @"Expression" ], 0.9),
-		   WKDValueColumn(@"Value", 1.4) ], @[ @"", @"string", @"" ], entries, read, write, make,
-		inExtensions ? ^(NSXMLElement *element) { WKDTidyExtensions(element, nil); } : nil);
+	WKDProperty *table = [WKDProperty tableLabelled:@"Fields" key:@"fields" entryClass:[WKDField class]
+	                                        columns:@[ [WKDColumn textColumn:@"Field" share:1],
+		[WKDColumn choiceColumn:@"As" values:@[ @"string", @"expression" ] titles:@[ @"Text", @"Expression" ] share:0.9],
+		[WKDColumn valueColumn:@"Value" share:1.4] ] blankRow:@[ @"", @"string", @"" ]];
 	table.placeholder = @"Set on the delegate by key-value coding";
 	return table;
 }
 
 /* camunda:executionListener or camunda:taskListener: when, and the delegate
  * it calls, by class or by name, with its fields. */
-static WKDProperty *
-WKDListeners(BOOL task, NSArray *events)
++ (WKDProperty *)listenersOfTask:(BOOL)task events:(NSArray *)events
 {
-	NSString *local = task ? @"taskListener" : @"executionListener";
-	WKDEntries entries = ^NSArray *(NSXMLElement *element) {
-		NSXMLElement *extensions = WKDExtensions(element);
-		return extensions != nil ? WKDChildren(extensions, WKDCamundaNamespace, local) : @[];
-	};
-	WKDReadRow read = ^NSArray *(NSXMLElement *listener, NSXMLDocument *document) {
-		NSString *expression = WKDAttribute(listener, @"delegateExpression");
-		return @[ WKDAttribute(listener, @"event") ?: [events firstObject],
-		          expression != nil ? @"delegateExpression" : @"class",
-		          expression ?: WKDAttribute(listener, @"class") ?: @"" ];
-	};
-	WKDWriteRow write = ^(NSXMLElement *listener, NSArray *values, NSXMLDocument *document) {
-		WKDSetAttribute(listener, @"event", values[0]);
-		WKDSetAttribute(listener, @"class", nil);
-		WKDSetAttribute(listener, @"delegateExpression", nil);
-		/* Even empty: which it is to be is kept until it is filled in. */
-		WKDSetAttribute(listener, values[1], values[2]);
-	};
-	WKDMakeEntry make = ^NSXMLElement *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDAppendCamunda(document, WKDEnsureChild(document, element, WKDBpmnNamespace, @"extensionElements"), local);
-	};
 	NSDictionary *titles = @{ @"start": @"Start", @"end": @"End", @"take": @"Take", @"create": @"Create",
 	                          @"assignment": @"Assignment", @"complete": @"Complete", @"delete": @"Delete" };
 	NSMutableArray *eventTitles = [NSMutableArray array];
 	for (NSString *event in events) {
 		[eventTitles addObject:[titles objectForKey:event]];
 	}
-	WKDProperty *table = WKDTable(task ? @"Task listeners" : @"Execution listeners",
-		@[ WKDChoiceColumn(@"On", events, eventTitles, 0.9),
-		   WKDChoiceColumn(@"By", @[ @"class", @"delegateExpression" ], @[ @"Class", @"Name" ], 0.8),
-		   WKDValueColumn(@"Delegate", 1.5) ],
-		@[ [events firstObject], @"delegateExpression", @"" ], entries, read, write, make,
-		^(NSXMLElement *element) {
-			WKDTidyExtensions(element, nil);
-		});
-	table.details = @[ WKDFields(NO) ];
+	WKDProperty *table = [WKDProperty tableLabelled:task ? @"Task listeners" : @"Execution listeners"
+	                                            key:task ? @"taskListeners" : @"executionListeners"
+	                                     entryClass:[WKDListener class]
+	                                        columns:@[ [WKDColumn choiceColumn:@"On" values:events titles:eventTitles share:0.9],
+		[WKDColumn choiceColumn:@"By" values:@[ @"class", @"delegateExpression" ] titles:@[ @"Class", @"Name" ] share:0.8],
+		[WKDColumn valueColumn:@"Delegate" share:1.5] ] blankRow:@[ [events firstObject], @"delegateExpression", @"" ]];
+	table.details = @[ [self fields] ];
 	table.placeholder = @"Host code, as a delegate is found: a class, or ${name} registered";
 	return table;
 }
 
-/* A call activity's camunda:in or camunda:out: a variable by name, every
- * variable, or the business key passed on. */
-static WKDProperty *
-WKDCallVariables(BOOL inputs)
+/* A call activity's camunda:in or camunda:out: a variable by name, an
+ * expression's value (sourceExpression), every variable, or the business
+ * key passed on; read from the activity's own variables or all it sees
+ * (local), or set on it or where the variable is. */
++ (WKDProperty *)callVariablesAsInputs:(BOOL)inputs
 {
-	NSString *local = inputs ? @"in" : @"out";
-	NSArray *kinds = inputs ? @[ @"variable", @"all", @"businessKey" ] : @[ @"variable", @"all" ];
-	NSArray *kindTitles = inputs ? @[ @"Variable", @"All", @"Business key" ] : @[ @"Variable", @"All" ];
-	WKDEntries entries = ^NSArray *(NSXMLElement *element) {
-		NSXMLElement *extensions = WKDExtensions(element);
-		return extensions != nil ? WKDChildren(extensions, WKDCamundaNamespace, local) : @[];
-	};
-	WKDReadRow read = ^NSArray *(NSXMLElement *mapping, NSXMLDocument *document) {
-		if (WKDAttribute(mapping, @"businessKey") != nil) {
-			return @[ @"businessKey", @"", @"" ];
-		}
-		if ([WKDAttribute(mapping, @"variables") isEqualToString:@"all"]) {
-			return @[ @"all", @"", @"" ];
-		}
-		return @[ @"variable", WKDAttribute(mapping, @"source") ?: @"", WKDAttribute(mapping, @"target") ?: @"" ];
-	};
-	WKDWriteRow write = ^(NSXMLElement *mapping, NSArray *values, NSXMLDocument *document) {
-		for (NSString *attribute in @[ @"source", @"target", @"variables", @"businessKey", @"sourceExpression", @"local" ]) {
-			WKDSetAttribute(mapping, attribute, nil);
-		}
-		if ([values[0] isEqualToString:@"businessKey"]) {
-			WKDSetAttribute(mapping, @"businessKey", @"#{execution.processBusinessKey}");
-		} else if ([values[0] isEqualToString:@"all"]) {
-			WKDSetAttribute(mapping, @"variables", @"all");
-		} else {
-			WKDSetAttribute(mapping, @"source", [values[1] length] > 0 ? values[1] : nil);
-			WKDSetAttribute(mapping, @"target", [values[2] length] > 0 ? values[2] : nil);
-		}
-	};
-	WKDMakeEntry make = ^NSXMLElement *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDAppendCamunda(document, WKDEnsureChild(document, element, WKDBpmnNamespace, @"extensionElements"), local);
-	};
-	WKDProperty *table = WKDTable(inputs ? @"Passed in" : @"Passed back",
-		@[ WKDChoiceColumn(@"What", kinds, kindTitles, 1.35), WKDTextColumn(@"From", 1), WKDTextColumn(@"To", 1) ],
-		@[ @"variable", @"", @"" ], entries, read, write, make,
-		^(NSXMLElement *element) {
-			WKDTidyExtensions(element, nil);
-		});
+	NSArray *kinds = inputs ? @[ @"variable", @"expression", @"all", @"businessKey" ]
+		: @[ @"variable", @"expression", @"all" ];
+	NSArray *kindTitles = inputs ? @[ @"Variable", @"Expression", @"All", @"Business key" ]
+		: @[ @"Variable", @"Expression", @"All" ];
+	WKDProperty *table = [WKDProperty tableLabelled:inputs ? @"Passed in" : @"Passed back"
+	                                            key:inputs ? @"inVariables" : @"outVariables"
+	                                     entryClass:[WKDCallVariable class]
+	                                        columns:@[ [WKDColumn choiceColumn:@"What" values:kinds titles:kindTitles share:1.35],
+		[WKDColumn textColumn:@"From" share:1], [WKDColumn textColumn:@"To" share:1],
+		[WKDColumn choiceColumn:inputs ? @"Reads" : @"Sets" values:@[ @"", @"local" ]
+		                 titles:inputs ? @[ @"All it sees", @"Its own" ] : @[ @"Where it is", @"Its own" ] share:1.1] ]
+	                                       blankRow:@[ @"variable", @"", @"", @"" ]];
 	table.placeholder = inputs ? @"Variables of this instance the called one starts with"
 		: @"Variables of the called instance this one takes back";
 	return table;
 }
 
-#pragma mark Forms
-
-static NSXMLElement *
-WKDFormData(NSXMLElement *element)
-{
-	return WKDChild(WKDExtensions(element), WKDCamundaNamespace, @"formData");
-}
-
-/* The constraint of that name in the field's validation, or nil. */
-static NSXMLElement *
-WKDConstraint(NSXMLElement *field, NSString *name)
-{
-	for (NSXMLElement *constraint in WKDChildren(WKDChild(field, WKDCamundaNamespace, @"validation"),
-	                                             WKDCamundaNamespace, @"constraint")) {
-		if ([WKDAttribute(constraint, @"name") isEqualToString:name]) {
-			return constraint;
-		}
-	}
-	return nil;
-}
-
-static void
-WKDTidyField(NSXMLElement *field)
-{
-	for (NSString *local in @[ @"validation", @"properties" ]) {
-		NSXMLElement *holder = WKDChild(field, WKDCamundaNamespace, local);
-		if (holder != nil && !WKDHoldsElements(holder)) {
-			[holder detach];
-		}
-	}
-}
-
-/* A constraint with no configuration -- required, readonly -- there or not. */
-static void
-WKDSetFlagConstraint(NSXMLDocument *document, NSXMLElement *field, NSString *name, BOOL on)
-{
-	NSXMLElement *constraint = WKDConstraint(field, name);
-	if (on && constraint == nil) {
-		NSXMLElement *validation = WKDEnsureChild(document, field, WKDCamundaNamespace, @"validation");
-		WKDSetAttribute(WKDAppendCamunda(document, validation, @"constraint"), @"name", name);
-	} else if (!on) {
-		[constraint detach];
-	}
-}
-
 /* A form field's constraints other than required and readonly, which are
  * its own columns: a name and its configuration. */
-static WKDProperty *
-WKDFieldConstraints(void)
++ (WKDProperty *)fieldConstraints
 {
-	NSSet *flags = [NSSet setWithObjects:@"required", @"readonly", nil];
-	WKDEntries entries = ^NSArray *(NSXMLElement *field) {
-		NSMutableArray *found = [NSMutableArray array];
-		for (NSXMLElement *constraint in WKDChildren(WKDChild(field, WKDCamundaNamespace, @"validation"),
-		                                             WKDCamundaNamespace, @"constraint")) {
-			if (![flags containsObject:WKDAttribute(constraint, @"name") ?: @""]) {
-				[found addObject:constraint];
-			}
-		}
-		return found;
-	};
 	NSArray *names = @[ @"minlength", @"maxlength", @"min", @"max" ];
-	WKDProperty *table = WKDTable(@"Constraints",
-		@[ WKDChoiceColumn(@"Constraint", names, @[ @"Shortest", @"Longest", @"Least", @"Most" ], 1),
-		   WKDTextColumn(@"Value", 1) ],
-		@[ @"minlength", @"" ], entries,
-		^NSArray *(NSXMLElement *constraint, NSXMLDocument *document) {
-			return @[ WKDAttribute(constraint, @"name") ?: @"", WKDAttribute(constraint, @"config") ?: @"" ];
-		},
-		^(NSXMLElement *constraint, NSArray *values, NSXMLDocument *document) {
-			WKDSetAttribute(constraint, @"name", values[0]);
-			WKDSetAttribute(constraint, @"config", [values[1] length] > 0 ? values[1] : nil);
-		},
-		^NSXMLElement *(NSXMLElement *field, NSXMLDocument *document) {
-			return WKDAppendCamunda(document, WKDEnsureChild(document, field, WKDCamundaNamespace, @"validation"),
-			                        @"constraint");
-		},
-		^(NSXMLElement *field) {
-			WKDTidyField(field);
-		});
+	WKDProperty *table = [WKDProperty tableLabelled:@"Constraints" key:@"constraints" entryClass:[WKDFieldConstraint class]
+	                                        columns:@[ [WKDColumn choiceColumn:@"Constraint" values:names
+		titles:@[ @"Shortest", @"Longest", @"Least", @"Most" ] share:1], [WKDColumn textColumn:@"Value" share:1] ]
+	                                       blankRow:@[ @"minlength", @"" ]];
 	table.placeholder = @"A text's length, a number's or a date's bounds";
 	return table;
 }
 
 /* An enum field's values: an id, what is stored, and its name, what is shown. */
-static WKDProperty *
-WKDFieldValues(void)
++ (WKDProperty *)fieldValues
 {
-	WKDProperty *table = WKDTable(@"Values",
-		@[ WKDTextColumn(@"Id", 1), WKDTextColumn(@"Name", 1.4) ], @[ @"", @"" ],
-		^NSArray *(NSXMLElement *field) {
-			return WKDChildren(field, WKDCamundaNamespace, @"value");
-		},
-		^NSArray *(NSXMLElement *value, NSXMLDocument *document) {
-			return @[ WKDAttribute(value, @"id") ?: @"", WKDAttribute(value, @"name") ?: @"" ];
-		},
-		^(NSXMLElement *value, NSArray *values, NSXMLDocument *document) {
-			WKDSetAttribute(value, @"id", values[0]);
-			WKDSetAttribute(value, @"name", [values[1] length] > 0 ? values[1] : nil);
-		},
-		^NSXMLElement *(NSXMLElement *field, NSXMLDocument *document) {
-			/* Values before validation and properties, as Modeler writes them. */
-			NSXMLElement *value = WKDNewElement(document, WKDCamundaNamespace, @"value");
-			NSXMLElement *after = WKDChild(field, WKDCamundaNamespace, @"validation")
-				?: WKDChild(field, WKDCamundaNamespace, @"properties");
-			NSArray *existing = WKDChildren(field, WKDCamundaNamespace, @"value");
-			if ([existing count] > 0) {
-				[field insertChild:value atIndex:[[existing lastObject] index] + 1];
-			} else if (after != nil) {
-				[field insertChild:value atIndex:[after index]];
-			} else {
-				[field addChild:value];
-			}
-			return value;
-		}, nil);
+	WKDProperty *table = [WKDProperty tableLabelled:@"Values" key:@"values" entryClass:[WKDFieldValue class]
+	                                        columns:@[ [WKDColumn textColumn:@"Id" share:1], [WKDColumn textColumn:@"Name" share:1.4] ]
+	                                       blankRow:@[ @"", @"" ]];
 	table.placeholder = @"An enum field's choices";
 	return table;
 }
 
 /* A field's camunda:properties: what the form's renderer is told. */
-static WKDProperty *
-WKDFieldProperties(void)
++ (WKDProperty *)fieldProperties
 {
-	WKDProperty *table = WKDTable(@"Properties",
-		@[ WKDTextColumn(@"Property", 1), WKDTextColumn(@"Value", 1.4) ], @[ @"", @"" ],
-		^NSArray *(NSXMLElement *field) {
-			return WKDChildren(WKDChild(field, WKDCamundaNamespace, @"properties"), WKDCamundaNamespace, @"property");
-		},
-		^NSArray *(NSXMLElement *property, NSXMLDocument *document) {
-			return @[ WKDAttribute(property, @"id") ?: @"", WKDAttribute(property, @"value") ?: @"" ];
-		},
-		^(NSXMLElement *property, NSArray *values, NSXMLDocument *document) {
-			WKDSetAttribute(property, @"id", values[0]);
-			WKDSetAttribute(property, @"value", values[1]);
-		},
-		^NSXMLElement *(NSXMLElement *field, NSXMLDocument *document) {
-			return WKDAppendCamunda(document, WKDEnsureChild(document, field, WKDCamundaNamespace, @"properties"),
-			                        @"property");
-		},
-		^(NSXMLElement *field) {
-			WKDTidyField(field);
-		});
+	WKDProperty *table = [WKDProperty tableLabelled:@"Properties" key:@"properties" entryClass:[WKDFieldProperty class]
+	                                        columns:@[ [WKDColumn textColumn:@"Property" share:1], [WKDColumn textColumn:@"Value" share:1.4] ]
+	                                       blankRow:@[ @"", @"" ]];
 	table.placeholder = @"Hints for the form, by name";
 	return table;
 }
 
 /* camunda:formData's fields: the form the engine makes, a control each. */
-static WKDProperty *
-WKDFormFields(void)
++ (WKDProperty *)formFields
 {
 	NSArray *types = @[ @"string", @"long", @"boolean", @"date", @"enum" ];
 	/* Short titles: the columns are narrow. */
-	WKDColumn *required = WKDTextColumn(@"Req.", 0.55);
+	WKDColumn *required = [WKDColumn textColumn:@"Req." share:0.55];
 	required.kind = WKDPropertyCheck;
-	WKDColumn *readonly = WKDTextColumn(@"R/O", 0.55);
+	WKDColumn *readonly = [WKDColumn textColumn:@"R/O" share:0.55];
 	readonly.kind = WKDPropertyCheck;
-	WKDColumn *defaultValue = WKDValueColumn(@"Default", 1);
-	WKDProperty *table = WKDTable(@"Fields",
-		@[ WKDTextColumn(@"Field", 1), WKDTextColumn(@"Label", 1.1),
-		   WKDChoiceColumn(@"Type", types, @[ @"Text", @"Number", @"Yes/No", @"Date", @"Choice" ], 0.95),
-		   defaultValue, required, readonly ],
-		@[ @"", @"", @"string", @"", @"false", @"false" ],
-		^NSArray *(NSXMLElement *element) {
-			return WKDChildren(WKDFormData(element), WKDCamundaNamespace, @"formField");
-		},
-		^NSArray *(NSXMLElement *field, NSXMLDocument *document) {
-			return @[ WKDAttribute(field, @"id") ?: @"", WKDAttribute(field, @"label") ?: @"",
-			          WKDAttribute(field, @"type") ?: @"string", WKDAttribute(field, @"defaultValue") ?: @"",
-			          WKDConstraint(field, @"required") != nil ? @"true" : @"false",
-			          WKDConstraint(field, @"readonly") != nil ? @"true" : @"false" ];
-		},
-		^(NSXMLElement *field, NSArray *values, NSXMLDocument *document) {
-			WKDSetAttribute(field, @"id", values[0]);
-			WKDSetAttribute(field, @"label", [values[1] length] > 0 ? values[1] : nil);
-			WKDSetAttribute(field, @"type", values[2]);
-			WKDSetAttribute(field, @"defaultValue", [values[3] length] > 0 ? values[3] : nil);
-			WKDSetFlagConstraint(document, field, @"required", [values[4] isEqualToString:@"true"]);
-			WKDSetFlagConstraint(document, field, @"readonly", [values[5] isEqualToString:@"true"]);
-			WKDTidyField(field);
-		},
-		^NSXMLElement *(NSXMLElement *element, NSXMLDocument *document) {
-			NSXMLElement *extensions = WKDEnsureChild(document, element, WKDBpmnNamespace, @"extensionElements");
-			return WKDAppendCamunda(document, WKDEnsureChild(document, extensions, WKDCamundaNamespace, @"formData"),
-			                        @"formField");
-		},
-		^(NSXMLElement *element) {
-			NSXMLElement *data = WKDFormData(element);
-			if (data != nil && !WKDHoldsElements(data) && WKDAttribute(data, @"businessKey") == nil) {
-				[data detach];
-			}
-			WKDTidyExtensions(element, nil);
-		});
-	table.details = @[ WKDFieldConstraints(), WKDFieldValues(), WKDFieldProperties() ];
+	WKDColumn *defaultValue = [WKDColumn valueColumn:@"Default" share:1];
+	WKDProperty *table = [WKDProperty tableLabelled:@"Fields" key:@"formFields" entryClass:[WKDFormField class]
+	                                        columns:@[ [WKDColumn textColumn:@"Field" share:1], [WKDColumn textColumn:@"Label" share:1.1],
+		[WKDColumn choiceColumn:@"Type" values:types titles:@[ @"Text", @"Number", @"Yes/No", @"Date", @"Choice" ] share:0.95],
+		defaultValue, required, readonly ] blankRow:@[ @"", @"", @"string", @"", @"false", @"false" ]];
+	table.details = @[ [self fieldConstraints], [self fieldValues], [self fieldProperties] ];
 	table.placeholder = @"The engine makes the form: a control each, the field's variable bound";
 	return table;
 }
 
 /* A start form's field whose value is the new instance's business key. */
-static WKDProperty *
-WKDBusinessKeyField(void)
++ (WKDProperty *)businessKeyField
 {
-	WKDProperty *property = WKDMake(@"Business key", WKDPropertyText, ^NSString *(NSXMLElement *element, NSXMLDocument *document) {
-		return WKDAttribute(WKDFormData(element), @"businessKey");
-	}, WKDEditing(@"Business key", ^(NSXMLElement *element, NSXMLDocument *document, NSString *value, WKDEditor *editor) {
-		if ([value length] > 0) {
-			NSXMLElement *extensions = WKDEnsureChild(document, element, WKDBpmnNamespace, @"extensionElements");
-			WKDSetAttribute(WKDEnsureChild(document, extensions, WKDCamundaNamespace, @"formData"), @"businessKey", value);
-		} else {
-			NSXMLElement *data = WKDFormData(element);
-			WKDSetAttribute(data, @"businessKey", nil);
-			if (data != nil && !WKDHoldsElements(data)) {
-				[data detach];
-			}
-			WKDTidyExtensions(element, nil);
-		}
-	}));
+	WKDProperty *property = [WKDProperty labelled:@"Business key" key:@"businessKeyField"];
 	property.placeholder = @"The field that names the instance";
 	return property;
 }
 
 /* The object-role models and flows the process imports (ORMKit's), a row
- * each by its place beside the process: bpmn:imports of its definitions,
- * first among them, as BPMN has them, typed by the file's kind. */
-static WKDProperty *
-WKDImports(void)
+ * each by its place beside the process. */
++ (WKDProperty *)imports
 {
-	WKDColumn *location = WKDTextColumn(@"File beside the process", 1);
+	WKDColumn *location = [WKDColumn textColumn:@"File beside the process" share:1];
 	location.placeholder = @"Logbook.orm, Records.flow";
-	NSArray *types = @[ WFModelFormsORMImportType, WFModelFormsFlowImportType ];
-	return WKDTable(@"Imported models and flows", @[ location ], @[ @"" ], ^NSArray<NSXMLElement *> *(NSXMLElement *process) {
-		NSMutableArray *imports = [NSMutableArray array];
-		for (NSXMLElement *each in WKDChildren((NSXMLElement *)[process parent], WKDBpmnNamespace, @"import")) {
-			if ([types containsObject:WKDAttribute(each, @"importType") ?: @""]) {
-				[imports addObject:each];
-			}
-		}
-		return imports;
-	}, ^NSArray<NSString *> *(NSXMLElement *entry, NSXMLDocument *document) {
-		return @[ WKDAttribute(entry, @"location") ?: @"" ];
-	}, ^(NSXMLElement *entry, NSArray<NSString *> *values, NSXMLDocument *document) {
-		NSString *place = [values firstObject] ?: @"";
-		WKDSetAttribute(entry, @"location", [place length] > 0 ? place : nil);
-		WKDSetAttribute(entry, @"importType", [[place pathExtension] isEqualToString:@"flow"] ? WFModelFormsFlowImportType
-		                                                                                    : WFModelFormsORMImportType);
-		WKDSetAttribute(entry, @"namespace", [place length] > 0 ? [place stringByDeletingPathExtension] : nil);
-	}, ^NSXMLElement *(NSXMLElement *process, NSXMLDocument *document) {
-		NSXMLElement *definitions = (NSXMLElement *)[process parent];
-		NSXMLElement *entry = WKDNewElement(document, WKDBpmnNamespace, @"import");
-		/* Imports come first in definitions. */
-		NSUInteger at = 0;
-		for (NSXMLNode *child in [definitions children]) {
-			if ([child kind] == NSXMLElementKind && ![[child localName] isEqualToString:@"import"]) {
-				break;
-			}
-			at++;
-		}
-		[definitions insertChild:entry atIndex:at];
-		return entry;
-	}, nil);
+	return [WKDProperty tableLabelled:@"Imported models and flows" key:@"imports" entryClass:[WKDImport class]
+	                          columns:@[ location ] blankRow:@[ @"" ]];
 }
 
-NSArray<WKDSection *> *
-WKDSectionsFor(WKDEditor *editor, NSString *elementId)
++ (NSArray<WKDSection *> *)sectionsIn:(WKDEditor *)editor of:(NSString *)elementId
 {
-	NSXMLElement *element = [editor elementWithId:elementId];
-	if (element == nil) {
+	WKDModelElement *element = [editor settingsHolder:elementId];
+	NSString *type = WKDTypeOf(element);
+	if (type == nil) {
 		return @[];
 	}
-	NSString *type = [element localName];
+	WKDNode *node = [element isKindOfClass:[WKDNode class]] ? (WKDNode *)element : nil;
 	if ([type isEqualToString:@"process"]) {
-		return [[WKDProcessSections() arrayByAddingObject:WKDMakeSection(@"Models", @[ WKDImports() ])] arrayByAddingObject:
-			WKDMakeSection(@"Listeners", @[ WKDListeners(NO, @[ @"start", @"end" ]) ])];
+		return [[[self processSections] arrayByAddingObject:[WKDSection sectionTitled:@"Models" properties:@[ [self imports] ]]] arrayByAddingObject:
+			[WKDSection sectionTitled:@"Listeners" properties:@[ [self listenersOfTask:NO events:@[ @"start", @"end" ]] ]]];
 	}
-	NSMutableArray *sections = [NSMutableArray arrayWithObject:WKDMakeSection(@"General", @[
-		WKDIdProperty(), WKDNameProperty(type), WKDDocumentation() ])];
+	NSMutableArray *sections = [NSMutableArray arrayWithObject:[WKDSection sectionTitled:@"General" properties:@[
+		[self identifier], [self nameOf:type], [self documentation] ]]];
 	if ([type isEqualToString:@"sequenceFlow"]) {
-		[sections addObjectsFromArray:WKDFlowSections()];
-		[sections addObject:WKDMakeSection(@"Listeners", @[ WKDListeners(NO, @[ @"take" ]) ])];
+		[sections addObjectsFromArray:[self flowSections]];
+		[sections addObject:[WKDSection sectionTitled:@"Listeners" properties:@[ [self listenersOfTask:NO events:@[ @"take" ]] ]]];
 		return sections;
 	}
-	BOOL flowNode = NO;
-	WKDShapeKind kind = WKDKindOfType(type, &flowNode);
+	if ([type isEqualToString:@"messageFlow"]) {
+		/* The message it carries, which its target waits for by name. */
+		[sections addObject:[WKDSection sectionTitled:@"Message" properties:@[
+			[WKDProperty labelled:@"Message" reference:@"messageRef" to:@"message" by:@"name"] ]]];
+		return sections;
+	}
+	WKDElementType *elementType = [WKDElementType named:type];
+	WKDShapeKind kind = elementType.kind;
 	if ([type isEqualToString:@"userTask"]) {
-		[sections addObject:WKDMakeSection(@"Assignment", WKDUserTaskProperties())];
-		[sections addObject:WKDMakeSection(@"Form", [[@[ WKDModelForm(editor) ] arrayByAddingObjectsFromArray:WKDFormProperties()]
-			arrayByAddingObject:WKDFormFields()])];
+		[sections addObject:[WKDSection sectionTitled:@"Assignment" properties:[self userTask]]];
+		[sections addObject:[WKDSection sectionTitled:@"Form" properties:[[@[ [self modelFormIn:editor] ] arrayByAddingObjectsFromArray:[self form]]
+			arrayByAddingObject:[self formFields]]]];
 	} else if ([type isEqualToString:@"serviceTask"] || [type isEqualToString:@"sendTask"]) {
-		[sections addObject:WKDMakeSection(@"Implementation",
-			[WKDImplementationProperties() arrayByAddingObject:WKDFields(YES)])];
+		/* A send task sends its message as it completes: at once without
+		 * an implementation. */
+		if ([type isEqualToString:@"sendTask"]) {
+			[sections addObject:[WKDSection sectionTitled:@"Message" properties:@[
+				[WKDProperty labelled:@"Message" reference:@"messageRef" to:@"message" by:@"name"] ]]];
+		}
+		[sections addObject:[WKDSection sectionTitled:@"Implementation" properties:[[self implementation] arrayByAddingObject:[self fields]]]];
 	} else if ([type isEqualToString:@"businessRuleTask"]) {
-		[sections addObject:WKDMakeSection(@"Decision", WKDBusinessRuleProperties())];
+		[sections addObject:[WKDSection sectionTitled:@"Decision" properties:[self businessRule]]];
 	} else if ([type isEqualToString:@"scriptTask"]) {
-		[sections addObject:WKDMakeSection(@"Script", @[ WKDScriptAction() ])];
+		[sections addObject:[WKDSection sectionTitled:@"Script" properties:@[ [self scriptAction] ]]];
 	} else if ([type isEqualToString:@"callActivity"]) {
-		[sections addObject:WKDMakeSection(@"Called Process", [WKDCallActivityProperties() arrayByAddingObjectsFromArray:
-			@[ WKDCallVariables(YES), WKDCallVariables(NO) ]])];
+		[sections addObject:[WKDSection sectionTitled:@"Called Process" properties:[[self callActivity] arrayByAddingObjectsFromArray:
+			@[ [self callVariablesAsInputs:YES], [self callVariablesAsInputs:NO] ]]]];
 	} else if ([type isEqualToString:@"receiveTask"]) {
-		[sections addObject:WKDMakeSection(@"Message", @[ WKDReference(@"Message", nil, @"messageRef", @"message",
-		                                                                @"name") ])];
-	} else if (WKDIsContainerType(type)) {
-		[sections addObject:WKDMakeSection(@"Subprocess", @[ WKDFlag(@"Event subprocess", nil, @"triggeredByEvent", NO) ])];
+		[sections addObject:[WKDSection sectionTitled:@"Message" properties:@[ [WKDProperty labelled:@"Message" reference:@"messageRef" to:@"message" by:@"name"],
+		                                                  [WKDProperty checkLabelled:@"Starts the process" key:@"instantiate"] ]]];
+	} else if ([type isEqualToString:@"complexGateway"]) {
+		[sections addObject:[WKDSection sectionTitled:@"Activation" properties:@[ [self activationCondition] ]]];
+	} else if ([type isEqualToString:@"adHocSubProcess"]) {
+		[sections addObject:[WKDSection sectionTitled:@"Ad-hoc" properties:[self adHoc]]];
+	} else if (elementType.isContainer) {
+		[sections addObject:[WKDSection sectionTitled:@"Subprocess" properties:@[ [WKDProperty checkLabelled:@"Event subprocess" key:@"eventSubProcess"] ]]];
 	}
 	if (kind == WKDShapeEvent) {
-		NSArray *event = WKDEventProperties(element);
+		NSArray *event = [self eventOf:node];
 		if ([event count] > 0) {
-			[sections addObject:WKDMakeSection(@"Event", event)];
+			[sections addObject:[WKDSection sectionTitled:@"Event" properties:event]];
 		}
-		if ([type isEqualToString:@"startEvent"] && WKDDefinitionOf(element) == nil) {
-			[sections addObject:WKDMakeSection(@"Form", [WKDFormProperties() arrayByAddingObjectsFromArray:
-				@[ WKDBusinessKeyField(), WKDFormFields() ]])];
+		if ([type isEqualToString:@"startEvent"] && node.eventDefinition == nil) {
+			[sections addObject:[WKDSection sectionTitled:@"Form" properties:[[self form] arrayByAddingObjectsFromArray:
+				@[ [self businessKeyField], [self formFields] ]]]];
+		}
+	}
+	if (kind == WKDShapeEvent) {
+		/* An event's data: a catch event's outputs, from what fired it;
+		 * a message or signal throw's inputs, what it carries. */
+		NSString *definition = node.eventDefinition;
+		BOOL fired = [@[ @"messageEventDefinition", @"signalEventDefinition" ] containsObject:definition ?: @""];
+		BOOL catching = [@[ @"startEvent", @"intermediateCatchEvent", @"boundaryEvent" ] containsObject:type]
+			&& (fired || [@[ @"timerEventDefinition", @"conditionalEventDefinition" ] containsObject:definition ?: @""]);
+		BOOL throwing = [@[ @"intermediateThrowEvent", @"endEvent" ] containsObject:type] && fired;
+		if (catching || throwing) {
+			[sections addObject:[WKDSection sectionTitled:@"Input/Output" properties:@[ [self parametersAsInputs:throwing] ]]];
 		}
 	}
 	if (kind == WKDShapeActivity) {
-		[sections addObject:WKDMakeSection(@"Input/Output", @[ WKDParameters(YES), WKDParameters(NO) ])];
-		[sections addObject:WKDMakeSection(@"Multi-instance", WKDLoopProperties())];
+		[sections addObject:[WKDSection sectionTitled:@"Input/Output" properties:@[ [self parametersAsInputs:YES], [self parametersAsInputs:NO] ]]];
+		[sections addObject:[WKDSection sectionTitled:@"Loop" properties:[self loopOf:(WKDNode *)[editor settingsHolder:elementId]]]];
 	}
-	if (flowNode && kind != WKDShapeArtifact) {
-		NSMutableArray *listeners = [NSMutableArray arrayWithObject:WKDListeners(NO, @[ @"start", @"end" ])];
+	if (elementType.isNode && kind != WKDShapeArtifact) {
+		NSMutableArray *listeners = [NSMutableArray arrayWithObject:[self listenersOfTask:NO events:@[ @"start", @"end" ]]];
 		if ([type isEqualToString:@"userTask"]) {
-			[listeners addObject:WKDListeners(YES, @[ @"create", @"assignment", @"complete", @"delete" ])];
+			[listeners addObject:[self listenersOfTask:YES events:@[ @"create", @"assignment", @"complete", @"delete" ]]];
 		}
-		[sections addObject:WKDMakeSection(@"Listeners", listeners)];
-		[sections addObject:WKDMakeSection(@"Continuation", WKDAsyncProperties(kind == WKDShapeActivity))];
+		[sections addObject:[WKDSection sectionTitled:@"Listeners" properties:listeners]];
+		[sections addObject:[WKDSection sectionTitled:@"Continuation" properties:[self asyncOfActivity:kind == WKDShapeActivity]]];
 	}
 	return sections;
 }
+
+@end

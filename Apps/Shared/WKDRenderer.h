@@ -17,6 +17,8 @@
 @property (nonatomic) BOOL eventSubProcess;
 @property (nonatomic, copy) NSString *loop;
 @property (nonatomic, copy) NSString *name;
+/* A data object reference's state, shown under its name in brackets. */
+@property (nonatomic, copy) NSString *dataState;
 + (instancetype)lookOfType:(NSString *)type eventDefinition:(NSString *)eventDefinition;
 @end
 
@@ -30,16 +32,25 @@ void WKDDrawFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor colo
 /* A name in a label's rectangle, as BPMN DI gives one: centred across it,
  * from its top, onto more lines than it is tall when the name needs them. */
 void WKDDrawLabel(id<DKSurface> surface, NSString *name, NSRect rect);
+/* A data object's name with its state under it, in brackets, as BPMN
+ * shows one; the name alone without a state. */
+NSString *WKDNameAndState(NSString *name, NSString *state);
 /* An association through the points in the colour: dotted, with an open
  * arrowhead when it is directed. */
 void WKDDrawAssociation(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, BOOL directed);
+/* A message flow through the points in the colour: dashed, from a small
+ * open circle to an open arrowhead; its name, when given, where
+ * WKDFlowLabelRect puts it. */
+void WKDDrawMessageFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, NSString *name);
 /* The outline of a node of the type in the rectangle: a circle for an
  * event, a diamond for a gateway, a rounded box for the rest -- for marks
  * laid over a node in its own shape. */
 DKPath *WKDNodeOutline(NSString *type, NSRect rect);
 /* A pool or a lane: its outline, and its band with its name in it, read
- * from the bottom up as BPMN's notation turns it. */
-void WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal);
+ * from the bottom up as BPMN's notation turns it, on as many lines as the
+ * band holds. A black-box pool has no band: its name is level across its
+ * middle. */
+void WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal, BOOL blackBox);
 /* A selection outline around the rectangle. */
 void WKDDrawSelection(id<DKSurface> surface, NSRect rect);
 /* The distance from the point to the polyline. */

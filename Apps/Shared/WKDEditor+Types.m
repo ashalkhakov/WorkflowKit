@@ -3,52 +3,24 @@
 #import "WKDModelPriv.h"
 #import "WKDJournal.h"
 
-@implementation WKDNodeType
-
-+ (instancetype)type:(NSString *)type eventDefinition:(NSString *)eventDefinition title:(NSString *)title
-{
-	WKDNodeType *nodeType = [[self alloc] init];
-	nodeType->_type = [type copy];
-	nodeType->_eventDefinition = [eventDefinition length] > 0 ? [eventDefinition copy] : nil;
-	nodeType->_title = [title copy];
-	return nodeType;
-}
-
-- (BOOL)isEqual:(id)other
-{
-	if (![other isKindOfClass:[WKDNodeType class]]) {
-		return NO;
-	}
-	WKDNodeType *that = other;
-	return [_type isEqualToString:that.type]
-		&& (_eventDefinition == that.eventDefinition || [_eventDefinition isEqualToString:that.eventDefinition]);
-}
-
-- (NSUInteger)hash
-{
-	return [_type hash] ^ [_eventDefinition hash];
-}
-
-- (NSString *)description
-{
-	return _eventDefinition != nil ? [NSString stringWithFormat:@"%@/%@", _type, _eventDefinition] : _type;
-}
-
-@end
-
-/* A type with each of the definitions given: "" for a none event. */
+/* The node types of the element type with each of the definitions given:
+ * "" for a none event, none for a type without definitions. */
 static NSArray<WKDNodeType *> *
-WKDEvents(NSString *type, NSString *noun, NSArray<NSString *> *definitions)
+WKDEvents(NSString *type, NSArray<NSString *> *definitions)
 {
-	NSDictionary *names = @{ @"": @"", @"messageEventDefinition": @"Message ", @"timerEventDefinition": @"Timer ",
-	                         @"signalEventDefinition": @"Signal ", @"conditionalEventDefinition": @"Conditional ",
-	                         @"errorEventDefinition": @"Error ", @"escalationEventDefinition": @"Escalation ",
-	                         @"compensateEventDefinition": @"Compensation ", @"linkEventDefinition": @"Link ",
-	                         @"terminateEventDefinition": @"Terminate " };
 	NSMutableArray *types = [NSMutableArray array];
 	for (NSString *definition in definitions) {
-		[types addObject:[WKDNodeType type:type eventDefinition:definition
-		                             title:[[names objectForKey:definition] stringByAppendingString:noun]]];
+		[types addObject:[WKDNodeType type:type eventDefinition:definition]];
+	}
+	return types;
+}
+
+static NSArray<WKDNodeType *> *
+WKDTypes(NSArray<NSString *> *names)
+{
+	NSMutableArray *types = [NSMutableArray array];
+	for (NSString *name in names) {
+		[types addObject:[WKDNodeType type:name eventDefinition:nil]];
 	}
 	return types;
 }
@@ -56,83 +28,57 @@ WKDEvents(NSString *type, NSString *noun, NSArray<NSString *> *definitions)
 static NSArray<WKDNodeType *> *
 WKDTasks(void)
 {
-	NSMutableArray *types = [NSMutableArray array];
-	for (NSArray *task in @[ @[ @"task", @"Task" ], @[ @"userTask", @"User Task" ], @[ @"serviceTask", @"Service Task" ],
-	                         @[ @"scriptTask", @"Script Task" ], @[ @"sendTask", @"Send Task" ],
-	                         @[ @"receiveTask", @"Receive Task" ], @[ @"businessRuleTask", @"Business Rule Task" ],
-	                         @[ @"manualTask", @"Manual Task" ], @[ @"callActivity", @"Call Activity" ] ]) {
-		[types addObject:[WKDNodeType type:task[0] eventDefinition:nil title:task[1]]];
-	}
-	return types;
+	return WKDTypes(@[ @"task", @"userTask", @"serviceTask", @"scriptTask", @"sendTask", @"receiveTask",
+	                   @"businessRuleTask", @"manualTask", @"callActivity" ]);
 }
 
 static NSArray<WKDNodeType *> *
 WKDGateways(void)
 {
-	NSMutableArray *types = [NSMutableArray array];
-	for (NSArray *gateway in @[ @[ @"exclusiveGateway", @"Exclusive Gateway" ],
-	                            @[ @"parallelGateway", @"Parallel Gateway" ],
-	                            @[ @"inclusiveGateway", @"Inclusive Gateway" ],
-	                            @[ @"eventBasedGateway", @"Event-based Gateway" ] ]) {
-		[types addObject:[WKDNodeType type:gateway[0] eventDefinition:nil title:gateway[1]]];
+	return WKDTypes(@[ @"exclusiveGateway", @"parallelGateway", @"inclusiveGateway", @"eventBasedGateway",
+	                   @"complexGateway" ]);
+}
+
+@implementation WKDNode (WKDTypes)
+
+- (void)becomeType:(WKDNodeType *)type
+{
+	[self willChange];
+	WKDElementType *old = self.elementType, *now = type.elementType;
+	NSArray *kept = [now.ownAttributes arrayByAddingObjectsFromArray:now.ownExtensions];
+	NSArray *own = [old.ownAttributes arrayByAddingObjectsFromArray:old.ownExtensions];
+	NSString *oldDefinition = self.eventDefinition, *newDefinition = [type.eventDefinition length] > 0 ? type.eventDefinition : nil;
+	BOOL definitionChanges = !(oldDefinition == newDefinition || [oldDefinition isEqualToString:newDefinition]);
+	/* What only the old type had, and what the old definition held. */
+	for (WKDSetting *setting in [WKDSetting settingsOf:self]) {
+		BOOL onlyOld = setting.xmlName != nil && [own containsObject:setting.xmlName] && ![kept containsObject:setting.xmlName];
+		BOOL inOldDefinition = definitionChanges && setting.holder != nil && [setting.holder isEqualToString:oldDefinition];
+		/* A message task's message is its own; a message event's its
+		 * definition's. */
+		BOOL message = [setting.key isEqualToString:@"messageRef"]
+			&& (definitionChanges ? [oldDefinition isEqualToString:@"messageEventDefinition"] : NO);
+		if (onlyOld || inOldDefinition || message) {
+			[self setValue:[setting emptyValue] forKey:setting.key];
+		}
 	}
-	return types;
-}
-
-/* What only a type has: its attributes (camunda's by local name, qualified
- * as camunda:), and its extension elements. What a type does not list it
- * shares with the others. */
-static NSDictionary<NSString *, NSArray<NSString *> *> *
-WKDOwnAttributes(void)
-{
-	NSArray *delegate = @[ @"camunda:class", @"camunda:delegateExpression", @"camunda:expression",
-	                       @"camunda:resultVariable", @"camunda:type", @"camunda:topic", @"camunda:taskPriority",
-	                       @"implementation" ];
-	return @{
-		@"userTask": @[ @"camunda:assignee", @"camunda:candidateUsers", @"camunda:candidateGroups", @"camunda:dueDate",
-		                @"camunda:followUpDate", @"camunda:priority", @"camunda:formKey", @"camunda:formHandlerClass" ],
-		@"serviceTask": delegate,
-		@"sendTask": delegate,
-		@"businessRuleTask": [delegate arrayByAddingObjectsFromArray:@[
-			@"camunda:decisionRef", @"camunda:decisionRefBinding", @"camunda:decisionRefVersion",
-			@"camunda:decisionRefVersionTag", @"camunda:decisionRefTenantId", @"camunda:mapDecisionResult" ]],
-		@"scriptTask": @[ @"scriptFormat", @"camunda:resultVariable", @"camunda:resource" ],
-		@"receiveTask": @[ @"messageRef" ],
-		@"callActivity": @[ @"calledElement", @"camunda:calledElementBinding", @"camunda:calledElementVersion",
-		                    @"camunda:calledElementVersionTag", @"camunda:calledElementTenantId",
-		                    @"camunda:caseRef", @"camunda:variableMappingClass",
-		                    @"camunda:variableMappingDelegateExpression" ],
-		@"startEvent": @[ @"camunda:formKey", @"camunda:formHandlerClass", @"camunda:initiator", @"isInterrupting" ],
-		@"exclusiveGateway": @[ @"default" ],
-		@"inclusiveGateway": @[ @"default" ],
-	};
-}
-
-static NSDictionary<NSString *, NSArray<NSString *> *> *
-WKDOwnExtensions(void)
-{
-	NSArray *fields = @[ @"field", @"connector" ];
-	return @{
-		@"userTask": @[ @"formData", @"taskListener" ],
-		@"startEvent": @[ @"formData" ],
-		@"serviceTask": fields,
-		@"sendTask": fields,
-		@"businessRuleTask": fields,
-		@"callActivity": @[ @"in", @"out" ],
-	};
-}
-
-@implementation WKDEditor (WKDTypes)
-
-- (NSArray<WKDNodeType *> *)typesFor:(NSString *)elementId
-{
-	WKDNode *shape = [self.model nodeWithId:elementId];
-	if (shape == nil) {
-		return @[];
+	if ([own containsObject:@"default"] && ![kept containsObject:@"default"]) {
+		[self.model setDefaultFlow:nil ofNode:self];
 	}
+	if ([own containsObject:@"isInterrupting"] && ![kept containsObject:@"isInterrupting"]) {
+		self.interrupting = YES;
+	}
+	self.type = type.type;
+	self.kind = now.kind;
+	self.eventDefinition = newDefinition;
+	self.eventMarker = newDefinition;
+}
+
+- (NSArray<WKDNodeType *> *)typesItMayBecome
+{
+	WKDNode *shape = self;
 	switch (shape.kind) {
 	case WKDShapeActivity:
-		return WKDIsContainerType(shape.type) ? @[] : WKDTasks();
+		return shape.isContainer ? @[] : WKDTasks();
 	case WKDShapeGateway:
 		return WKDGateways();
 	case WKDShapeEvent:
@@ -141,14 +87,18 @@ WKDOwnExtensions(void)
 		return @[];
 	}
 	if ([shape.type isEqualToString:@"boundaryEvent"]) {
-		return WKDEvents(@"boundaryEvent", @"Boundary Event",
-		                 @[ @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
-		                    @"conditionalEventDefinition", @"errorEventDefinition", @"escalationEventDefinition",
-		                    @"compensateEventDefinition" ]);
+		NSMutableArray *boundaries = [@[ @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
+		                                 @"conditionalEventDefinition", @"errorEventDefinition",
+		                                 @"escalationEventDefinition", @"compensateEventDefinition" ] mutableCopy];
+		/* A transaction's cancel is caught on it alone. */
+		if ([shape.host.type isEqualToString:@"transaction"]) {
+			[boundaries addObject:@"cancelEventDefinition"];
+		}
+		return WKDEvents(@"boundaryEvent", boundaries);
 	}
 	BOOL incoming = NO, outgoing = NO;
-	for (WKDFlow *connection in [self.model flowsOf:shape]) {
-		if (connection.isAssociation) {
+	for (WKDFlow *connection in [shape.incoming arrayByAddingObjectsFromArray:shape.outgoing]) {
+		if (!connection.isSequenceFlow) {
 			continue;
 		}
 		incoming = incoming || connection.target == shape;
@@ -159,41 +109,43 @@ WKDOwnExtensions(void)
 		NSMutableArray *starts = [@[ @"", @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
 		                            @"conditionalEventDefinition" ] mutableCopy];
 		if (shape.parent.eventSubProcess) {
-			[starts addObjectsFromArray:@[ @"errorEventDefinition", @"escalationEventDefinition",
-			                               @"compensateEventDefinition" ]];
+			[starts addObjectsFromArray:@[ @"errorEventDefinition", @"escalationEventDefinition" ]];
+			/* A compensation event subprocess compensates the subprocess it
+			 * is in. */
+			if (shape.parent.parent.isContainer
+			    && !shape.parent.parent.eventSubProcess) {
+				[starts addObject:@"compensateEventDefinition"];
+			}
 		}
-		[types addObjectsFromArray:WKDEvents(@"startEvent", @"Start Event", starts)];
+		[types addObjectsFromArray:WKDEvents(@"startEvent", starts)];
 	}
-	[types addObjectsFromArray:WKDEvents(@"intermediateCatchEvent", @"Catch Event",
-	                                     @[ @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
+	[types addObjectsFromArray:WKDEvents(@"intermediateCatchEvent", @[ @"messageEventDefinition", @"timerEventDefinition", @"signalEventDefinition",
 	                                        @"conditionalEventDefinition", @"linkEventDefinition" ])];
-	[types addObjectsFromArray:WKDEvents(@"intermediateThrowEvent", @"Throw Event",
-	                                     @[ @"", @"messageEventDefinition", @"signalEventDefinition",
+	[types addObjectsFromArray:WKDEvents(@"intermediateThrowEvent", @[ @"", @"messageEventDefinition", @"signalEventDefinition",
 	                                        @"escalationEventDefinition", @"compensateEventDefinition",
 	                                        @"linkEventDefinition" ])];
 	if (!outgoing) {
-		[types addObjectsFromArray:WKDEvents(@"endEvent", @"End Event",
-		                                     @[ @"", @"messageEventDefinition", @"errorEventDefinition",
-		                                        @"signalEventDefinition", @"escalationEventDefinition",
-		                                        @"compensateEventDefinition", @"terminateEventDefinition" ])];
+		NSMutableArray *ends = [@[ @"", @"messageEventDefinition", @"errorEventDefinition", @"signalEventDefinition",
+		                           @"escalationEventDefinition", @"compensateEventDefinition",
+		                           @"terminateEventDefinition" ] mutableCopy];
+		/* A cancel end event is only ever directly in a transaction. */
+		if ([shape.parent.type isEqualToString:@"transaction"]) {
+			[ends addObject:@"cancelEventDefinition"];
+		}
+		[types addObjectsFromArray:WKDEvents(@"endEvent", ends)];
 	}
 	return types;
 }
 
-/* The attribute's name as the document writes it: camunda:x by the
- * prefix it gives camunda's namespace. */
-static void
-WKDRemoveOwnAttribute(WKDJournal *journal, NSXMLElement *element, NSString *name)
+@end
+
+@implementation WKDEditor (WKDTypes)
+
+- (NSArray<WKDNodeType *> *)typesFor:(NSString *)elementId
 {
-	if ([name hasPrefix:@"camunda:"]) {
-		NSXMLNode *attribute = [element attributeForLocalName:[name substringFromIndex:8] URI:WKDCamundaNamespace];
-		if (attribute != nil) {
-			WKDLogAttribute(journal, element, [attribute name], nil);
-		}
-	} else {
-		WKDLogAttribute(journal, element, name, nil);
-	}
+	return [[self.model nodeWithId:elementId] typesItMayBecome] ?: @[];
 }
+
 
 - (BOOL)changeType:(NSString *)elementId to:(WKDNodeType *)type error:(NSString **)reason
 {
@@ -208,65 +160,8 @@ WKDRemoveOwnAttribute(WKDJournal *journal, NSXMLElement *element, NSString *name
 	if ([now isEqual:type]) {
 		return YES;
 	}
-	NSString *oldType = shape.type;
 	[self change:@"Change Type" with:^{
-		self.needsSync = YES;
-		NSXMLDocument *document = self.document;
-		NSXMLElement *element = shape.element;
-		/* What only the old type had. */
-		NSDictionary *attributes = WKDOwnAttributes(), *extensions = WKDOwnExtensions();
-		NSArray *kept = [attributes objectForKey:type.type] ?: @[];
-		for (NSString *name in [attributes objectForKey:oldType] ?: @[]) {
-			if (![kept containsObject:name]) {
-				WKDRemoveOwnAttribute(self.model.journal, element, name);
-			}
-		}
-		NSArray *keptExtensions = [extensions objectForKey:type.type] ?: @[];
-		NSXMLElement *extensionElements = WKDChild(element, WKDBpmnNamespace, @"extensionElements");
-		for (NSString *local in [extensions objectForKey:oldType] ?: @[]) {
-			if (![keptExtensions containsObject:local]) {
-				for (NSXMLElement *extension in WKDChildren(extensionElements, WKDCamundaNamespace, local)) {
-					WKDLogDetach(self.model.journal, extension);
-				}
-			}
-		}
-		if (extensionElements != nil && [extensionElements childCount] == 0) {
-			WKDLogDetach(self.model.journal, extensionElements);
-		}
-		if ([oldType isEqualToString:@"scriptTask"]) {
-			for (NSXMLElement *script in WKDChildren(element, WKDBpmnNamespace, @"script")) {
-				WKDLogDetach(self.model.journal, script);
-			}
-		}
-		/* The new name, in the namespace and prefix it had. */
-		NSString *prefix = [element prefix];
-		[element setName:[prefix length] > 0 ? [NSString stringWithFormat:@"%@:%@", prefix, type.type] : type.type];
-		/* An event's definition: the old one goes, the new one comes. */
-		if (![shape.eventDefinition ?: @"" isEqualToString:type.eventDefinition ?: @""]) {
-			for (NSXMLElement *child in WKDChildren(element, WKDBpmnNamespace, nil)) {
-				if ([[child localName] hasSuffix:@"EventDefinition"]) {
-					WKDLogDetach(self.model.journal, child);
-				}
-			}
-			if (type.eventDefinition != nil) {
-				NSXMLElement *definition = WKDNewElement(document, WKDBpmnNamespace, type.eventDefinition);
-				NSString *local = type.eventDefinition;
-				WKDLogAttribute(self.model.journal, definition, @"id", [self freshId:[[[local substringToIndex:1] uppercaseString]
-				                                                     stringByAppendingString:[local substringFromIndex:1]]]);
-				/* After documentation, extensions, incoming and outgoing. */
-				NSUInteger index = 0;
-				NSArray *children = [element children];
-				for (NSUInteger i = 0; i < [children count]; i++) {
-					NSXMLNode *child = [children objectAtIndex:i];
-					if (WKDIs(child, WKDBpmnNamespace, nil)
-					    && [@[ @"documentation", @"extensionElements", @"incoming", @"outgoing", @"property",
-					           @"dataOutput", @"dataOutputAssociation", @"outputSet" ] containsObject:[child localName]]) {
-						index = i + 1;
-					}
-				}
-				WKDLogInsert(self.model.journal, element, definition, index);
-			}
-		}
+		[shape becomeType:type];
 	}];
 	return YES;
 }

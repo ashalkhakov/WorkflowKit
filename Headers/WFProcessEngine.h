@@ -8,6 +8,7 @@
 #import "WFManagementService.h"
 #import "WFExternalTaskService.h"
 #import "WFDecisionService.h"
+#import "WFCaseService.h"
 #import "WFDelegation.h"
 #import <dispatch/dispatch.h>
 
@@ -66,6 +67,7 @@ processInstanceEnded:(WFProcessInstance *)instance;
 @property (nonatomic, readonly, strong) WFManagementService *managementService;
 @property (nonatomic, readonly, strong) WFExternalTaskService *externalTaskService;
 @property (nonatomic, readonly, strong) WFDecisionService *decisionService;
+@property (nonatomic, readonly, strong) WFCaseService *caseService;
 
 /* Owner of the engine's job locks and worker id of its in-process worker.
  * Stable across restarts on one host by default, so an engine that

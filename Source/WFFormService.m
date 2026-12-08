@@ -10,6 +10,8 @@
 #import "WFTaskService.h"
 #import "WFModelFormHandler.h"
 #import "WFModelForms.h"
+#import "WFCase.h"
+#import "WFCaseRuntime.h"
 
 @interface WFFormContext ()
 @property (nonatomic, readwrite, strong) WFFormDefinition *form;
@@ -19,6 +21,9 @@
 @property (nonatomic, readwrite, copy) NSString *activityId;
 @property (nonatomic, readwrite, copy) NSDictionary *variables;
 @property (nonatomic, readwrite, strong) NSXMLDocument *document;
+@property (nonatomic, readwrite, copy) NSString *caseInstanceId;
+/* A case's: the deployment its form's document is in. */
+@property (nonatomic, copy) NSString *deploymentId;
 @end
 
 @implementation WFFormContext
@@ -133,6 +138,17 @@
 	__block NSString *text = nil;
 	[_engine wf_runCommand:_cmd of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {
 		(void)commandError;
+		if (context.caseInstanceId != nil) {
+			/* A case's: the resource as deployed. */
+			NSString *resource = context.form.deploymentResourceName;
+			WFResourceEntity *row = resource == nil || context.deploymentId == nil ? nil
+				: [[command fetch:@"WFResource"
+				        predicate:[NSPredicate predicateWithFormat:@"name == %@ AND deployment.deploymentId == %@",
+				                      resource, context.deploymentId]
+				             sort:nil limit:1] lastObject];
+			text = row.bytes != nil ? [[NSString alloc] initWithData:row.bytes encoding:NSUTF8StringEncoding] : nil;
+			return YES;
+		}
 		NSString *formId = [NSString stringWithFormat:@"%@:%@", context.definitionId, context.activityId];
 		WFFormRecordEntity *record = [[command fetch:@"WFFormRecord"
 		                                   predicate:[NSPredicate predicateWithFormat:@"formId == %@", formId]
@@ -161,6 +177,10 @@
 		                           predicate:[NSPredicate predicateWithFormat:@"taskId == %@", taskId ?: @""]
 		                                sort:nil
 		                               limit:1] lastObject];
+		if (task != nil && task.execution == nil && task.caseInstanceId != nil) {
+			context = [self contextOfCaseTask:task command:command error:commandError];
+			return context != nil;
+		}
 		if (task == nil || task.execution == nil) {
 			if (commandError != NULL) {
 				*commandError = [NSError errorWithDomain:WFErrorDomain code:WFErrorUnknownElement
@@ -188,9 +208,32 @@
 	return found ? context : nil;
 }
 
-- (WFFormContext *)contextOfStartForm:(NSString *)definitionKey error:(NSError **)error
+/* A case's human task's form, and the case's variables. */
+- (WFFormContext *)contextOfCaseTask:(WFTaskEntity *)task command:(WFCommandContext *)command error:(NSError **)error
 {
-	WFProcessDefinition *definition = [_engine.repositoryService latestDefinitionForKey:definitionKey error:error];
+	WFFormDefinition *form = [[command.cases workOfTask:task] form];
+	if (form == nil) {
+		if (error != NULL) {
+			*error = [self noForm:[NSString stringWithFormat:@"task %@", task.taskId]];
+		}
+		return nil;
+	}
+	WFFormContext *context = [[WFFormContext alloc] wf_init];
+	context.form = form;
+	context.taskId = task.taskId;
+	context.caseInstanceId = task.caseInstanceId;
+	context.definitionId = task.caseDefinitionId;
+	context.activityId = task.taskDefinitionKey;
+	context.deploymentId = [[_engine.repositoryService caseDefinitionWithId:task.caseDefinitionId error:NULL] deploymentId];
+	context.variables = [command.cases caseVariablesOfInstance:task.caseInstanceId];
+	return context;
+}
+
+- (WFFormContext *)contextOfStartForm:(NSString *)definitionKey tenants:(NSArray *)tenants error:(NSError **)error
+{
+	WFProcessDefinition *definition = [_engine.repositoryService wf_definitionForKey:definitionKey version:0
+	                                                                      versionTag:nil tenants:tenants
+	                                                                           error:error];
 	if (definition == nil) {
 		return nil;
 	}
@@ -232,7 +275,17 @@
 
 - (WFFormData *)startFormDataForKey:(NSString *)definitionKey error:(NSError **)error
 {
-	WFFormContext *context = [self contextOfStartForm:definitionKey error:error];
+	return [self wf_startFormDataForKey:definitionKey tenants:nil error:error];
+}
+
+- (WFFormData *)startFormDataForKey:(NSString *)definitionKey tenantId:(NSString *)tenantId error:(NSError **)error
+{
+	return [self wf_startFormDataForKey:definitionKey tenants:WFTenantSelection(tenantId) error:error];
+}
+
+- (WFFormData *)wf_startFormDataForKey:(NSString *)definitionKey tenants:(NSArray *)tenants error:(NSError **)error
+{
+	WFFormContext *context = [self contextOfStartForm:definitionKey tenants:tenants error:error];
 	return context != nil ? [self dataOf:context error:error] : nil;
 }
 
@@ -268,16 +321,42 @@
                                     instance:(NSXMLDocument *)instance
                                        error:(NSError **)error
 {
-	WFFormContext *context = [self contextOfStartForm:definitionKey error:error];
+	return [self wf_submitStartFormForKey:definitionKey tenants:nil businessKey:businessKey instance:instance
+	                             identity:nil error:error];
+}
+
+- (WFProcessInstance *)submitStartFormForKey:(NSString *)definitionKey
+                                    tenantId:(NSString *)tenantId
+                                 businessKey:(NSString *)businessKey
+                                    instance:(NSXMLDocument *)instance
+                                       error:(NSError **)error
+{
+	return [self wf_submitStartFormForKey:definitionKey tenants:WFTenantSelection(tenantId) businessKey:businessKey
+	                             instance:instance identity:nil error:error];
+}
+
+- (WFProcessInstance *)wf_submitStartFormForKey:(NSString *)definitionKey
+                                        tenants:(NSArray *)tenants
+                                    businessKey:(NSString *)businessKey
+                                       instance:(NSXMLDocument *)instance
+                                       identity:(WFIdentity *)identity
+                                          error:(NSError **)error
+{
+	WFFormContext *context = [self contextOfStartForm:definitionKey tenants:tenants error:error];
 	context.businessKey = businessKey;
 	NSDictionary *variables = context != nil ? [self variablesFrom:instance context:context error:error] : nil;
 	if (variables == nil) {
 		return nil;
 	}
-	return [_engine.runtimeService startProcessInstanceByKey:definitionKey
-	                                             businessKey:context.businessKey
-	                                               variables:variables
-	                                                   error:error];
+	/* The tenant of the definition whose form it was. */
+	WFProcessDefinition *definition = [_engine.repositoryService definitionWithId:context.definitionId error:error];
+	return definition == nil ? nil
+		: [_engine.runtimeService wf_startProcessInstanceByKey:definitionKey
+		                                               tenants:WFTenantSelection(definition.tenantId)
+		                                           businessKey:context.businessKey
+		                                             variables:variables
+		                                              identity:identity
+		                                                 error:error];
 }
 
 @end

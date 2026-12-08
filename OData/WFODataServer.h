@@ -28,14 +28,12 @@
  *   StoreOptions  a dictionary, handed to the store as it is: for a
  *                 server's store, CDSQLStoreSchemaName names the schema the
  *                 engine's tables are in
- *   Deployments   a directory, or (in the property list) a list of them:
- *                 each directory in one is a deployment of the files in
- *                 it, by their paths under it -- BPMN, DMN, the XForms
- *                 documents its forms name -- and each .wfdeployment in
- *                 it, or named itself, a deployment wf-build built
- *                 (WFBuiltDeployment.h); deployed at start, unless the
- *                 latest deployment of that name is the same byte for
- *                 byte
+ *   Deployments   a .wfdeployment wf-build built, or a directory of them,
+ *                 or (in the property list) a list of either: all of them
+ *                 deployed at start in one batch, as an application
+ *                 deploys what it ships (WFBuiltDeployment.h) -- one the
+ *                 server shipped before and not now withdrawn. Nothing
+ *                 else is deployed: a directory of loose BPMN is refused.
  *   Plugins       a directory of bundles, each a WFEnginePlugin's
  *                 (WFProcessEngine.h): delegates, listeners, form handlers.
  *                 A principal class that conforms to ODataServiceConfiguring
@@ -45,6 +43,9 @@
  *   GroupsClaim   the claim a principal's groups are in (default groups):
  *                 what candidate groups name; any other claim is matched
  *                 by a candidate group name:value
+ *   TenantsClaim  the claim the tenants a principal works for are in
+ *                 (default tenants): with it, the principal sees and
+ *                 works on those tenants' and shared rows alone
  *   DevelopmentUser, DevelopmentGroups
  *                 for working without an identity provider: every request
  *                 is this user's, in these groups (an array, or text

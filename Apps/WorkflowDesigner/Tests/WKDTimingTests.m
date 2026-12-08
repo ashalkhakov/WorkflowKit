@@ -99,9 +99,8 @@ WKDTime(NSUInteger count, void (^block)(NSUInteger i))
 	});
 	double inspector = WKDTime(20, ^(NSUInteger i) {
 		step(^{
-			[editor edit:middle action:@"Edit" with:^(NSXMLElement *element, NSXMLDocument *document) {
-				WKDSetAttribute(element, @"name", [NSString stringWithFormat:@"Edited %lu", (unsigned long)i]);
-			}];
+			[editor setSetting:@"documentation" to:[NSString stringWithFormat:@"Edited %lu", (unsigned long)i]
+			                of:middle action:@"Edit"];
 		});
 	});
 	double rename = WKDTime(10, ^(NSUInteger i) {

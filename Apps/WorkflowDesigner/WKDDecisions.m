@@ -14,7 +14,8 @@ WKDDmnHitPolicies(void)
 	return @[ @[ @"UNIQUE", @"", @"Unique" ], @[ @"FIRST", @"", @"First" ], @[ @"ANY", @"", @"Any" ],
 	          @[ @"RULE ORDER", @"", @"Rule order" ], @[ @"COLLECT", @"", @"Collect" ],
 	          @[ @"COLLECT", @"SUM", @"Collect (sum)" ], @[ @"COLLECT", @"MIN", @"Collect (min)" ],
-	          @[ @"COLLECT", @"MAX", @"Collect (max)" ], @[ @"COLLECT", @"COUNT", @"Collect (count)" ] ];
+	          @[ @"COLLECT", @"MAX", @"Collect (max)" ], @[ @"COLLECT", @"COUNT", @"Collect (count)" ],
+	          @[ @"PRIORITY", @"", @"Priority" ], @[ @"OUTPUT ORDER", @"", @"Output order" ] ];
 }
 
 static NSString *
@@ -59,6 +60,24 @@ WKDTrimmed(NSString *text)
 	WKDDmnEditor *editor = [[self alloc] initWithDocument:document undoManager:nil];
 	[editor addDecisionTable:YES withId:nil];
 	return editor.document;
+}
+
++ (NSXMLDocument *)newDecisionsDocumentWithDecision:(NSString *)key named:(NSString *)name
+{
+	WKDDmnEditor *editor = [[self alloc] initWithDocument:[self newDecisionsDocument] undoManager:nil];
+	[editor renameDecision:[editor.decisions firstObject].decisionId to:key error:NULL];
+	[editor setName:[name length] > 0 ? name : key of:key];
+	return editor.document;
+}
+
+/* The document as the model is now: what changed since it was last asked
+ * for written first. Editing never touches it. */
+@synthesize document = _document;
+
+- (NSXMLDocument *)document
+{
+	[_model write];
+	return _document;
 }
 
 - (instancetype)initWithDocument:(NSXMLDocument *)document undoManager:(NSUndoManager *)undoManager
@@ -110,7 +129,6 @@ static BOOL WKDDmnChecksAgreement = NO;
 	WKDJournal *journal = _model.journal;
 	[journal begin];
 	change(decision);
-	[_model write];
 	WKDJournalStep *step = [journal end];
 	if (step != nil) {
 		[_undoManager registerUndoWithTarget:self selector:@selector(undoStep:) object:step];
@@ -130,8 +148,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 - (void)didChange
 {
 	if (WKDDmnChecksAgreement) {
-		NSString *disagreement = [_model disagreementWith:[WKDDmnModel modelOfDocument:_document]]
-			?: [_model.journal indexDisagreement];
+		NSString *disagreement = [_model disagreementWith:[WKDDmnModel modelOfDocument:self.document]];
 		if (disagreement != nil) {
 			[NSException raise:NSInternalInconsistencyException format:@"the model disagrees with its document: %@",
 			                   disagreement];
@@ -147,7 +164,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 	__block NSString *made = nil;
 	[self change:@"Add Decision" of:nil with:^(WKDDmnDecision *unused) {
 		WKDDmnModel *model = self->_model;
-		BOOL free = decisionId != nil && WKDIsName(decisionId) && [model.journal elementWithId:decisionId] == nil
+		BOOL free = decisionId != nil && WKDIsName(decisionId) && ![model documentHasId:decisionId]
 			&& [model decisionWithId:decisionId] == nil;
 		made = free ? decisionId : [model freshId:@"Decision"];
 		[model makeDecisionWithId:made table:table];
@@ -170,7 +187,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 	}
 	if (!WKDIsName(newId)) {
 		refusal = @"An id is a letter or _, then letters, digits, -, _ and dots.";
-	} else if ([_model.journal elementWithId:newId] != nil || [_model decisionWithId:newId] != nil) {
+	} else if ([_model documentHasId:newId] || [_model decisionWithId:newId] != nil) {
 		refusal = [NSString stringWithFormat:@"%@ is the id of another element.", newId];
 	} else if ([_model decisionWithId:decisionId] == nil) {
 		refusal = @"There is no such decision.";
@@ -184,27 +201,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 	[[NSNotificationCenter defaultCenter] postNotificationName:WKDDmnEditorWillRenameNotification object:self
 	                                                  userInfo:@{ @"from": decisionId, @"to": newId }];
 	return [self change:@"Rename" of:decisionId with:^(WKDDmnDecision *decision) {
-		WKDJournal *journal = self->_model.journal;
 		[self->_model renameDecision:decision to:newId];
-		/* What refers to it beyond the model: requirements of input data's
-		 * kind aside, the diagram's elements and any other href. */
-		NSString *href = [@"#" stringByAppendingString:decisionId];
-		NSMutableArray *pending = [NSMutableArray arrayWithObject:[self->_document rootElement]];
-		while ([pending count] > 0) {
-			NSXMLElement *element = [pending lastObject];
-			[pending removeLastObject];
-			if ([WKDAttribute(element, @"href") isEqualToString:href]) {
-				WKDLogAttribute(journal, element, @"href", [@"#" stringByAppendingString:newId]);
-			}
-			if ([WKDAttribute(element, @"dmnElementRef") isEqualToString:decisionId]) {
-				WKDLogAttribute(journal, element, @"dmnElementRef", newId);
-			}
-			for (NSXMLNode *child in [element children]) {
-				if ([child kind] == NSXMLElementKind) {
-					[pending addObject:child];
-				}
-			}
-		}
 	}];
 }
 
@@ -229,44 +226,9 @@ static BOOL WKDDmnChecksAgreement = NO;
 	}];
 }
 
-/* Whether `from` requires `target`, directly or through others, with the
- * requirements as they would be. */
-static BOOL
-WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *> *requirements, NSMutableSet *seen)
-{
-	for (NSString *required in [requirements objectForKey:from]) {
-		if ([required isEqualToString:target]) {
-			return YES;
-		}
-		if (![seen containsObject:required]) {
-			[seen addObject:required];
-			if (WKDRequires(required, target, requirements, seen)) {
-				return YES;
-			}
-		}
-	}
-	return NO;
-}
-
 - (BOOL)setRequired:(NSArray<NSString *> *)required of:(NSString *)decisionId error:(NSString **)reason
 {
-	NSMutableDictionary *requirements = [NSMutableDictionary dictionary];
-	for (WKDDmnDecision *decision in _model.decisions) {
-		[requirements setObject:decision.required forKey:decision.decisionId];
-	}
-	[requirements setObject:required forKey:decisionId];
-	NSString *refusal = nil;
-	for (NSString *other in required) {
-		if ([_model decisionWithId:other] == nil) {
-			refusal = [NSString stringWithFormat:@"The file defines no decision %@.", other];
-		} else if ([other isEqualToString:decisionId]
-		           || WKDRequires(other, decisionId, requirements, [NSMutableSet set])) {
-			refusal = [NSString stringWithFormat:@"%@ requires %@ already.", other, decisionId];
-		}
-		if (refusal != nil) {
-			break;
-		}
-	}
+	NSString *refusal = [_model refusalToRequire:required of:decisionId];
 	if (refusal != nil || [_model decisionWithId:decisionId] == nil) {
 		if (reason != NULL) {
 			*reason = refusal ?: @"There is no such decision.";
@@ -289,6 +251,17 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 			}
 		}
 	}];
+}
+
+- (BOOL)toggleRequirement:(NSString *)requiredId of:(NSString *)decisionId error:(NSString **)reason
+{
+	NSMutableArray *required = [[[_model decisionWithId:decisionId] required] mutableCopy] ?: [NSMutableArray array];
+	if ([required containsObject:requiredId]) {
+		[required removeObject:requiredId];
+	} else {
+		[required addObject:requiredId];
+	}
+	return [self setRequired:required of:decisionId error:reason];
 }
 
 #pragma mark Tables
@@ -369,17 +342,20 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 		return;
 	}
 	NSDictionary *actions = @{ @"label": @"Label", @"expression": @"Input Expression", @"typeRef": @"Type",
-	                           @"inputVariable": @"Input Variable", @"name": @"Output Name" };
+	                           @"inputVariable": @"Input Variable", @"name": @"Output Name",
+	                           @"outputValues": @"Output Values" };
 	if ([actions objectForKey:property] == nil || (output && ([property isEqualToString:@"expression"]
 	                                                         || [property isEqualToString:@"inputVariable"]))
-	    || (!output && [property isEqualToString:@"name"])) {
+	    || (!output && ([property isEqualToString:@"name"] || [property isEqualToString:@"outputValues"]))) {
 		return;
 	}
 	[self change:[actions objectForKey:property] of:decisionId with:^(WKDDmnDecision *changed) {
 		WKDDmnColumn *clause = [changed.columns objectAtIndex:column];
 		[clause willChange];
-		if ([property isEqualToString:@"expression"]) {
-			clause.expression = WKDTrimmed(value);
+		if ([property isEqualToString:@"expression"] || [property isEqualToString:@"outputValues"]) {
+			[clause setValue:[property isEqualToString:@"expression"] ? WKDTrimmed(value)
+			                                                          : WKDNonEmpty(WKDTrimmed(value))
+			          forKey:property];
 		} else {
 			[clause setValue:WKDNonEmpty(value) forKey:property];
 		}
@@ -409,9 +385,14 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 		copy.annotation = original.annotation;
 		/* The copy is the original's XML, what the model does not hold
 		 * included, under the copy's ids. */
+		if (original.element == nil) {
+			for (NSUInteger i = 0; i < [copy.entryList count]; i++) {
+				[[copy.entryList objectAtIndex:i] setText:[[original.entryList objectAtIndex:i] text]];
+			}
+			return;
+		}
 		NSXMLElement *element = [original.element copy];
 		WKDSetAttribute(element, @"id", copy.ruleId);
-		[model carry:element];
 		NSArray *inputs = WKDChildren(element, model.dmn, @"inputEntry");
 		NSArray *outputs = WKDChildren(element, model.dmn, @"outputEntry");
 		NSUInteger inputCount = [changed.inputList count];
@@ -423,7 +404,6 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 			if (at < [carriers count]) {
 				entry.element = [carriers objectAtIndex:at];
 				WKDSetAttribute(entry.element, @"id", entry.entryId);
-				[model carry:entry.element];
 			}
 		}
 		copy.element = element;

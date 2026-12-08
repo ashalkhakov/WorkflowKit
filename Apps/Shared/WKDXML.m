@@ -82,6 +82,44 @@ WKDSetAttribute(NSXMLElement *element, NSString *name, NSString *value)
 	}
 }
 
+void
+WKDInsertChild(NSXMLElement *parent, NSXMLNode *child, NSUInteger index)
+{
+	if (parent != nil && child != nil) {
+		[parent insertChild:child atIndex:MIN(index, [parent childCount])];
+	}
+}
+
+void
+WKDAddChild(NSXMLElement *parent, NSXMLNode *child)
+{
+	WKDInsertChild(parent, child, [parent childCount]);
+}
+
+void
+WKDDetach(NSXMLNode *child)
+{
+	if ([child parent] != nil) {
+		[child detach];
+	}
+}
+
+void
+WKDSetText(NSXMLNode *node, NSString *text)
+{
+	if (![[node stringValue] isEqualToString:text ?: @""]) {
+		[node setStringValue:text ?: @""];
+	}
+}
+
+void
+WKDSetName(NSXMLElement *element, NSString *name)
+{
+	if (![[element name] isEqualToString:name]) {
+		[element setName:name];
+	}
+}
+
 double
 WKDNumber(NSXMLElement *element, NSString *name)
 {
@@ -171,7 +209,11 @@ WKDRank(NSString *local)
 {
 	NSDictionary *ranks = @{ @"documentation": @0, @"extensionElements": @1, @"incoming": @2, @"outgoing": @3,
 	                         @"laneSet": @4,
-	                         @"standardLoopCharacteristics": @9, @"multiInstanceLoopCharacteristics": @9 };
+	                         @"standardLoopCharacteristics": @9, @"multiInstanceLoopCharacteristics": @9,
+	                         /* The loop characteristics' own children. */
+	                         @"loopCardinality": @10, @"loopDataInputRef": @11, @"loopDataOutputRef": @12,
+	                         @"inputDataItem": @13, @"outputDataItem": @14, @"complexBehaviorDefinition": @15,
+	                         @"completionCondition": @16, @"loopCondition": @10 };
 	NSNumber *rank = [ranks objectForKey:local];
 	return rank != nil ? [rank integerValue] : 5;
 }
@@ -184,19 +226,23 @@ WKDEnsureChild(NSXMLDocument *document, NSXMLElement *parent, NSString *uri, NSS
 		return child;
 	}
 	child = WKDNewElement(document, uri, local);
+	[parent insertChild:child atIndex:WKDIndexForChild(parent, uri, local)];
+	return child;
+}
+
+NSUInteger
+WKDIndexForChild(NSXMLElement *parent, NSString *uri, NSString *local)
+{
 	NSInteger rank = [uri isEqualToString:WKDBpmnNamespace] ? WKDRank(local) : 5;
 	NSArray *children = [parent children];
-	NSUInteger index = [children count];
 	for (NSUInteger i = 0; i < [children count]; i++) {
 		NSXMLNode *sibling = [children objectAtIndex:i];
 		if ([sibling kind] == NSXMLElementKind && WKDIs(sibling, WKDBpmnNamespace, nil)
 		    && WKDRank([sibling localName]) > rank) {
-			index = i;
-			break;
+			return i;
 		}
 	}
-	[parent insertChild:child atIndex:index];
-	return child;
+	return [children count];
 }
 
 NSString *
@@ -216,6 +262,15 @@ WKDSetChildText(NSXMLDocument *document, NSXMLElement *parent, NSString *uri, NS
 	NSXMLElement *child = WKDEnsureChild(document, parent, uri, local);
 	[child setStringValue:text];
 	return child;
+}
+
+void
+WKDSetExpression(NSXMLDocument *document, NSXMLElement *parent, NSString *local, NSString *value)
+{
+	NSXMLElement *child = WKDSetChildText(document, parent, WKDBpmnNamespace, local, value);
+	if (child != nil && WKDQualifiedAttribute(document, child, WKDXSINamespace, @"type") == nil) {
+		WKDSetQualifiedAttribute(document, child, WKDXSINamespace, @"type", @"bpmn:tFormalExpression");
+	}
 }
 
 NSXMLElement *

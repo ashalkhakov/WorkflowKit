@@ -8,34 +8,37 @@
 
 NSString * const WDSessionDidChangeNotification = @"WDSessionDidChangeNotification";
 
-/* The engine's model, as momc compiled it into the app; or where
- * WORKFLOWKIT_MODEL says, as for the engine itself. */
-static NSManagedObjectModel *
-WDModel(void)
-{
-	static NSManagedObjectModel *model;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
-		NSString *path = [[[NSProcessInfo processInfo] environment] objectForKey:@"WORKFLOWKIT_MODEL"];
-		NSURL *url = [path length] > 0 ? [NSURL fileURLWithPath:path]
-		                               : [[NSBundle mainBundle] URLForResource:@"WorkflowKit" withExtension:@"momd"];
-		/* A copy: Apple's loads a compiled model immutable. Its classes are
-		 * the engine's, which the app does not have: rows are plain managed
-		 * objects, except those it shows its own way. */
-		NSManagedObjectModel *loaded = url != nil ? [[[NSManagedObjectModel alloc] initWithContentsOfURL:url] copy] : nil;
-		NSDictionary *classes = WDEntityClasses();
-		for (NSEntityDescription *entity in [loaded entities]) {
-			[entity setManagedObjectClassName:[classes objectForKey:[entity name]] ?: @"NSManagedObject"];
-		}
-		model = loaded;
-	});
-	return model;
-}
-
 @implementation WDSession
 {
 	NSPersistentStoreCoordinator *_coordinator;
 	NSManagedObjectContext *_worker;
+}
+
++ (NSManagedObjectModel *)modelInBundle:(NSBundle *)bundle
+{
+	NSString *path = [[[NSProcessInfo processInfo] environment] objectForKey:@"WORKFLOWKIT_MODEL"];
+	NSURL *url = [path length] > 0 ? [NSURL fileURLWithPath:path]
+	                               : [bundle URLForResource:@"WorkflowKit" withExtension:@"momd"];
+	/* A copy: Apple's loads a compiled model immutable. Its classes are the
+	 * engine's, which the app does not have: rows are plain managed objects,
+	 * except those it has its own way. */
+	NSManagedObjectModel *model = url != nil ? [[[NSManagedObjectModel alloc] initWithContentsOfURL:url] copy] : nil;
+	NSDictionary *classes = WDEntityClasses();
+	for (NSEntityDescription *entity in [model entities]) {
+		[entity setManagedObjectClassName:[classes objectForKey:[entity name]] ?: @"NSManagedObject"];
+	}
+	return model;
+}
+
+/* The app's, loaded once. */
++ (NSManagedObjectModel *)model
+{
+	static NSManagedObjectModel *model;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		model = [self modelInBundle:[NSBundle mainBundle]];
+	});
+	return model;
 }
 
 - (instancetype)initWithServiceURL:(NSURL *)serviceURL credentials:(id<ODataCredentialProviding>)credentials
@@ -49,7 +52,7 @@ WDModel(void)
 
 - (BOOL)open:(NSError **)error
 {
-	NSManagedObjectModel *model = WDModel();
+	NSManagedObjectModel *model = [WDSession model];
 	if (model == nil) {
 		if (error != NULL) {
 			*error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:@{

@@ -16,11 +16,14 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @property (nonatomic, readwrite, getter=isExclusive) BOOL exclusive;
 @property (nonatomic, readwrite, copy) NSString *retryTimeCycle;
 @property (nonatomic, readwrite, strong) NSNumber *taskPriority;
+@property (nonatomic, readwrite, strong) NSNumber *jobPriority;
 @property (nonatomic, readwrite, strong) WFMultiInstance *multiInstance;
 @property (nonatomic, readwrite, getter=isForCompensation) BOOL forCompensation;
 @property (nonatomic, readwrite, strong) WFFormDefinition *form;
 @property (nonatomic, strong) NSMutableArray<WFParameter *> *mutableInputParameters;
 @property (nonatomic, strong) NSMutableArray<WFParameter *> *mutableOutputParameters;
+@property (nonatomic, strong) NSMutableArray<NSString *> *mutableDataStores;
+- (void)addDataStore:(NSString *)name;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *mutableExecutionListeners;
 - (void)addExecutionListener:(WFListener *)listener;
 - (void)addInputParameter:(WFParameter *)parameter;
@@ -44,6 +47,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 		_exclusive = YES;
 		_mutableInputParameters = [NSMutableArray array];
 		_mutableOutputParameters = [NSMutableArray array];
+		_mutableDataStores = [NSMutableArray array];
 		_mutableExecutionListeners = [NSMutableArray array];
 		_mutableIncoming = [NSMutableArray array];
 		_mutableOutgoing = [NSMutableArray array];
@@ -109,6 +113,18 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	[_mutableOutputParameters addObject:parameter];
 }
 
+- (NSArray<NSString *> *)dataStores
+{
+	return [_mutableDataStores copy];
+}
+
+- (void)addDataStore:(NSString *)name
+{
+	if (name != nil && ![_mutableDataStores containsObject:name]) {
+		[_mutableDataStores addObject:name];
+	}
+}
+
 - (NSString *)description
 {
 	return [NSString stringWithFormat:@"<%@ %@>",
@@ -169,6 +185,26 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @end
 
+@implementation WFComplexBehavior
+
+- (instancetype)initWithCondition:(WFFeelExpression *)condition event:(WFEvent *)event
+{
+	self = [super init];
+	if (self) {
+		_condition = condition;
+		_event = event;
+	}
+	return self;
+}
+
+@end
+
+@interface WFMultiInstance ()
+@property (nonatomic, readwrite) WFMultiInstanceBehavior behavior;
+@property (nonatomic, readwrite, strong) WFEvent *behaviorEvent;
+@property (nonatomic, strong) NSMutableArray<WFComplexBehavior *> *mutableComplexBehaviors;
+@end
+
 @implementation WFMultiInstance
 
 - (instancetype)initSequential:(BOOL)sequential
@@ -177,6 +213,22 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
                elementVariable:(NSString *)elementVariable
            completionCondition:(WFFeelExpression *)completionCondition
 {
+	return [self initSequential:sequential loopCardinality:loopCardinality collection:collection
+	            elementVariable:elementVariable completionCondition:completionCondition
+	           outputCollection:nil outputElement:nil asyncBefore:NO asyncAfter:NO exclusive:YES];
+}
+
+- (instancetype)initSequential:(BOOL)sequential
+               loopCardinality:(WFFeelExpression *)loopCardinality
+                    collection:(WFFeelExpression *)collection
+               elementVariable:(NSString *)elementVariable
+           completionCondition:(WFFeelExpression *)completionCondition
+              outputCollection:(NSString *)outputCollection
+                 outputElement:(NSString *)outputElement
+                   asyncBefore:(BOOL)asyncBefore
+                    asyncAfter:(BOOL)asyncAfter
+                     exclusive:(BOOL)exclusive
+{
 	self = [super init];
 	if (self) {
 		_sequential = sequential;
@@ -184,6 +236,47 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 		_collection = collection;
 		_elementVariable = [elementVariable copy];
 		_completionCondition = completionCondition;
+		_outputCollection = [outputCollection copy];
+		_outputElement = [outputElement copy];
+		_asyncBefore = asyncBefore;
+		_asyncAfter = asyncAfter;
+		_exclusive = exclusive;
+		_mutableComplexBehaviors = [NSMutableArray array];
+	}
+	return self;
+}
+
+- (NSArray<WFComplexBehavior *> *)complexBehaviors
+{
+	return [_mutableComplexBehaviors copy];
+}
+
+- (void)setBehavior:(WFMultiInstanceBehavior)behavior event:(WFEvent *)event
+{
+	self.behavior = behavior;
+	self.behaviorEvent = event;
+}
+
+- (void)addComplexBehavior:(WFComplexBehavior *)complexBehavior
+{
+	[_mutableComplexBehaviors addObject:complexBehavior];
+}
+
+@end
+
+@implementation WFStandardLoop
+
+- (instancetype)initWithCondition:(WFFeelExpression *)loopCondition
+                       testBefore:(BOOL)testBefore
+                          maximum:(NSNumber *)loopMaximum
+{
+	self = [super initSequential:YES loopCardinality:nil collection:nil elementVariable:nil
+	         completionCondition:nil outputCollection:nil outputElement:nil
+	                 asyncBefore:NO asyncAfter:NO exclusive:YES];
+	if (self) {
+		_loopCondition = loopCondition;
+		_testBefore = testBefore;
+		_loopMaximum = loopMaximum;
 	}
 	return self;
 }
@@ -194,10 +287,16 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @property (nonatomic, readwrite, getter=isInterrupting) BOOL interrupting;
 @property (nonatomic, readwrite, strong) WFTimer *timer;
 @property (nonatomic, readwrite, copy) NSString *codeVariable;
+@property (nonatomic, readwrite, copy) NSString *initiatorVariable;
 @end
 
 @interface WFSubProcess ()
 @property (nonatomic, readwrite, getter=isTriggeredByEvent) BOOL triggeredByEvent;
+@property (nonatomic, readwrite, getter=isTransaction) BOOL transaction;
+@property (nonatomic, readwrite, getter=isAdHoc) BOOL adHoc;
+@property (nonatomic, readwrite, getter=isSequential) BOOL sequential;
+@property (nonatomic, readwrite) BOOL cancelRemainingInstances;
+@property (nonatomic, readwrite, strong) WFFeelExpression *completionCondition;
 @end
 
 @implementation WFEventCondition
@@ -218,6 +317,19 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @end
 
 @implementation WFEvent
+{
+	BOOL _goesOn;
+}
+
+- (BOOL)waitsForCompletion
+{
+	return !_goesOn;
+}
+
+- (void)wf_setWaitsForCompletion:(BOOL)waits
+{
+	_goesOn = !waits;
+}
 
 - (NSString *)linkName
 {
@@ -254,6 +366,12 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 - (void)wf_setMessageName:(NSString *)name
 {
 	_messageName = [name copy];
+}
+
+- (void)wf_setParts:(NSArray<WFEvent *> *)parts parallel:(BOOL)parallel
+{
+	_parts = [parts copy];
+	_parallelMultiple = parallel;
 }
 
 - (instancetype)initWithElementId:(NSString *)elementId
@@ -297,11 +415,17 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @end
 
 @interface WFTask ()
+@property (nonatomic, readwrite, getter=isInstantiate) BOOL instantiate;
+@property (nonatomic, copy) NSString *sentMessage;
 @property (nonatomic, readwrite, strong) WFDelegateReference *delegate;
 @property (nonatomic, strong) NSMutableArray<WFListener *> *mutableTaskListeners;
 @property (nonatomic, readwrite, copy) NSString *decisionRef;
 @property (nonatomic, readwrite) WFCalledElementBinding decisionBinding;
 @property (nonatomic, readwrite) NSInteger decisionVersion;
+@property (nonatomic, readwrite, strong) WFFeelExpression *decisionRefExpression;
+@property (nonatomic, readwrite, copy) NSString *decisionVersionTag;
+@property (nonatomic, readwrite, copy) NSString *decisionRefTenantId;
+@property (nonatomic, readwrite, strong) WFFeelExpression *decisionRefTenantIdExpression;
 @property (nonatomic, readwrite, copy) NSString *resultVariable;
 @property (nonatomic, readwrite) WFDecisionResultMapping mapDecisionResult;
 @property (nonatomic, readwrite, strong) WFFeelExpression *assigneeExpression;
@@ -332,7 +456,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 /* A receive task keeps its message where the others keep their topic. */
 - (NSString *)messageName
 {
-	return self.kind == WFTaskKindReceive ? _actionKey : nil;
+	return self.kind == WFTaskKindReceive ? _actionKey : self.kind == WFTaskKindSend ? self.sentMessage : nil;
 }
 
 - (NSString *)actionKey
@@ -379,6 +503,11 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	return self;
 }
 
+- (void)wf_setActivationCondition:(WFFeelExpression *)condition
+{
+	_activationCondition = condition;
+}
+
 @end
 
 @implementation WFSubProcess
@@ -397,6 +526,8 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @end
 
 @interface WFVariableMapping ()
+@property (nonatomic, readwrite, strong) WFFeelExpression *sourceExpression;
+@property (nonatomic, readwrite, getter=isLocal) BOOL local;
 - (instancetype)initWithSource:(NSString *)source
                         target:(NSString *)target
                   allVariables:(BOOL)allVariables
@@ -435,11 +566,33 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	return [[self alloc] initWithSource:nil target:nil allVariables:NO businessKey:YES];
 }
 
++ (instancetype)mappingFromExpression:(WFFeelExpression *)expression to:(NSString *)target
+{
+	WFVariableMapping *mapping = [[self alloc] initWithSource:nil target:target allVariables:NO businessKey:NO];
+	mapping.sourceExpression = expression;
+	return mapping;
+}
+
+- (instancetype)localMapping
+{
+	WFVariableMapping *mapping = [[[self class] alloc] initWithSource:_source target:_target
+	                                                     allVariables:_allVariables businessKey:_businessKey];
+	mapping.sourceExpression = _sourceExpression;
+	mapping.local = !_businessKey;
+	return mapping;
+}
+
 @end
 
 @interface WFCallActivity ()
 @property (nonatomic, readwrite) WFCalledElementBinding binding;
+@property (nonatomic, readwrite) BOOL callsCase;
 @property (nonatomic, readwrite) NSInteger calledElementVersion;
+@property (nonatomic, readwrite, copy) NSString *calledElementVersionTag;
+@property (nonatomic, readwrite, strong) WFFeelExpression *calledElementExpression;
+@property (nonatomic, readwrite, copy) NSString *calledElementTenantId;
+@property (nonatomic, readwrite, strong) WFFeelExpression *calledElementTenantIdExpression;
+@property (nonatomic, readwrite, strong) WFDelegateReference *variableMapping;
 @property (nonatomic, strong) NSMutableArray<WFVariableMapping *> *mutableInputs;
 @property (nonatomic, strong) NSMutableArray<WFVariableMapping *> *mutableOutputs;
 @end
@@ -483,9 +636,16 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 
 @interface WFSequenceFlow ()
 @property (nonatomic, strong) NSMutableArray<WFListener *> *mutableListeners;
+@property (nonatomic, readwrite, copy) NSString *name;
+@property (nonatomic, readwrite, copy) NSArray<NSValue *> *waypoints;
 @end
 
 @implementation WFSequenceFlow
+
+- (NSArray<NSValue *> *)waypoints
+{
+	return _waypoints ?: @[];
+}
 
 - (NSArray<WFListener *> *)listeners
 {
@@ -587,6 +747,46 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 	case WFListenerEventDelete: return @"delete";
 	}
 	return @"";
+}
+
+@end
+
+@implementation WFMessageFlow
+
+- (instancetype)initWithId:(NSString *)flowId
+                    source:(NSString *)sourceId
+             targetProcess:(NSString *)targetProcessKey
+                    target:(NSString *)targetId
+                   message:(NSString *)messageName
+{
+	if ((self = [super init])) {
+		_flowId = [flowId copy];
+		_sourceId = [sourceId copy];
+		_targetProcessKey = [targetProcessKey copy];
+		_targetId = [targetId copy];
+		_messageName = [messageName copy];
+	}
+	return self;
+}
+
+@end
+
+@implementation WFCorrelationProperty
+
+- (instancetype)initWithName:(NSString *)name retrievals:(NSDictionary *)retrievals
+{
+	if ((self = [super init])) {
+		_name = [name copy];
+		_retrievals = [retrievals copy];
+	}
+	return self;
+}
+
+- (id)valueOfMessage:(NSString *)messageName payload:(NSDictionary *)payload
+{
+	WFFeelExpression *retrieval = messageName != nil ? [_retrievals objectForKey:messageName] : nil;
+	id value = [retrieval valueWithVariables:payload ?: @{}];
+	return value == [NSNull null] ? nil : value;
 }
 
 @end

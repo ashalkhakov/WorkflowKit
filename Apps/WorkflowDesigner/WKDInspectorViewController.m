@@ -73,7 +73,7 @@ WKDShapeOf(NSArray<WKDSection *> *sections)
 - (NSString *)wantedId
 {
 	if (_showingProcess) {
-		return WKDAttribute([self editor].model.process, @"id");
+		return [self editor].model.processId;
 	}
 	NSArray *selected = _processEditor.selection.selectedIds;
 	return [selected count] == 1 ? [selected firstObject] : nil;
@@ -94,7 +94,7 @@ WKDShapeOf(NSArray<WKDSection *> *sections)
 - (void)show
 {
 	NSString *elementId = [self wantedId];
-	NSArray *sections = elementId != nil ? WKDSectionsFor([self editor], elementId) : @[];
+	NSArray *sections = elementId != nil ? [WKDInspection sectionsIn:[self editor] of:elementId] : @[];
 	NSString *shape = WKDShapeOf(sections);
 	if (![shape isEqualToString:_shape] || ![elementId isEqualToString:_elementId ?: @""]
 	    || (elementId == nil) != (_elementId == nil) || [self editor] != _builtOn) {

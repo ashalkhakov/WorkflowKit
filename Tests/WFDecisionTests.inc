@@ -23,6 +23,19 @@ WFApprovalDmn(NSString *limit, NSString *hitPolicy)
 	return [xml dataUsingEncoding:NSUTF8StringEncoding];
 }
 
+/* The approval decision, under another key or with camunda:versionTag. */
+static NSData *
+WFRetaggedDmn(NSData *dmn, NSString *key, NSString *versionTag)
+{
+	NSString *xml = [[NSString alloc] initWithData:dmn encoding:NSUTF8StringEncoding];
+	xml = [xml stringByReplacingOccurrencesOfString:@"id=\"d\""
+		withString:@"xmlns:camunda=\"http://camunda.org/schema/1.0/dmn\" id=\"d\""];
+	xml = [xml stringByReplacingOccurrencesOfString:@"<decision id=\"approval\""
+		withString:[NSString stringWithFormat:@"<decision id=\"%@\"%@", key,
+			versionTag != nil ? [NSString stringWithFormat:@" camunda:versionTag=\"%@\"", versionTag] : @""]];
+	return [xml dataUsingEncoding:NSUTF8StringEncoding];
+}
+
 /* start -> decide (the business rule task) -> end */
 - (NSData *)decidingProcess:(void (^)(WFDefinitionBuilder *b))configure
 {
@@ -56,6 +69,33 @@ WFApprovalDmn(NSString *limit, NSString *hitPolicy)
 	XCTAssertNotNil(instance, @"%@", error);
 	XCTAssertTrue(instance.ended);
 	return [engine.historyService historicVariablesForProcessInstance:instance.processInstanceId];
+}
+
+/* A decision service deploys as a decision of its own: a business rule
+ * task calls it by its key, and it calls a business knowledge model. */
+- (void)testABusinessRuleTaskCallsADecisionService
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *dmn =
+		@"<definitions xmlns=\"https://www.omg.org/spec/DMN/20191111/MODEL/\" id=\"d\" name=\"D\" namespace=\"n\">"
+		@"<inputData id=\"amountData\" name=\"amount\"><variable name=\"amount\"/></inputData>"
+		@"<businessKnowledgeModel id=\"limit\" name=\"Limit\"><variable name=\"Limit\"/>"
+		@"<encapsulatedLogic><formalParameter name=\"tier\"/>"
+		@"<literalExpression><text>if tier = \"gold\" then 5000 else 1000</text></literalExpression>"
+		@"</encapsulatedLogic></businessKnowledgeModel>"
+		@"<decision id=\"outcome\" name=\"outcome\"><variable name=\"outcome\"/>"
+		@"<knowledgeRequirement><requiredKnowledge href=\"#limit\"/></knowledgeRequirement>"
+		@"<literalExpression><text>if amount &lt;= Limit(\"gold\") then \"approved\" else \"review\"</text>"
+		@"</literalExpression></decision>"
+		@"<decisionService id=\"approval\" name=\"Approval\"><outputDecision href=\"#outcome\"/>"
+		@"<inputData href=\"#amountData\"/></decisionService></definitions>";
+	[self deploy:@{ @"approval.dmn": [dmn dataUsingEncoding:NSUTF8StringEncoding],
+	                @"deciding.bpmn": [self decidingProcess:nil] }
+	      engine:engine name:@"service"];
+	XCTAssertEqualObjects([[self decide:@{ @"amount": @3000 } engine:engine] objectForKey:@"result"],
+		(@{ @"outcome": @"approved" }));
+	XCTAssertEqualObjects([[self decide:@{ @"amount": @9000 } engine:engine] objectForKey:@"result"],
+		(@{ @"outcome": @"review" }));
 }
 
 - (void)testDeploysDecisionsBesideProcesses
@@ -149,6 +189,58 @@ WFApprovalDmn(NSString *limit, NSString *hitPolicy)
 		@"approved", @"the latest version: a limit of 10000");
 }
 
+- (void)testTheVersionTagBindingPicksTheLatestTaggedDecision
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	[self deploy:@{ @"approval.dmn": WFRetaggedDmn(WFApprovalDmn(@"100", @"FIRST"), @"approval", @"strict"),
+	                @"deciding.bpmn": [self decidingProcess:^(WFDefinitionBuilder *b) {
+		[b setDecisionVersionTag:@"lenient" forElement:@"decide"];
+	}] } engine:engine name:@"v1"];
+	[self deploy:@{ @"approval.dmn": WFRetaggedDmn(WFApprovalDmn(@"10000", @"FIRST"), @"approval", @"lenient") }
+	      engine:engine name:@"v2"];
+	[self deploy:@{ @"approval.dmn": WFApprovalDmn(@"1", @"FIRST") } engine:engine name:@"v3"];
+	NSDictionary *amount = @{ @"amount": @500 };
+	XCTAssertEqualObjects([[[self decide:amount engine:engine] objectForKey:@"result"] objectForKey:@"outcome"],
+		@"approved", @"version 2, the one tagged lenient, not the latest");
+	[self deploy:@{ @"approval.dmn": WFRetaggedDmn(WFApprovalDmn(@"10", @"FIRST"), @"approval", @"lenient") }
+	      engine:engine name:@"v4"];
+	XCTAssertEqualObjects([[[self decide:amount engine:engine] objectForKey:@"result"] objectForKey:@"outcome"],
+		@"review", @"version 4, now the latest tagged lenient");
+
+	[self deploy:@{ @"deciding.bpmn": [self decidingProcess:^(WFDefinitionBuilder *b) {
+		[b setDecisionVersionTag:@"nowhere" forElement:@"decide"];
+	}] } engine:engine name:@"untagged"];
+	XCTAssertNil([engine.runtimeService startProcessInstanceByKey:@"deciding" variables:amount error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"tagged nowhere"].location != NSNotFound, @"%@", error);
+}
+
+- (void)testADecisionRefExpressionPicksTheDecision
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	WFFeelExpression *which = [WFFeelExpression expressionWithCamunda7String:@"which" error:&error];
+	XCTAssertNotNil(which, @"%@", error);
+	NSError *buildError = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"deciding"];
+	[[[b addStart:@"start"] addBusinessRuleTask:@"decide" decisionExpression:which resultVariable:@"result"
+	                                     mapping:WFDecisionResultMappingSingleResult] addEnd:@"end"];
+	[[b connect:@"start" to:@"decide"] connect:@"decide" to:@"end"];
+	NSString *xml = [WFBpmnWriter XMLStringFromDefinition:[b build:&buildError] error:&buildError];
+	XCTAssertNotNil(xml, @"%@", buildError);
+	[self deploy:@{ @"approval.dmn": WFApprovalDmn(@"100", @"FIRST"),
+	                @"audit.dmn": WFRetaggedDmn(WFApprovalDmn(@"10000", @"FIRST"), @"audit", nil),
+	                @"deciding.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] } engine:engine name:@"both"];
+	XCTAssertEqualObjects([[[self decide:(@{ @"amount": @500, @"which": @"approval" }) engine:engine]
+		objectForKey:@"result"] objectForKey:@"outcome"], @"review");
+	XCTAssertEqualObjects([[[self decide:(@{ @"amount": @500, @"which": @"audit" }) engine:engine]
+		objectForKey:@"result"] objectForKey:@"outcome"], @"approved");
+	XCTAssertNil([engine.runtimeService startProcessInstanceByKey:@"deciding" variables:@{ @"amount": @1 }
+	                                                        error:&error], @"which is not set");
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"not the key of a decision"].location != NSNotFound,
+		@"%@", error);
+}
+
 - (void)testTheDecisionServiceAndHistory
 {
 	NSError *error = nil;
@@ -212,9 +304,20 @@ WFApprovalDmn(NSString *limit, NSString *hitPolicy)
 	XCTAssertEqualObjects(task.resultVariable, @"outcome");
 	XCTAssertEqual(task.mapDecisionResult, WFDecisionResultMappingCollectEntries);
 
-	NSString *tagged = [xml stringByReplacingOccurrencesOfString:@"decisionRefBinding=\"version\""
-	                                                  withString:@"decisionRefBinding=\"versionTag\""];
-	XCTAssertNil([WFBpmnReader definitionFromXMLString:tagged error:&error]);
+	NSString *untagged = [xml stringByReplacingOccurrencesOfString:@"decisionRefBinding=\"version\""
+	                                                    withString:@"decisionRefBinding=\"versionTag\""];
+	XCTAssertNil([WFBpmnReader definitionFromXMLString:untagged error:&error], @"no camunda:decisionRefVersionTag");
+	NSString *tagged = [untagged stringByReplacingOccurrencesOfString:@"camunda:decisionRefVersion=\"3\""
+	                                                       withString:@"camunda:decisionRefVersionTag=\"2.0\""];
+	tagged = [tagged stringByReplacingOccurrencesOfString:@"camunda:decisionRef=\"approval\""
+	                                           withString:@"camunda:decisionRef=\"${kind}\""];
+	written = [WFBpmnWriter XMLStringFromDefinition:[WFBpmnReader definitionFromXMLString:tagged error:&error]
+	                                          error:&error];
+	task = (WFTask *)[[WFBpmnReader definitionFromXMLString:written error:&error] nodeWithId:@"rule"];
+	XCTAssertEqual(task.decisionBinding, WFCalledElementBindingVersionTag, @"%@\n%@", error, written);
+	XCTAssertEqualObjects(task.decisionVersionTag, @"2.0");
+	XCTAssertNil(task.decisionRef);
+	XCTAssertEqualObjects([task.decisionRefExpression valueWithVariables:@{ @"kind": @"audit" }], @"audit");
 	NSString *unmapped = [xml stringByReplacingOccurrencesOfString:@"mapDecisionResult=\"collectEntries\""
 	                                                    withString:@"mapDecisionResult=\"everything\""];
 	XCTAssertNil([WFBpmnReader definitionFromXMLString:unmapped error:&error]);

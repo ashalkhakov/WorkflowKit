@@ -131,6 +131,29 @@ WKDEntries(WKDDmnEditor *editor, NSString *decisionId)
 	XCTAssertEqualObjects([result singleResult:NULL], expected, @"%@", error);
 }
 
+/* PRIORITY ranks the matching rules by an output's values, which the
+ * column holds and writes; the engine reads both. */
+- (void)testOutputValuesRankRulesForPriority
+{
+	WKDDmnEditor *editor = [self dishes];
+	[editor setHitPolicy:@"PRIORITY" aggregation:nil of:@"dish"];
+	[editor setColumn:2 property:@"outputValues" to:@" \"Stew\",\"Roastbeef\" " of:@"dish"];
+	WKDDmnDecision *dish = [editor decisionWithId:@"dish"];
+	XCTAssertEqualObjects(dish.hitPolicy, @"PRIORITY");
+	XCTAssertEqualObjects([dish.outputs[0] outputValues], @"\"Stew\",\"Roastbeef\"");
+	XCTAssertEqualObjects([dish hitPolicyLetter], @"P");
+	NSError *error = nil;
+	WFDecisionDefinition *read = [WKDEngineReads(editor, &error) objectForKey:@"dish"];
+	XCTAssertNotNil(read, @"%@", error);
+	XCTAssertEqual(read.table.hitPolicy, WFHitPolicyPriority);
+	WFDecisionResult *result = [read evaluateWithVariables:@{ @"season": @"Winter", @"guestCount": @4 }
+	                                                inputs:nil error:&error];
+	XCTAssertEqualObjects([result singleEntry:NULL], @"Stew", @"both match; Stew ranks first: %@", error);
+	[editor setColumn:2 property:@"outputValues" to:@"" of:@"dish"];
+	XCTAssertNil([[editor decisionWithId:@"dish"].outputs[0] outputValues]);
+	XCTAssertTrue([[editor.document XMLString] rangeOfString:@"outputValues"].location == NSNotFound);
+}
+
 - (void)testRulesAreAddedCopiedMovedAndDeleted
 {
 	NSUndoManager *undo = [[NSUndoManager alloc] init];

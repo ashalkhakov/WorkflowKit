@@ -59,6 +59,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFLaunchSQLiteTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingSQLiteTests : WFSQLiteTestCase
 @end
 
@@ -136,6 +143,41 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFAdHocSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFAdHocSQLiteTests
+#include "WFAdHocTests.inc"
+@end
+
+@interface WFTenantSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFTenantSQLiteTests
+#include "WFTenantTests.inc"
+@end
+
+@interface WFCaseSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFCaseSQLiteTests
+#include "WFCaseTests.inc"
+@end
+
+@interface WFTransactionSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFTransactionSQLiteTests
+#include "WFTransactionTests.inc"
+@end
+
+@interface WFMigrationSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFMigrationSQLiteTests
+#include "WFMigrationTests.inc"
+@end
+
 @interface WFOperationsSQLiteTests : WFSQLiteTestCase
 @end
 
@@ -178,6 +220,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFCollaborationSQLiteTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionSQLiteTests : WFSQLiteTestCase
 @end
 
@@ -192,11 +241,11 @@
 #include "WFModificationTests.inc"
 @end
 
-@interface WFMigrationSQLiteTests : WFSQLiteTestCase
+@interface WFStoreMigrationSQLiteTests : WFSQLiteTestCase
 @end
 
-@implementation WFMigrationSQLiteTests
-#include "WFMigrationTests.inc"
+@implementation WFStoreMigrationSQLiteTests
+#include "WFStoreMigrationTests.inc"
 @end
 
 @interface WFDelegationSQLiteTests : WFSQLiteTestCase

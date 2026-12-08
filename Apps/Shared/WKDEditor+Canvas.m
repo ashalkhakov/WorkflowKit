@@ -12,29 +12,15 @@
 
 - (void)setName:(NSString *)name of:(NSString *)elementId
 {
-	NSXMLElement *element = [self elementWithId:elementId];
-	if (element == nil) {
-		return;
-	}
+	WKDModelElement *modelled = [self settingsHolder:elementId];
 	NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 	NSString *value = [trimmed length] > 0 ? trimmed : nil;
-	BOOL annotation = WKDIs(element, WKDBpmnNamespace, @"textAnnotation");
-	NSString *now = annotation ? WKDChildText(element, WKDBpmnNamespace, @"text") : WKDAttribute(element, @"name");
-	if ((now == nil && value == nil) || [now isEqualToString:value]) {
-		return;
-	}
-	WKDModelElement *modelled = [self.model nodeWithId:elementId] ?: [self.model flowWithId:elementId]
-		?: (WKDModelElement *)[self.model laneWithId:elementId];
-	if (modelled == nil) {
-		[self edit:elementId action:@"Rename" with:^(NSXMLElement *edited, NSXMLDocument *document) {
-			WKDLogAttribute(self.model.journal, edited, @"name", value);
-		}];
+	if (modelled == nil || (modelled.name == nil && value == nil) || [modelled.name isEqualToString:value]) {
 		return;
 	}
 	[self change:@"Rename" with:^{
 		[modelled willChange];
 		modelled.name = value;
-		[self.model write];
 	}];
 }
 
@@ -42,6 +28,9 @@
 {
 	WKDFlow *flow = [self.model flowWithId:flowId];
 	WKDNode *node = [self.model nodeWithId:nodeId];
+	if (flow.isMessageFlow) {
+		return [self reconnectMessageFlow:flow atSource:atSource to:nodeId error:reason];
+	}
 	NSString *refusal = nil;
 	if (flow == nil || flow.isAssociation) {
 		refusal = @"Only a sequence flow's ends are moved.";
@@ -50,7 +39,7 @@
 	} else if ((atSource ? flow.source : flow.target) == node) {
 		return YES;
 	} else {
-		refusal = [self refusalToConnect:atSource ? node : flow.source to:atSource ? flow.target : node except:flowId];
+		refusal = [atSource ? node : flow.source refusalToFlowTo:atSource ? flow.target : node except:flowId];
 	}
 	if (refusal != nil) {
 		if (reason != NULL) {
@@ -70,7 +59,6 @@
 		} else {
 			[model setTarget:end ofFlow:flow];
 		}
-		[model write];
 		[self reroute:flow];
 		if (!NSIsEmptyRect(label)) {
 			/* Its name follows its middle. */
@@ -78,6 +66,42 @@
 			[self setLabelBounds:NSOffsetRect(label, NSMinX(after) - NSMinX(before), NSMinY(after) - NSMinY(before))
 			                  of:flowId];
 		}
+	}];
+	return YES;
+}
+
+/* A message flow's end moved to another node or pool. */
+- (BOOL)reconnectMessageFlow:(WKDFlow *)flow atSource:(BOOL)atSource to:(NSString *)endId error:(NSString **)reason
+{
+	if ([(atSource ? flow.sourceId : flow.targetId) isEqualToString:endId]) {
+		return YES;
+	}
+	WKDModelElement *end = [self.model nodeWithId:endId] ?: (WKDModelElement *)[self.model laneWithId:endId];
+	WKDModelElement *source = flow.source ?: (WKDModelElement *)flow.sourcePool;
+	WKDModelElement *target = flow.target ?: (WKDModelElement *)flow.targetPool;
+	NSString *refusal = [self.model refusalOfMessageFlowFrom:atSource ? end : source to:atSource ? target : end
+	                                                  except:flow.elementId];
+	if (refusal != nil) {
+		if (reason != NULL) {
+			*reason = refusal;
+		}
+		return NO;
+	}
+	NSString *flowId = flow.elementId;
+	[self change:@"Reconnect" with:^{
+		WKDModel *model = self.model;
+		WKDFlow *moved = [model flowWithId:flowId];
+		WKDNode *node = [model nodeWithId:endId];
+		WKDLane *pool = node == nil ? [model laneWithId:endId] : nil;
+		[moved willChange];
+		if (atSource) {
+			[model setSource:node ofFlow:moved];
+			moved.sourcePool = pool;
+		} else {
+			[model setTarget:node ofFlow:moved];
+			moved.targetPool = pool;
+		}
+		[self reroute:moved];
 	}];
 	return YES;
 }

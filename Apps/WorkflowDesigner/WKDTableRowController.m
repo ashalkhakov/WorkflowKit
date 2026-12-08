@@ -217,9 +217,8 @@ static void *WKDRowsContext = &WKDRowsContext;
 	WKDColumn *edited = [columns objectAtIndex:(NSUInteger)column];
 	NSText *text = [[notification userInfo] objectForKey:@"NSFieldEditor"];
 	if (edited.holdsExpression && [text isKindOfClass:[NSText class]] && self.explained != nil) {
-		NSError *problem = [WFFeelExpression problemInText:[text string] place:edited.place];
-		self.explained(problem != nil ? [NSString stringWithFormat:@"%@: %@", edited.title,
-		                                                           [problem localizedDescription]] : nil);
+		NSString *problem = [edited problemWithText:[text string]];
+		self.explained(problem != nil ? [NSString stringWithFormat:@"%@: %@", edited.title, problem] : nil);
 	}
 }
 
@@ -277,11 +276,7 @@ static void *WKDRowsContext = &WKDRowsContext;
 - (NSString *)tableView:(NSTableView *)tableView toolTipForCell:(NSCell *)cell rect:(NSRectPointer)rect
             tableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row mouseLocation:(NSPoint)mouseLocation
 {
-	WKDColumn *column = [self columnOf:tableColumn];
-	if (!column.holdsExpression) {
-		return nil;
-	}
-	return [[WFFeelExpression problemInText:[cell stringValue] ?: @"" place:column.place] localizedDescription];
+	return [[self columnOf:tableColumn] problemWithText:[cell stringValue]];
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)notification

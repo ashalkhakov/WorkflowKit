@@ -46,9 +46,11 @@
 - (IBAction)alignBottomEdges:(id)sender;
 - (IBAction)distributeAcross:(id)sender;
 - (IBAction)distributeDown:(id)sender;
-/* The process in a pool of its own; a lane after the one selected, or at
- * the bottom of the pool. */
+/* The process in a pool of its own; another participant's pool, with a
+ * process of its own, under the pools; a lane after the one selected, or
+ * at the bottom of the selected lane's or pool's pool, else the process's. */
 - (IBAction)addPool:(id)sender;
+- (IBAction)addParticipant:(id)sender;
 - (IBAction)addLane:(id)sender;
 /* A Change Type item's type (its represented object), for the selected node. */
 - (IBAction)changeType:(id)sender;

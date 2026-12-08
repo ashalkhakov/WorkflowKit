@@ -40,7 +40,7 @@ for: what the next step would fail on.
 the engine would take it, writes it as a `.wfdeployment`:
 
 ```sh
-wf-build [-name NAME] [-o OUTPUT.wfdeployment] DIRECTORY
+wf-build [-advice] [-name NAME] [-o OUTPUT.wfdeployment] DIRECTORY
 ```
 
 The name is the directory's, without an extension, unless `-name` gives
@@ -50,6 +50,21 @@ links each one to its line:
 
 ```
 loan-application.bpmn:42:7: error: underwrite: form underwrite.xhtml is not in the deployment
+```
+
+With `-advice` (`WF_ADVICE=yes` in the make fragment) it also says where a
+process it takes is not well-formed, as warnings that do not stop the
+build: one start and one end event, splits and merges in blocks, every
+element on a path from start to end (`WFStructureAdvisor.h`); and where it
+is not sound: a token stuck at a join, a loop with no way out, two tokens
+on one flow, an end event reached twice, an element that can never run,
+and, between a collaboration's pools, a receiver waiting for a message
+that is not sent or a message never received,
+each with the steps that lead there (`WFSoundnessChecker.h`). The
+designer shows the same advice as warnings in UDCode's issues.
+
+```
+order-fulfilment.bpmn:13:5: warning: inStock: opens no block: its branches do not meet again at one exclusive gateway
 ```
 
 A `.wfdeployment` is a directory (`WFBuiltDeployment.h`): `Deployment.plist`,
@@ -107,27 +122,64 @@ Every `.wfdeployment` in the bundle's resources is deployed, in name order,
 unless the latest deployment of that name is the same byte for byte. So
 the first launch deploys everything, a later launch of the same build
 deploys nothing, and a launch of a build whose processes changed deploys
-them again:
+them again. This is the only way processes reach a running engine: the
+API and the apps deploy nothing, so a change goes through the build, its
+tests and a release like any other change to the application.
 
 - every process and decision in a changed deployment gets the next version,
   even those whose own file did not change;
 - new instances start on the latest version, and the old versions' timer
   and message starts are replaced by the new version's;
-- running instances stay on the version they started on. Moving them is
-  `-[WFRuntimeService migrateProcessInstances:plan:error:]`, which nothing
-  runs at deploy;
+- running instances stay on the version they started on, unless the
+  deployment ships a migration plan (below);
 - call activities and business rule tasks follow their binding: `latest`
   (the default), `deployment` or `version`.
 
-What happens to a process no longer shipped, whether a launch deploys all
-or nothing, and launches racing against one database are not decided yet:
-[WorkflowKit#3](https://github.com/ashalkhakov/WorkflowKit/issues/3).
+A launch stores all of its deployments in one transaction, or, when one
+is refused, none of them: the error names the deployment and says why.
+Several instances of an application launching against one database at once
+store each new version once. A launch that another saved before reads what
+it stored and finds nothing left to deploy.
 
-**wf-serve** deploys built deployments too: its `Deployments` setting
-(`OData/WFODataServer.h`) names directories, each holding deployments'
-directories or `.wfdeployment`s, or `.wfdeployment`s themselves, deployed
-the same way when it starts. `make -C Server check` runs the purchase
-request as `wf-build` built it.
+A deployment that an earlier build shipped and this one does not is
+withdrawn. Its definitions are suspended, so they start nothing: not
+by the API, and not by their timer, message or signal starts. Their running
+instances carry on to their end. If a later build ships it again, it is
+activated. Deployments made otherwise, through the library's
+`-deployResources:...` by a test or an embedding application, are not a
+launch's to withdraw.
+
+### Migration plans
+
+To move the running instances of a process's older versions to the
+version a build ships, put `migration.plist` beside its BPMN. It is keyed
+by process key: each plan's `Activities` maps a source activity's id to
+its target's, and `MapEqualActivities` (`YES` unless `NO`) maps the
+activities of the same id and kind as well:
+
+```xml
+<dict>
+  <key>loan-application</key>
+  <dict>
+    <key>Activities</key>
+    <dict><key>assess</key><string>underwrite</string></dict>
+  </dict>
+</dict>
+```
+
+`wf-build` refuses a plan for a process the deployment does not have, or
+one whose target is not in the process. After storing, the launch moves
+the instances (`-[WFRuntimeService migrateProcessInstances:plan:error:]`).
+If one cannot move, the error says which; the deployments stay stored.
+Without a plan, instances stay where they are.
+
+**wf-serve** deploys what `wf-build` built, as an application launches. Its
+`Deployments` setting (`OData/WFODataServer.h`) names `.wfdeployment`s, or
+directories of them, all deployed in one launch when it starts. A directory
+of loose BPMN is refused, with the `wf-build` command that builds it.
+`make -C Server run` builds the example deployments into
+`Server/obj/deployments` and serves them, and `make -C Server check` builds
+the purchase request and a worker's process into `Server/obj/check-deployments`.
 
 ## Testing
 

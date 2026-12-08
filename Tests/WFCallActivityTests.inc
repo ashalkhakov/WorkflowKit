@@ -330,14 +330,15 @@ WFCallActivityXML(NSString *elementId, NSString *attributes, NSString *extension
 - (void)testCallActivityFeaturesTheEngineDoesNotRunAreRejected
 {
 	NSArray *cases = @[
-		@[ @" calledElement=\"${key}\"", @"", @"expression" ],
-		@[ @" camunda:calledElementBinding=\"versionTag\"", @"", @"versionTag" ],
+		@[ @" camunda:calledElementBinding=\"versionTag\"", @"", @"calledElementVersionTag" ],
 		@[ @" camunda:calledElementBinding=\"version\"", @"", @"calledElementVersion" ],
-		@[ @"", @"<camunda:in sourceExpression=\"${a}\" target=\"b\"/>", @"sourceExpression" ],
-		@[ @"", @"<camunda:out local=\"true\" variables=\"all\"/>", @"local" ],
+		@[ @" camunda:calledElementTenantId=\"\"", @"", @"calledElementTenantId is empty" ],
+		@[ @" camunda:calledElementTenantId=\"=a +\"", @"", @"calledElementTenantId" ],
+		@[ @" camunda:caseRef=\"review\"", @"", @"not both" ],
+		@[ @" camunda:variableMappingDelegateExpression=\"${a + b}\"", @"", @"not a name" ],
 		@[ @"", @"<camunda:out businessKey=\"#{execution.processBusinessKey}\"/>", @"businessKey" ],
 		@[ @"", @"<camunda:in source=\"a\"/>", @"target" ],
-		@[ @" camunda:variableMappingClass=\"org.example.Mapping\"", @"", @"variableMappingClass" ],
+		@[ @"", @"<camunda:in sourceExpression=\"${a +}\" target=\"b\"/>", @"sourceExpression" ],
 	];
 	for (NSArray *c in cases) {
 		NSString *attributes = [c objectAtIndex:0];
@@ -352,5 +353,210 @@ WFCallActivityXML(NSString *elementId, NSString *attributes, NSString *extension
 		XCTAssertNil(definitions, @"%@ was accepted", c);
 		XCTAssertTrue([[error localizedDescription] rangeOfString:[c objectAtIndex:2]].location
 			!= NSNotFound, @"%@: %@", [c objectAtIndex:2], error);
+	}
+}
+
+#pragma mark - Bindings by tag and expression, local and expression mappings, mapping delegates
+
+/* A process that waits in a user task, with camunda:versionTag. */
+- (WFProcessDefinition *)waitingProcess:(NSString *)key task:(NSString *)taskId tag:(NSString *)versionTag
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:key];
+	[[[b addStart:@"s"] addUserTask:taskId name:taskId assignee:@"ann"] addEnd:@"e"];
+	[[b connect:@"s" to:taskId] connect:taskId to:@"e"];
+	[b setProcessVersionTag:versionTag];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	return definition;
+}
+
+- (NSInteger)calledVersion:(NSString *)processInstanceId engine:(WFProcessEngine *)engine
+{
+	WFProcessInstance *child = [self onlyCalled:processInstanceId engine:engine];
+	return [engine.repositoryService definitionWithId:child.definitionId error:NULL].version;
+}
+
+- (void)testTheVersionTagBindingCallsTheLatestTaggedVersion
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	[self deploy:[self waitingProcess:@"review" task:@"v1" tag:@"1.0"] engine:engine];
+	[self deploy:[self waitingProcess:@"review" task:@"v2" tag:@"2.0"] engine:engine];
+	[self deploy:[self waitingProcess:@"review" task:@"v3" tag:nil] engine:engine];
+	XCTAssertEqualObjects([engine.repositoryService definitionForKey:@"review" version:2 error:NULL].versionTag,
+		@"2.0", @"the tag is deployed with the process");
+	[self deploy:[self caller:@"review" configure:^(WFDefinitionBuilder *b) {
+		[b setVersionTag:@"1.0" forElement:@"call"];
+	}] engine:engine];
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"caller" variables:nil
+	                                                           error:&error].processInstanceId;
+	XCTAssertNotNil(pid, @"%@", error);
+	XCTAssertEqual([self calledVersion:pid engine:engine], (NSInteger)1);
+
+	[self deploy:[self waitingProcess:@"review" task:@"v4" tag:@"1.0"] engine:engine];
+	pid = [engine.runtimeService startProcessInstanceByKey:@"caller" variables:nil error:&error].processInstanceId;
+	XCTAssertEqual([self calledVersion:pid engine:engine], (NSInteger)4, @"the latest tagged 1.0");
+
+	[self deploy:[self caller:@"review" configure:^(WFDefinitionBuilder *b) {
+		[b setVersionTag:@"9.9" forElement:@"call"];
+	}] engine:engine];
+	XCTAssertNil([engine.runtimeService startProcessInstanceByKey:@"caller" variables:nil error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"no version of review tagged 9.9"].location
+		!= NSNotFound, @"%@", error);
+}
+
+- (void)testACalledElementExpressionPicksTheProcess
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	[self deploy:[self waitingProcess:@"review" task:@"check"] engine:engine];
+	[self deploy:[self waitingProcess:@"audit" task:@"inspect"] engine:engine];
+	WFFeelExpression *key = [WFFeelExpression expressionWithString:@"kind + \"\"" error:&error];
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"caller"];
+	[[[b addStart:@"start"] addCallActivity:@"call" calledElementExpression:key] addEnd:@"end"];
+	[[b connect:@"start" to:@"call"] connect:@"call" to:@"end"];
+	[self deploy:[b build:&error] engine:engine];
+	for (NSString *kind in @[ @"review", @"audit" ]) {
+		NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"caller" variables:@{ @"kind": kind }
+		                                                           error:&error].processInstanceId;
+		XCTAssertNotNil(pid, @"%@", error);
+		XCTAssertEqualObjects([self onlyCalled:pid engine:engine].definitionKey, kind);
+	}
+	XCTAssertNil([engine.runtimeService startProcessInstanceByKey:@"caller" variables:@{ @"kind": @7 } error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"not the key of a process"].location != NSNotFound,
+		@"%@", error);
+}
+
+/* The call activity's input parameter "limit" is its own variable; the
+ * process has another "limit". */
+- (void)testLocalAndExpressionMappings
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	[self deploy:[self waitingProcess:@"review" task:@"check"] engine:engine];
+	WFFeelExpression *doubled = [WFFeelExpression expressionWithString:@"amount * 2" error:&error];
+	WFFeelExpression *shouted = [WFFeelExpression expressionWithString:@"verdict + \"!\"" error:&error];
+	[self deploy:[self caller:@"review" configure:^(WFDefinitionBuilder *b) {
+		[b addInputParameter:@"limit" value:@"=5" forElement:@"call"];
+		[[b addInput:[[WFVariableMapping allVariables] localMapping] forElement:@"call"]
+			addInput:[WFVariableMapping mappingFromExpression:doubled to:@"twice"] forElement:@"call"];
+		[[b addOutput:[WFVariableMapping mappingFromExpression:shouted to:@"shout"] forElement:@"call"]
+			addOutput:[[WFVariableMapping mappingFrom:@"verdict" to:@"kept"] localMapping] forElement:@"call"];
+		[b addOutputParameter:@"final" value:@"=kept" forElement:@"call"];
+	}] engine:engine];
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"caller"
+		variables:@{ @"amount": @10, @"limit": @99 } error:&error].processInstanceId;
+	XCTAssertNotNil(pid, @"%@", error);
+	WFProcessInstance *child = [self onlyCalled:pid engine:engine];
+	XCTAssertEqualObjects([engine.runtimeService variablesForProcessInstance:child.processInstanceId error:NULL],
+		(@{ @"limit": @5, @"twice": @20 }), @"only the activity's own, and the expression's value");
+	[self complete:@"check" of:child.processInstanceId engine:engine variables:@{ @"verdict": @"ok" }];
+	NSDictionary *variables = [engine.runtimeService variablesForProcessInstance:pid error:NULL];
+	XCTAssertEqualObjects([variables objectForKey:@"shout"], @"ok!");
+	XCTAssertEqualObjects([variables objectForKey:@"final"], @"ok", @"read by the output parameter");
+	XCTAssertNil([variables objectForKey:@"kept"], @"set on the activity, not the process");
+	XCTAssertEqualObjects([variables objectForKey:@"limit"], @99);
+}
+
+- (void)testAVariableMappingDelegateAddsToTheMappings
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	[engine registerDelegate:[[WFRecordingVariableMapping alloc] init] forName:@"mapping"];
+	[self deploy:[self waitingProcess:@"review" task:@"check"] engine:engine];
+	[self deploy:[self caller:@"review" configure:^(WFDefinitionBuilder *b) {
+		[b addInput:[WFVariableMapping mappingFrom:@"amount" to:@"sum"] forElement:@"call"];
+		[b setVariableMapping:[WFDelegateReference referenceToDelegate:@"mapping" fields:@[]] forElement:@"call"];
+	}] engine:engine];
+	NSString *pid = [engine.runtimeService startProcessInstanceByKey:@"caller" variables:@{ @"amount": @10 }
+	                                                           error:&error].processInstanceId;
+	XCTAssertNotNil(pid, @"%@", error);
+	WFProcessInstance *child = [self onlyCalled:pid engine:engine];
+	XCTAssertEqualObjects([engine.runtimeService variablesForProcessInstance:child.processInstanceId error:NULL],
+		(@{ @"sum": @10, @"mappedIn": @1, @"caller": @"call" }));
+	[self complete:@"check" of:child.processInstanceId engine:engine variables:@{ @"verdict": @"ok" }];
+	XCTAssertEqualObjects([[engine.runtimeService variablesForProcessInstance:pid error:NULL]
+		objectForKey:@"mappedOut"], @"ok");
+
+	XCTAssertNil(([engine.runtimeService startProcessInstanceByKey:@"caller"
+		variables:@{ @"amount": @1, @"refuse": @YES } error:&error]));
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"the variable mapping of call: refused"].location
+		!= NSNotFound, @"%@", error);
+}
+
+- (void)testReadsAndWritesTheCallActivityExtras
+{
+	NSError *error = nil;
+	NSString *call = WFCallActivityXML(@"call",
+		@" camunda:calledElementBinding=\"versionTag\" camunda:calledElementVersionTag=\"1.0\""
+		 @" camunda:variableMappingDelegateExpression=\"${mapping}\"",
+		@"<camunda:in source=\"a\" target=\"b\" local=\"true\"/>"
+		 @"<camunda:in sourceExpression=\"${a + 1}\" target=\"c\"/>"
+		 @"<camunda:out variables=\"all\" local=\"true\"/>");
+	call = [call stringByReplacingOccurrencesOfString:@"calledElement=\"child\"" withString:@"calledElement=\"${kind}\""];
+	NSString *document = [WFCallerDocument(call) stringByReplacingOccurrencesOfString:
+		@"<bpmn:process id=\"parent\" isExecutable=\"true\">"
+		withString:@"<bpmn:process id=\"parent\" isExecutable=\"true\" camunda:versionTag=\"3.1\">"];
+	NSArray *read = [WFBpmnReader definitionsFromData:[document dataUsingEncoding:NSUTF8StringEncoding] error:&error];
+	XCTAssertEqual([read count], (NSUInteger)2, @"%@", error);
+	WFProcessDefinition *parent = [read lastObject];
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:parent error:&error];
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertEqualObjects(again.versionTag, @"3.1", @"%@\n%@", error, written);
+	WFCallActivity *node = (WFCallActivity *)[again nodeWithId:@"call"];
+	XCTAssertNil(node.calledElement);
+	XCTAssertEqualObjects([node.calledElementExpression valueWithVariables:@{ @"kind": @"child" }], @"child");
+	XCTAssertEqual(node.binding, WFCalledElementBindingVersionTag);
+	XCTAssertEqualObjects(node.calledElementVersionTag, @"1.0");
+	XCTAssertEqualObjects(node.variableMapping.delegateName, @"mapping");
+	XCTAssertEqual([node.inputs count], (NSUInteger)2);
+	WFVariableMapping *local = [node.inputs firstObject], *computed = [node.inputs lastObject];
+	XCTAssertTrue(local.isLocal);
+	XCTAssertEqualObjects(local.source, @"a");
+	XCTAssertFalse(computed.isLocal);
+	XCTAssertEqualObjects([computed.sourceExpression valueWithVariables:@{ @"a": @1 }], [NSDecimalNumber numberWithInt:2]);
+	XCTAssertTrue([[node.outputs firstObject] isAllVariables]);
+	XCTAssertTrue([[node.outputs firstObject] isLocal]);
+}
+
+/* camunda:caseRef with Camunda's case binding and tenant, read and
+ * written back; what is only for calling a process, refused. */
+- (void)testReadsAndWritesACaseCall
+{
+	NSError *error = nil;
+	NSString *call = [WFCallActivityXML(@"call",
+		@" camunda:caseRef=\"claim\" camunda:caseBinding=\"version\" camunda:caseVersion=\"3\" camunda:caseTenantId=\"a\"",
+		@"<camunda:in source=\"x\" target=\"y\"/><camunda:out variables=\"all\"/>")
+		stringByReplacingOccurrencesOfString:@" calledElement=\"child\"" withString:@""];
+	NSArray *read = [WFBpmnReader definitionsFromData:[WFCallerDocument(call) dataUsingEncoding:NSUTF8StringEncoding]
+	                                            error:&error];
+	XCTAssertEqual([read count], (NSUInteger)2, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:[read lastObject] error:&error];
+	XCTAssertTrue([written rangeOfString:@"camunda:caseRef=\"claim\""].location != NSNotFound, @"%@", written);
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	WFCallActivity *node = (WFCallActivity *)[again nodeWithId:@"call"];
+	XCTAssertTrue(node.callsCase, @"%@\n%@", error, written);
+	XCTAssertEqualObjects(node.calledElement, @"claim");
+	XCTAssertEqual(node.binding, WFCalledElementBindingVersion);
+	XCTAssertEqual(node.calledElementVersion, (NSInteger)3);
+	XCTAssertEqualObjects(node.calledElementTenantId, @"a");
+	XCTAssertEqual([node.inputs count], (NSUInteger)1);
+	XCTAssertTrue([[node.outputs firstObject] isAllVariables]);
+
+	NSArray *cases = @[
+		@[ @" camunda:caseRef=\"\"", @"caseRef is empty" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:caseBinding=\"versionTag\"", @"caseBinding \"versionTag\"" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:caseBinding=\"version\"", @"caseVersion" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:calledElementBinding=\"deployment\"", @"not a case" ],
+		@[ @" camunda:caseRef=\"claim\" camunda:variableMappingClass=\"M\"", @"not a case" ],
+	];
+	for (NSArray *c in cases) {
+		NSString *xml = [WFCallActivityXML(@"call", [c objectAtIndex:0], nil)
+			stringByReplacingOccurrencesOfString:@" calledElement=\"child\"" withString:@""];
+		XCTAssertNil([WFBpmnReader definitionsFromData:[WFCallerDocument(xml) dataUsingEncoding:NSUTF8StringEncoding]
+		                                         error:&error], @"%@ was accepted", c);
+		XCTAssertTrue([[error localizedDescription] rangeOfString:[c objectAtIndex:1]].location != NSNotFound,
+			@"%@: %@", [c objectAtIndex:1], error);
 	}
 }

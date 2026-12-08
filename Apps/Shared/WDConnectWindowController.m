@@ -25,7 +25,7 @@ static NSString * const WDScopesKey = @"WDScopes";
 		[[NSUserDefaults standardUserDefaults] registerDefaults:@{
 			WDServiceAddressKey: @"http://localhost:8080/api/",
 			WDClientIDKey: @"workflowdesk",
-			WDScopesKey: @"profile offline_access Tasks.Work Operations.Read Operations.Manage Deployments.Create" }];
+			WDScopesKey: @"profile offline_access Tasks.Work Operations.Read Operations.Manage" }];
 	}
 }
 

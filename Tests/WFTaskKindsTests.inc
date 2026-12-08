@@ -142,5 +142,91 @@
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"external"].location != NSNotFound, @"%@", error);
 	NSString *instantiating = [xml stringByReplacingOccurrencesOfString:@"messageRef=\"Message_1\""
 	                                                         withString:@"messageRef=\"Message_1\" instantiate=\"true\""];
-	XCTAssertNil([WFBpmnReader definitionFromXMLString:instantiating error:&error]);
+	XCTAssertNil([WFBpmnReader definitionFromXMLString:instantiating error:&error], @"it has an incoming flow");
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"instantiates"].location != NSNotFound, @"%@", error);
+}
+
+/* receive (instantiate, message paid) -> pack (a user task) -> end */
+- (WFProcessDefinition *)instantiating
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"onPayment"];
+	[[[[b addReceiveTask:@"receive" message:@"paid"] setInstantiate:YES forElement:@"receive"]
+		addUserTask:@"pack" name:@"Pack" assignee:@"joe"] addEnd:@"end"];
+	[[b connect:@"receive" to:@"pack"] connect:@"pack" to:@"end"];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	XCTAssertNil([definition startEvent]);
+	XCTAssertEqualObjects([[definition instantiatingTask] elementId], @"receive");
+	return definition;
+}
+
+/* Its message starts an instance, which begins with the task done. */
+- (void)testAnInstantiatingReceiveTaskStartsOnItsMessage
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	[self deploy:[self instantiating] engine:engine];
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"paid" businessKey:@"SO-1" correlationKeys:nil
+	                                            variables:@{ @"amount": @12 } error:&error], @"%@", error);
+	WFWorkItem *pack = [[engine.taskService tasksForAssignee:@"joe"] lastObject];
+	XCTAssertNotNil(pack);
+	NSString *pid = pack.processInstanceId;
+	XCTAssertEqualObjects([[engine.runtimeService processInstanceWithId:pid error:&error] businessKey], @"SO-1");
+	XCTAssertEqualObjects([[engine.runtimeService variablesForProcessInstance:pid error:&error]
+		objectForKey:@"amount"], @12);
+	NSArray *rows = [engine.historyService historicActivityInstancesForProcessInstance:pid];
+	WFHistoricActivityInstance *receive = [[rows filteredArrayUsingPredicate:
+		[NSPredicate predicateWithFormat:@"activityId == %@", @"receive"]] lastObject];
+	XCTAssertNotNil(receive.endTime, @"done as the instance starts");
+	XCTAssertEqual([[self rows:@"WFEventSubscription" engine:engine] count], (NSUInteger)1, @"only the start's");
+
+	/* A second message starts a second instance. */
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"paid" businessKey:@"SO-2" correlationKeys:nil
+	                                            variables:nil error:&error], @"%@", error);
+	XCTAssertEqual([[engine.taskService tasksForAssignee:@"joe"] count], (NSUInteger)2);
+}
+
+/* Started otherwise, the instance waits at the task for the message. */
+- (void)testAnInstanceStartedByKeyWaitsAtTheInstantiatingTask
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *pid = [self run:[self instantiating] engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"receive" ]);
+	XCTAssertTrue([engine.runtimeService correlateMessage:@"paid" processInstanceId:pid variables:nil error:&error],
+		@"%@", error);
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"pack" ]);
+}
+
+- (void)testReadsAndWritesAnInstantiatingReceiveTask
+{
+	NSError *error = nil;
+	NSString *xml =
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">"
+		 @"<bpmn:message id=\"Message_1\" name=\"paid\"/>"
+		 @"<bpmn:process id=\"p\" isExecutable=\"true\">"
+		 @"<bpmn:receiveTask id=\"receive\" messageRef=\"Message_1\" instantiate=\"true\"/>"
+		 @"<bpmn:endEvent id=\"e\"/><bpmn:sequenceFlow id=\"f1\" sourceRef=\"receive\" targetRef=\"e\"/>"
+		 @"</bpmn:process></bpmn:definitions>";
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	WFProcessDefinition *again = [WFBpmnReader definitionFromXMLString:written error:&error];
+	XCTAssertNotNil(again, @"%@\n%@", error, written);
+	XCTAssertTrue([[again instantiatingTask] isInstantiate], @"%@", written);
+
+	NSDictionary *refused = @{
+		[xml stringByReplacingOccurrencesOfString:@"<bpmn:endEvent" withString:@"<bpmn:startEvent id=\"s\"/><bpmn:endEvent"]:
+			@"needs a start event, or one receive task",
+		[xml stringByReplacingOccurrencesOfString:@"<bpmn:receiveTask id=\"receive\" messageRef=\"Message_1\" instantiate=\"true\"/>"
+			withString:@"<bpmn:subProcess id=\"sub\"><bpmn:receiveTask id=\"receive\" messageRef=\"Message_1\" instantiate=\"true\"/>"
+			           @"<bpmn:endEvent id=\"ie\"/><bpmn:sequenceFlow id=\"g\" sourceRef=\"receive\" targetRef=\"ie\"/></bpmn:subProcess>"]:
+			@"only a process's own",
+	};
+	for (NSString *document in refused) {
+		XCTAssertNil([WFBpmnReader definitionFromXMLString:document error:&error], @"%@", document);
+		XCTAssertTrue([[error localizedDescription] rangeOfString:[refused objectForKey:document]].location != NSNotFound,
+			@"%@", error);
+	}
 }

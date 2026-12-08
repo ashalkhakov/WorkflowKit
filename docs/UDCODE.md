@@ -50,7 +50,8 @@ spread over UDCode's window the way an Xcode editor's do:
 | The process's own settings | The inspector pane's next tab (P) |
 | The palette | The **Library** (View ▸ Show Library, ⇧⌘L) |
 | What the engine would refuse | The **Issues** navigator, each issue at the line of the element it is about; choosing one selects the element |
-| Whether the engine runs the process, and what the last command refused | The status line under the canvas |
+| Where a process the engine runs is not well-formed (one start and one end event, splits and merges in blocks, every element on a path from start to end), and where it is not sound (a join waiting for ever, two tokens on a flow, a loop with no way out, an element that can never run, a message waited for and not sent) | The **Issues** navigator, as warnings; choosing a soundness warning replays an instance that shows it on the canvas: its tokens as dots on their flows, what has run outlined, and a bar over the status line to step back and forward, play, and end it (Done; any change ends it too) |
+| Whether the engine runs the process, what the last command refused, and how many notes on its structure there are | The status line under the canvas |
 | A DMN file's decisions; the one chosen, and its decision table or literal expression | The tab |
 | The column chosen in a decision table | The inspector pane's tab after **File** (C) |
 | Arrange, pools and lanes, Rename, Align, Distribute, Edit Form…, Edit Decision…, the zoom; Add Decision Table, Add Literal Expression, the rules and columns; Show as Text | The **Editor** menu |
@@ -166,9 +167,22 @@ it as text.
   nodes are moved, added, pasted and renamed, each is listed by the lane
   it is in (`flowNodeRef`), and the pool grows round what is moved past
   its edge, moving the pools below it down. **Arrange** keeps each node in
-  its lane, stacking the lanes round what they hold. Other participants'
-  pools are drawn, not edited; message flows are not drawn yet. The
-  engine runs the process and ignores its lanes.
+  its lane, stacking the lanes round what they hold. The engine runs the
+  process and ignores its lanes.
+- **Collaborations:** Editor ▸ **Add Participant** adds another pool
+  under the others, with a process of its own (a start event joined to an
+  end event). Each pool is edited as the first one is: a node dropped
+  in a pool goes into that pool's process, its lanes are its own, moving
+  a pool moves its process, and deleting another participant's pool
+  deletes its process. A pool with no process is a participant only.
+  Dragging a flow from a node into another pool's node, or onto the pool
+  itself, makes a **message flow**. It is drawn dashed, from a small
+  circle to an open arrowhead, and listed in the outline with ⤳. It goes
+  between pools only: out of what may send and into what may receive,
+  not out of gateways or catching events, nor into gateways or throwing
+  events. Its ends can be dragged to another node or pool. Arrange lays
+  out each process on its own and stacks the pools, as wide as the
+  widest, with those that have no process at the bottom.
 - **Associations**, such as a compensation boundary's link to its handler,
   are drawn dotted and listed in the outline with ⇢.
 - **Undo and Redo** are the text's: see below. Editor ▸ **Zoom In**,
@@ -184,18 +198,34 @@ the element is:
   follow-up dates, priority) and Form (form key, form handler).
 - **Service or send task:** Implementation: an external task on a topic,
   or a delegate by class or expression.
-- **Business rule task:** Decision (decision, binding, version, result
-  variable, how the result maps).
+- **Business rule task:** Decision (decision, binding, version, tenant,
+  result variable, how the result maps).
 - **Script task:** Action (`wf:action`).
-- **Call activity:** Called Process (process key, binding, version).
+- **Receive task:** Message (the message, and whether it starts the
+  process).
+- **Call activity:** Called Process (process key, binding, version,
+  tenant), or a called case (`camunda:caseRef`, its binding, version and
+  tenant); naming one forgets the other.
+- **Ad-hoc subprocess:** Ad-hoc (ordering, whether what still runs is
+  canceled as it completes, the completion condition); it shows the
+  tilde marker.
+- **Complex gateway:** Activation (its activation condition, over
+  `activationCount` and `activationCounts`).
 - **Event:** its definition's details: a timer's kind and value; a message
-  or signal by name; an error or escalation by its code; a condition. A
-  boundary event can also be made non-interrupting.
-- **Activity:** Multi-instance (parallel or sequential, collection, element
-  variable, cardinality, completion condition).
+  or signal by name; an error or escalation by its code; a condition; for
+  a compensation throw, the activity it compensates and whether it waits
+  for the handlers. A boundary event can also be made non-interrupting.
+  A multiple event shows its marker (a pentagon, or a plus for parallel
+  multiple); the inspector edits its first definition.
+- **Activity:** Loop: multi-instance (parallel or sequential, collection,
+  element variable, cardinality, completion condition, output collection,
+  behavior, the body's continuation; the behavior's events and complex
+  behavior definitions are edited in the text) or a standard loop (condition, test before,
+  maximum); the section shows the fields of the loop the activity has.
 - **Every node:** Continuation (asynchronous before and after, exclusive,
   and for activities the retry cycle).
 - **Sequence flow:** its condition, and whether it is its source's default.
+- **Message flow:** Message, the message it carries.
 - **Process:** id, name, executable, starter groups and users, history
   days, task priority.
 
@@ -207,7 +237,9 @@ writes when used. Each write is one change of the text.
 What an element has a list of is a table, a row an entry:
 
 - **Input/Output** (tasks, subprocesses, call activities): input and
-  output parameters, a variable and its value. A value written as a
+  output parameters, a variable and its value; on a message, signal,
+  timer or conditional catch event its outputs, and on a message or
+  signal throw event its inputs. A value written as a
   `camunda:list` or `camunda:map` shows as the FEEL it means, and stays a
   list or map unless it is edited.
 - **Listeners** (every node, flow and the process; task listeners on user
@@ -261,8 +293,10 @@ evaluated first. A requirement that would make a cycle is refused.
 A **decision table** is a grid laid out as DMN draws one: a row per rule,
 the inputs' columns, then the outputs' (marked →), then the rule's
 annotation. The hit policy is chosen above the grid, and its letter
-heads the rule numbers: U, F, A, R, C, and C+, C<, C>, C# for COLLECT's
-aggregations. These are the policies the engine evaluates.
+heads the rule numbers: U, F, A, P, R, O, C, and C+, C<, C>, C# for
+COLLECT's aggregations. These are the policies the engine evaluates.
+PRIORITY and OUTPUT ORDER rank the matching rules by an output's
+**Values**, which the Column inspector edits.
 
 - Double-click a cell to type in it. Return or leaving the cell writes it.
   An input's entry is unary tests (`< 10`, `[1..5]`, `"a","b"`,
@@ -276,7 +310,8 @@ aggregations. These are the policies the engine evaluates.
 - Click a column's heading or one of its cells, and the **Column**
   inspector edits it. An input has a label, the expression whose value the
   entries test, a type and its input variable (`cellInput` unless set). An
-  output has a label, a name and a type. **+ Input** and **+ Output** add a
+  output has a label, a name, a type and its values (`"high","low"`), in
+the order PRIORITY and OUTPUT ORDER rank them. **+ Input** and **+ Output** add a
   column after the current one of their kind, **− Column** removes it, and
   the Editor menu moves it among its kind. A rule's entries move, come and
   go with their columns.
@@ -312,7 +347,8 @@ what it expected there. The field's tool tip says the same.
   engine reads.
 
 The properties are declared once each in `WKDProperties`, which says where
-each value lives in the XML. Their tests check the engine reads what they
+each value lives in the XML; `WKDInspection` says which each kind of
+element shows. Their tests check the engine reads what they
 write.
 
 ## How it is built
@@ -331,7 +367,9 @@ write.
   own, and the designer's parts over that editor, as the app's windows had
   them. Each change the editor reports is written back as one edit of the
   text (`WKUTextEdits`, over UDPieceTable's line diff). A change of the text
-  made some other way is read again (`-readData:error:`).
+  made some other way is read again (`-readData:error:`). The engine's
+  problems are the document's issues (`WKUIssues`), each at the line its
+  element's id is on.
 - **`Tests/`**, an XCTest bundle (WKUTests) against UDCode's own document
   and text model.
 

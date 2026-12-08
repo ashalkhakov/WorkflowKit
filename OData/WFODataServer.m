@@ -43,7 +43,7 @@ WFServerURL(id text)
 - (void)authenticateRequest:(HSRequest *)request reply:(HSAuthenticationReply *)reply
 {
 	NSString *every = [@[ WFODataScopeWork, WFODataScopeOperationsRead, WFODataScopeOperationsManage,
-	                      WFODataScopeDeploy, WFODataScopeExternalWork, WFODataScopeReadAllTasks, WFODataScopeAssignTasks,
+	                      WFODataScopeExternalWork, WFODataScopeReadAllTasks, WFODataScopeAssignTasks,
 	                      WFODataScopeReadAllDefinitions, WFODataScopeStartAny ] componentsJoinedByString:@" "];
 	[reply finishWithPrincipal:[[HSPrincipal alloc] initWithSubject:self.user
 	                                                         claims:@{ @"groups": self.groups ?: @[], @"scope": every }]];
@@ -82,7 +82,7 @@ static NSMutableDictionary *WFStoreTypes;
 {
 	return [[super knownSettings] arrayByAddingObjectsFromArray:@[
 		@"Deployments", @"Plugins", @"HistoryLevel", @"JobExecutor", @"GroupsClaim",
-		@"DevelopmentUser", @"DevelopmentGroups" ]];
+		@"TenantsClaim", @"DevelopmentUser", @"DevelopmentGroups" ]];
 }
 
 - (id<HSAuthenticator>)authenticatorWithError:(NSError **)error
@@ -129,62 +129,64 @@ static NSMutableDictionary *WFStoreTypes;
 	return YES;
 }
 
-/* Each directory under the deployments directory, as a deployment of the
- * files in it by their paths under it. */
-- (BOOL)deployBuilt:(NSString *)path to:(WFProcessEngine *)engine error:(NSError **)error
+/* The built deployments a Deployments entry names: a .wfdeployment, or a
+ * directory of them. Anything else there is refused: what is deployed is
+ * what wf-build built, never a directory of loose files. */
+- (BOOL)collectBuilt:(NSString *)path into:(NSMutableArray *)built error:(NSError **)error
 {
+	NSFileManager *files = [NSFileManager defaultManager];
 	NSError *failure = nil;
-	WFBuiltDeployment *built = [WFBuiltDeployment deploymentWithContentsOfURL:[NSURL fileURLWithPath:path] error:&failure];
-	if (built == nil || [engine.repositoryService deployBuiltDeployment:built error:&failure] == nil) {
-		return WFServerFail(error, [NSString stringWithFormat:@"deployment %@: %@", [path lastPathComponent],
-			[failure localizedDescription]]);
+	if ([[path pathExtension] isEqualToString:WFBuiltDeploymentExtension]) {
+		WFBuiltDeployment *deployment = [WFBuiltDeployment deploymentWithContentsOfURL:[NSURL fileURLWithPath:path]
+		                                                                         error:&failure];
+		if (deployment == nil) {
+			return WFServerFail(error, [NSString stringWithFormat:@"deployment %@: %@", [path lastPathComponent],
+				[failure localizedDescription]]);
+		}
+		[built addObject:deployment];
+		return YES;
 	}
-	HSLogMessage(HSLogLevelInfo, WFServerComponent, nil, @"deployment %@ (built): %lu resources", built.name,
-	             (unsigned long)[built.resources count]);
+	NSArray *names = [[files contentsOfDirectoryAtPath:path error:NULL] sortedArrayUsingSelector:@selector(compare:)];
+	if (names == nil) {
+		return WFServerFail(error, [NSString stringWithFormat:@"Deployments %@ is not a directory", path]);
+	}
+	for (NSString *name in names) {
+		NSString *entry = [path stringByAppendingPathComponent:name];
+		if ([name hasPrefix:@"."]) {
+			continue;
+		}
+		if (![[name pathExtension] isEqualToString:WFBuiltDeploymentExtension]) {
+			return WFServerFail(error, [NSString stringWithFormat:
+				@"Deployments %@: %@ is not a built deployment; build it with wf-build (wf-build -o %@.%@ %@)",
+				path, name, [name stringByDeletingPathExtension], WFBuiltDeploymentExtension, entry]);
+		}
+		if (![self collectBuilt:entry into:built error:error]) {
+			return NO;
+		}
+	}
 	return YES;
 }
 
-- (BOOL)deployTo:(WFProcessEngine *)engine from:(NSString *)directory error:(NSError **)error
+/* Every deployment the Deployments setting names, deployed as a launch
+ * deploys them: in one batch, the ones shipped before and not now
+ * withdrawn. */
+- (BOOL)deployTo:(WFProcessEngine *)engine error:(NSError **)error
 {
-	NSFileManager *files = [NSFileManager defaultManager];
-	if ([[directory pathExtension] isEqualToString:WFBuiltDeploymentExtension]) {
-		return [self deployBuilt:directory to:engine error:error];
+	id setting = [self setting:@"Deployments"];
+	NSArray *paths = [setting isKindOfClass:[NSArray class]] ? setting : setting != nil ? @[ setting ] : @[];
+	NSMutableArray *built = [NSMutableArray array];
+	for (id path in paths) {
+		if (![self collectBuilt:[[path description] stringByExpandingTildeInPath] into:built error:error]) {
+			return NO;
+		}
 	}
-	NSArray *names = [[files contentsOfDirectoryAtPath:directory error:NULL] sortedArrayUsingSelector:@selector(compare:)];
-	if (names == nil) {
-		return WFServerFail(error, [NSString stringWithFormat:@"Deployments %@ is not a directory", directory]);
+	NSError *failure = nil;
+	if ([engine.repositoryService deployBuiltDeployments:built error:&failure] == nil) {
+		return WFServerFail(error, [NSString stringWithFormat:@"Deployments: %@", [failure localizedDescription]]);
 	}
-	for (NSString *name in names) {
-		NSString *root = [directory stringByAppendingPathComponent:name];
-		BOOL isDirectory = NO;
-		if ([name hasPrefix:@"."] || ![files fileExistsAtPath:root isDirectory:&isDirectory] || !isDirectory) {
-			continue;
-		}
-		if ([[name pathExtension] isEqualToString:WFBuiltDeploymentExtension]) {
-			if (![self deployBuilt:root to:engine error:error]) {
-				return NO;
-			}
-			continue;
-		}
-		NSMutableDictionary *resources = [NSMutableDictionary dictionary];
-		for (NSString *path in [files enumeratorAtPath:root]) {
-			NSString *full = [root stringByAppendingPathComponent:path];
-			BOOL nested = NO;
-			if ([[path lastPathComponent] hasPrefix:@"."]
-			    || ([files fileExistsAtPath:full isDirectory:&nested] && nested)) {
-				continue;
-			}
-			NSData *bytes = [NSData dataWithContentsOfFile:full];
-			if (bytes != nil) {
-				[resources setObject:bytes forKey:path];
-			}
-		}
-		NSError *failure = nil;
-		if ([engine.repositoryService deployResources:resources name:name filterDuplicates:YES error:&failure] == nil) {
-			return WFServerFail(error, [NSString stringWithFormat:@"deployment %@: %@", name, [failure localizedDescription]]);
-		}
-		HSLogMessage(HSLogLevelInfo, WFServerComponent, nil, @"deployment %@: %lu resources", name,
-		             (unsigned long)[resources count]);
+	for (WFBuiltDeployment *deployment in built) {
+		HSLogMessage(HSLogLevelInfo, WFServerComponent, nil, @"deployment %@: %lu resources", deployment.name,
+		             (unsigned long)[deployment.resources count]);
 	}
 	return YES;
 }
@@ -248,13 +250,9 @@ static NSMutableDictionary *WFStoreTypes;
 			WFServerFail(error, [NSString stringWithFormat:@"the engine does not open: %@", [failure localizedDescription]]);
 			return nil;
 		}
-		id deployments = [self setting:@"Deployments"];
-		for (id directory in [deployments isKindOfClass:[NSArray class]] ? deployments
-		                     : deployments != nil ? @[ deployments ] : @[]) {
-			if (![self deployTo:engine from:[[directory description] stringByExpandingTildeInPath] error:error]) {
-				[engine close];
-				return nil;
-			}
+		if (![self deployTo:engine error:error]) {
+			[engine close];
+			return nil;
 		}
 		_configurers = configurers;
 		_engine = engine;
@@ -271,7 +269,8 @@ static NSMutableDictionary *WFStoreTypes;
 	NSURL *root = WFServerURL([self setting:@"ServiceRoot"])
 		?: [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%lu/api/", (unsigned long)self.port]];
 	ODataService *service = [WFODataService serviceForEngine:engine serviceRoot:root
-	                                              groupsClaim:[[self setting:@"GroupsClaim"] description] ?: @"groups"];
+	                                              groupsClaim:[[self setting:@"GroupsClaim"] description] ?: @"groups"
+	                                             tenantsClaim:[[self setting:@"TenantsClaim"] description] ?: @"tenants"];
 	/* What one request may ask (ODataService.h): each a number, 0 for none. */
 	if ([self setting:@"MaxVersion"] != nil) {
 		service.maxVersion = [[self setting:@"MaxVersion"] description];

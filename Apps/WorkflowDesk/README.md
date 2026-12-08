@@ -25,8 +25,9 @@ only, and it has two windows:
   - controls to suspend and resume a definition or a running instance,
     cancel a running instance, retry a failed job, retry what an open
     incident is about (a failed job or external task, given an attempt
-    again, which resolves the incident), and deploy BPMN, DMN and form
-    files.
+    again, which resolves the incident). It deploys nothing: processes
+    are deployed as the server launches, from what wf-build built
+    (`../../docs/deployments.md`).
 
 Forms are the engine's XForms documents, rendered by XFormsKit. The
 server holds the instance a form opens with; the app puts it into the
@@ -39,16 +40,17 @@ XForms form; the form is sent with its button, or ⌘Return.
 | `../Shared/WDSession` | Core Data over `ODataIncrementalStore`, with the engine's own model on its `API` configuration. Fetches and operations run on a private-queue context; the windows bind to the main queue's context. |
 | `../Shared/WDSignIn` | OpenID Connect sign-in: the authorization code flow with PKCE, in the system browser, back to a loopback redirect. It is the store's credential provider. |
 | `../Shared/WDConnectWindowController` | The connect window. |
-| `WDFormDocument` | Puts the task's instance into its form. |
+| `../Shared/WDEntities` | The rows as the desk has them -- tasks, definitions, instances, incidents, jobs, variables: what each decides (claimed, running, retryable, the latest version), the rows it goes with, and the API's operations on it. The windows present the rows and ask them. |
+| `../Shared/WDForm` | A form and the instance it opens with, put together for the form view. |
 | `WDDiagramView` | The diagram with where instances are, drawn by the designer's renderer (`../Shared/WKDRenderer`) from its process model (`../Shared/WKDModel`). |
 | `Resources/*.xib` | The windows. Each list is an `NSArrayController` with Cocoa Bindings. |
 
 ## Running it
 
 Start a server, for example `make -C Server run` at the top of this
-repository on GNUstep, or the `wf-serve` scheme in Xcode: either deploys
-the purchase request and every example process (`Examples/Processes`),
-with the example plugin they call. Then open the
+repository on GNUstep, or the `wf-serve` scheme in Xcode: either builds
+the purchase request and every example process (`Examples/Processes`)
+with wf-build and deploys them, with the example plugin they call. Then open the
 app and connect to the service root the server prints, such as
 `http://127.0.0.1:8080/api/`. To connect at launch, give the address on
 the command line:

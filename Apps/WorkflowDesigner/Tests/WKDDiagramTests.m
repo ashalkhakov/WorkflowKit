@@ -11,7 +11,7 @@
 - (void)testShapesAreReadWithTheirKindsAndBounds
 {
 	WKDModel *diagram = [WKDModel modelOfDocument:WKDParse(WKDModellerFile)];
-	XCTAssertEqualObjects(WKDAttribute(diagram.process, @"id"), @"order");
+	XCTAssertEqualObjects(diagram.processId, @"order");
 	XCTAssertNotNil(diagram.plane);
 	XCTAssertEqual([diagram.nodes count], (NSUInteger)12);
 	WKDNode *review = [diagram nodeWithId:@"review"];

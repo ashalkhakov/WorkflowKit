@@ -59,6 +59,5 @@
 /* The selected incident's job or external task given an attempt again,
  * which resolves the incident. */
 - (IBAction)retryIncident:(id)sender;
-- (IBAction)deploy:(id)sender;
 
 @end

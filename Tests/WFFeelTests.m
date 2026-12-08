@@ -172,6 +172,17 @@
 	[self check:@"distinct values([1, 1, 2])" is:@"[1, 2]"];
 	[self check:@"flatten([1, [2, [3]]])" is:@"[1, 2, 3]"];
 	[self check:@"reverse([1, 2])" is:@"[2, 1]"];
+	[self check:@"get value({a: 1}, \"a\")" is:@"1"];
+	[self check:@"get value({a: 1}, \"b\")" is:@"null"];
+	[self check:@"get value(m: {a: 1}, key: \"a\")" is:@"1"];
+	[self check:@"get entries({b: 2, a: 1})" is:@"[{key: \"a\", value: 1}, {key: \"b\", value: 2}]"];
+	[self check:@"context([{key: \"a\", value: 1}, {key: \"b\", value: 2}])" is:@"{a: 1, b: 2}"];
+	[self check:@"context([{key: \"a\", value: 1}, {key: \"a\", value: 2}])" is:@"null"];
+	[self check:@"context put({a: 1}, \"b\", 2)" is:@"{a: 1, b: 2}"];
+	[self check:@"context put({a: 1, b: 2}, \"a\", 3)" is:@"{a: 3, b: 2}"];
+	[self check:@"context put({a: {x: 1}}, [\"a\", \"y\"], 2)" is:@"{a: {x: 1, y: 2}}"];
+	[self check:@"context put({a: 1}, [\"a\", \"y\"], 2)" is:@"null"];
+	[self check:@"context merge([{a: 1}, {a: 2, b: 3}])" is:@"{a: 2, b: 3}"];
 	[self check:@"sublist([1, 2, 3], 2)" is:@"[2, 3]"];
 	[self check:@"floor(1.5)" is:@"1"];
 	[self check:@"floor(-1.5)" is:@"-2"];
@@ -229,6 +240,112 @@
 		@"@\"2024-01-01\" + @\"P1DT12H\"");
 }
 
+- (void)testFunctionsAreValues
+{
+	[self check:@"(function(a, b) a + b)(1, 2)" is:@"3"];
+	[self check:@"{add: function(a, b) a + b, r: add(2, 3)}.r" is:@"5"];
+	/* Named arguments, in any order; a missing one is null. */
+	[self check:@"{f: function(base, rate) base * rate, r: f(rate: 2, base: 5)}.r" is:@"10"];
+	[self check:@"{f: function(a, b) b, r: f(a: 1)}.r" is:@"null"];
+	[self check:@"{f: function(a) a, r: f(b: 1)}.r" is:@"null"];
+	/* A function sees the names where it was defined, its own too. */
+	[self check:@"{fact: function(n) if n <= 1 then 1 else n * fact(n - 1), r: fact(5)}.r" is:@"120"];
+	[self check:@"{k: 10, f: function(x) x + k}.f(1)" is:@"11"];
+	[self check:@"{loop: function(n) loop(n), r: loop(1)}.r" is:@"null"];
+	[self check:@"tax(100)" is:@"null"];
+	[self check:@"(function(a: number, b: list<number>) a)(7)" is:@"7"];
+	/* The built-ins take named arguments as the specification names them. */
+	[self check:@"substring(string: \"foobar\", start position: 4)" is:@"\"bar\""];
+	[self check:@"substring(start position: 2, length: 3, string: \"foobar\")" is:@"\"oob\""];
+	[self check:@"date(year: 2024, month: 2, day: 29)" is:@"@\"2024-02-29\""];
+	[self check:@"sort([3, 1, 2])" is:@"[1, 2, 3]"];
+	[self check:@"sort(list: [3, 1, 2], precedes: function(x, y) x > y)" is:@"[3, 2, 1]"];
+	[self check:@"sort([{n: 2}, {n: 1}], function(x, y) x.n < y.n)[1].n" is:@"1"];
+	[self check:@"sort([1, \"a\"])" is:@"null"];
+}
+
+- (void)testInstanceOf
+{
+	[self check:@"1 instance of number" is:@"true"];
+	[self check:@"\"1\" instance of number" is:@"false"];
+	[self check:@"@\"2024-01-01\" instance of date" is:@"true"];
+	[self check:@"@\"10:00:00\" instance of time" is:@"true"];
+	[self check:@"@\"2024-01-01T10:00:00Z\" instance of date and time" is:@"true"];
+	[self check:@"@\"P1D\" instance of days and time duration" is:@"true"];
+	[self check:@"@\"P1Y\" instance of days and time duration" is:@"false"];
+	[self check:@"[1, 2] instance of list<number>" is:@"true"];
+	[self check:@"[1, \"a\"] instance of list<number>" is:@"false"];
+	[self check:@"{a: 1} instance of context" is:@"true"];
+	[self check:@"null instance of Null" is:@"true"];
+	[self check:@"(function(x) x) instance of function" is:@"true"];
+	[self check:@"x instance of Any" is:@"true" variables:@{ @"x": @1 }];
+}
+
+- (void)testNamesMayHaveSpaces
+{
+	[self check:@"Customer Age + 1" is:@"31" variables:@{ @"Customer Age": @30 }];
+	[self check:@"if Customer Age >= 18 then \"adult\" else \"minor\"" is:@"\"adult\""
+	  variables:@{ @"Customer Age": @30 }];
+	[self check:@"applicant.monthly income * 12" is:@"1200"
+	  variables:@{ @"applicant": @{ @"monthly income": @100 } }];
+	[self check:@"{monthly fee: 5, yearly fee: monthly fee * 12}.yearly fee" is:@"60"];
+	/* Names with words FEEL reserves, or other characters, when known. */
+	NSError *error = nil;
+	WFFeelExpression *known = [WFFeelExpression expressionWithString:@"Loan-to-value > 0.8 and Age in Years < 30"
+	                                                       knownNames:@[ @"Loan-to-value", @"Age in Years" ]
+	                                                            error:&error];
+	XCTAssertNotNil(known, @"%@", error);
+	NSDictionary *applicant = @{ @"Loan-to-value": @0.9, @"Age in Years": @25 };
+	XCTAssertEqualObjects([known valueWithVariables:applicant], @YES);
+	XCTAssertEqualObjects([[self parse:@"Customer Age"] expressionString], @"Customer Age");
+}
+
+- (void)testTimesOfDay
+{
+	[self check:@"time(\"10:30:00\")" is:@"@\"10:30:00\""];
+	[self check:@"time(10, 30, 0)" is:@"@\"10:30:00\""];
+	[self check:@"time(10, 30, 0, duration(\"PT2H\")) = @\"08:30:00Z\"" is:@"true"];
+	[self check:@"@\"10:30:00\" + @\"PT90M\"" is:@"@\"12:00:00\""];
+	[self check:@"@\"23:00:00\" + @\"PT2H\"" is:@"@\"01:00:00\""];
+	[self check:@"@\"01:00:00\" - @\"PT2H\"" is:@"@\"23:00:00\""];
+	[self check:@"@\"12:00:00\" - @\"10:30:00\"" is:@"@\"PT1H30M\""];
+	[self check:@"@\"10:00:00\" < @\"11:00:00\"" is:@"true"];
+	[self check:@"@\"10:00:00+01:00\" = @\"09:00:00Z\"" is:@"true"];
+	[self check:@"@\"10:30:15\".minute" is:@"30"];
+	[self check:@"@\"10:30:15+02:00\".time offset" is:@"@\"PT2H\""];
+	[self check:@"@\"10:30:15\".time offset" is:@"null"];
+	[self check:@"time(@\"2024-01-01T10:30:00Z\")" is:@"@\"10:30:00\""];
+	[self check:@"date and time(date(\"2024-01-01\"), time(\"10:30:00\"))" is:@"@\"2024-01-01T10:30:00Z\""];
+	[self check:@"time(\"25:00:00\")" is:@"null"];
+	[self check:@"@\"10:00:00\" + @\"P1M\"" is:@"null"];
+	[self check:@"string(time(\"10:30:05.5\"))" is:@"\"10:30:05.5\""];
+	XCTAssertEqualObjects([[self parse:@"@\"10:30:00\""] valueWithVariables:@{}], @"10:30:00");
+	XCTAssertEqualObjects([[self parse:@"@\"10:30:00\""] expressionString], @"@\"10:30:00\"");
+}
+
+- (void)testTimeZones
+{
+	/* Paris is an hour ahead of UTC in winter, two in summer. */
+	[self check:@"@\"2024-01-15T10:00:00@Europe/Paris\" = @\"2024-01-15T09:00:00Z\"" is:@"true"];
+	[self check:@"@\"2024-07-15T10:00:00@Europe/Paris\" = @\"2024-07-15T08:00:00Z\"" is:@"true"];
+	/* Its properties are in its zone. */
+	[self check:@"@\"2024-07-15T10:00:00@Europe/Paris\".hour" is:@"10"];
+	[self check:@"@\"2024-07-15T10:00:00@Europe/Paris\".timezone" is:@"\"Europe/Paris\""];
+	[self check:@"@\"2024-07-15T10:00:00@Europe/Paris\".time offset" is:@"@\"PT2H\""];
+	[self check:@"@\"2024-01-01T23:30:00+02:00\".hour" is:@"23"];
+	[self check:@"date(@\"2024-01-01T01:00:00@Asia/Tokyo\")" is:@"@\"2024-01-01\""];
+	/* A month later, at the same time of day there, across the change of
+	 * offset. */
+	[self check:@"string(@\"2024-03-15T10:00:00@Europe/Paris\" + @\"P1M\")"
+	         is:@"\"2024-04-15T10:00:00@Europe/Paris\""];
+	[self check:@"date and time(date(\"2024-07-15\"), time(\"10:00:00@Europe/Paris\")).hour" is:@"10"];
+	[self check:@"date and time(\"2024-07-15T10:00:00@Nowhere/City\")" is:@"null"];
+	XCTAssertEqualObjects([[self parse:@"@\"2024-07-15T10:00:00@Europe/Paris\""] valueWithVariables:@{}],
+		[NSDate dateWithTimeIntervalSince1970:1721030400]);
+	XCTAssertEqualObjects([[self parse:@"@\"2024-07-15T10:00:00@Europe/Paris\""] expressionString],
+		@"@\"2024-07-15T10:00:00@Europe/Paris\"");
+}
+
 /* What an expression prints as, and that the printed text parses back to
  * the same thing. */
 - (void)testExpressionsPrintAsCanonicalFeel
@@ -255,6 +372,10 @@
 		@"string length( \"x\" )": @"string length(\"x\")",
 		@"customer.address.city // where it goes": @"customer.address.city",
 		@"]1..2[": @"(1..2)",
+		@"function(a,b) a+b": @"function(a, b) a + b",
+		@"f(x: 1,y:2)": @"f(x: 1, y: 2)",
+		@"x instance of list<number>": @"x instance of list<number>",
+		@"sort(precedes: p, list: l)": @"sort(precedes: p, list: l)",
 	};
 	for (NSString *text in cases) {
 		NSString *printed = [[self parse:text] expressionString];
@@ -302,10 +423,11 @@
 {
 	NSDictionary *cases = @{
 		@"1 +": @"at 4",
-		@"foo(1)": @"a function FEEL has",
+		@"x instance of colour": @"a type FEEL has",
+		@"f(a: 1, 2)": @"all named or all positional",
 		@"(1": @"')'",
 		@"\"abc": @"a value",
-		@"a b": @"the end",
+		@"a 1": @"the end",
 		@"": @"an expression",
 		@"if a then b": @"'else'",
 		@"x in (1..": @"a value",

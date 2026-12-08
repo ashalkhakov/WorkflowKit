@@ -59,6 +59,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFLaunchPostgreSQLTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingPostgreSQLTests : WFPostgreSQLTestCase
 @end
 
@@ -136,6 +143,41 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFAdHocPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFAdHocPostgreSQLTests
+#include "WFAdHocTests.inc"
+@end
+
+@interface WFTenantPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFTenantPostgreSQLTests
+#include "WFTenantTests.inc"
+@end
+
+@interface WFCasePostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFCasePostgreSQLTests
+#include "WFCaseTests.inc"
+@end
+
+@interface WFTransactionPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFTransactionPostgreSQLTests
+#include "WFTransactionTests.inc"
+@end
+
+@interface WFMigrationPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFMigrationPostgreSQLTests
+#include "WFMigrationTests.inc"
+@end
+
 @interface WFOperationsPostgreSQLTests : WFPostgreSQLTestCase
 @end
 
@@ -178,6 +220,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFCollaborationPostgreSQLTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionPostgreSQLTests : WFPostgreSQLTestCase
 @end
 
@@ -192,11 +241,11 @@
 #include "WFModificationTests.inc"
 @end
 
-@interface WFMigrationPostgreSQLTests : WFPostgreSQLTestCase
+@interface WFStoreMigrationPostgreSQLTests : WFPostgreSQLTestCase
 @end
 
-@implementation WFMigrationPostgreSQLTests
-#include "WFMigrationTests.inc"
+@implementation WFStoreMigrationPostgreSQLTests
+#include "WFStoreMigrationTests.inc"
 @end
 
 @interface WFDelegationPostgreSQLTests : WFPostgreSQLTestCase

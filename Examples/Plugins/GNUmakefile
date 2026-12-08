@@ -2,7 +2,9 @@
 # wf-serve to load (WFExampleDelegates.h):
 #
 #   make -C Examples/Plugins
-#   wf-serve -Deployments Examples/Processes -Plugins Examples/Plugins/obj
+#   wf-serve -Deployments DEPLOYMENTS -Plugins Examples/Plugins/obj
+#
+# with DEPLOYMENTS what wf-build built (make -C Server run does both).
 include $(GNUSTEP_MAKEFILES)/common.make
 
 BUNDLE_NAME = ExampleDelegates

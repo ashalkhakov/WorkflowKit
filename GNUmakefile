@@ -36,19 +36,51 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFFeel.m \
 	Source/WFTimers.m \
 	Source/WFProcessDefinition.m \
+	Source/WFDefinitionValidator.m \
 	Source/WFHandlers.m \
 	Source/WFStore.m \
 	Source/WFRepositoryService.m \
 	Source/WFDeploymentChecker.m \
+	Source/WFStructureAdvisor.m \
+	Source/WFExtensionAdvisor.m \
+	Source/WFSoundnessChecker.m \
 	Source/WFModelForms.m \
 	Source/WFModelFormHandler.m \
 	Source/WFBuiltDeployment.m \
 	Source/WFDuration.m \
 	Source/WFBpmn.m \
+	Source/WFBpmnWriter.m \
+	Source/WFBpmnReader.m \
 	Source/WFDmn.m \
+	Source/WFDmnBoxed.m \
+	Source/WFCmmn.m \
 	Source/WFEntities.m \
 	Source/WFCommandContext.m \
-	Source/WFServices.m \
+	Source/WFHistoryRecorder.m \
+	Source/WFMigration.m \
+	Source/WFModification.m \
+	Source/WFGatewayBehaviour.m \
+	Source/WFTaskBehaviour.m \
+	Source/WFCallActivityBehaviour.m \
+	Source/WFCallActivity+Mapping.m \
+	Source/WFConditionWatcher.m \
+	Source/WFMessageCorrelation.m \
+	Source/WFEventBehaviour.m \
+	Source/WFThrownEvent.m \
+	Source/WFJobScheduler.m \
+	Source/WFMultiInstanceBehaviour.m \
+	Source/WFCompensation.m \
+	Source/WFSubProcessBehaviour.m \
+	Source/WFDecisionResult+Mapping.m \
+	Source/WFProcessDefinition+Structure.m \
+	Source/WFServiceValues.m \
+	Source/WFRuntimeService.m \
+	Source/WFTaskService.m \
+	Source/WFHistoryService.m \
+	Source/WFDecisionService.m \
+	Source/WFManagementService.m \
+	Source/WFCaseRuntime.m \
+	Source/WFCaseService.m \
 	Source/WFTaskQuery.m \
 	Source/WFIdentity.m \
 	Source/WFForm.m \
@@ -66,6 +98,7 @@ WorkflowKit_HEADER_FILES = \
 	WFFlowElements.h \
 	WFProcessDefinition.h \
 	WFDecision.h \
+	WFCase.h \
 	WFHandlers.h \
 	WFStore.h \
 	WFRepositoryService.h \
@@ -83,6 +116,7 @@ WorkflowKit_HEADER_FILES = \
 	WFManagementService.h \
 	WFExternalTaskService.h \
 	WFDecisionService.h \
+	WFCaseService.h \
 	WFProcessEngine.h \
 	WFBpmn.h \
 	WorkflowKit.h

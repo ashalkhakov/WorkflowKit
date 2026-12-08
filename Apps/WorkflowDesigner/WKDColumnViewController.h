@@ -11,7 +11,7 @@ NSString *WKDChosenType(NSPopUpButton *popup);
 
 /*
  * The column chosen in the grid, from WKDColumn.xib: its label, an input's
- * expression and variable or an output's name, and its type. Each change
+ * expression and variable or an output's name and values, and its type. Each change
  * one change.
  */
 @interface WKDColumnViewController : NSViewController
@@ -30,6 +30,9 @@ NSString *WKDChosenType(NSPopUpButton *popup);
 @property (nonatomic, strong) IBOutlet NSTextField *inputVariableField;
 @property (nonatomic, strong) IBOutlet NSTextField *labelLabel;
 @property (nonatomic, strong) IBOutlet NSTextField *typeLabel;
+/* An output's values, for PRIORITY and OUTPUT ORDER. */
+@property (nonatomic, strong) IBOutlet NSTextField *valuesLabel;
+@property (nonatomic, strong) IBOutlet NSTextField *outputValuesField;
 
 /* Told, as the expression is typed, why the engine would not read it. */
 @property (nonatomic, copy) void (^explained)(NSString *problem);
@@ -41,5 +44,6 @@ NSString *WKDChosenType(NSPopUpButton *popup);
 - (IBAction)columnNameChanged:(id)sender;
 - (IBAction)columnTypeChanged:(id)sender;
 - (IBAction)columnVariableChanged:(id)sender;
+- (IBAction)columnValuesChanged:(id)sender;
 
 @end

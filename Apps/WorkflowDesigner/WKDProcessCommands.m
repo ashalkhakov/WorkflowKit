@@ -129,6 +129,14 @@ static NSString * const WKDFragmentPasteboardType = @"local.workflowkit.bpmn-fra
 	}
 }
 
+- (IBAction)addParticipant:(id)sender
+{
+	NSString *pool = [[self editor] addParticipant];
+	if (pool != nil) {
+		[self select:@[ pool ]];
+	}
+}
+
 - (IBAction)addLane:(id)sender
 {
 	/* After the lane selected, else at the bottom of the pool. */
@@ -230,114 +238,83 @@ static NSString * const WKDFragmentPasteboardType = @"local.workflowkit.bpmn-fra
 
 #pragma mark Forms and decisions
 
-/* The element whose form is edited: the one selected, a user task or a
- * start event. */
-- (NSXMLElement *)formElement
+/* The node whose form is edited: the one selected, if it holds one. */
+- (WKDNode *)formNode
 {
-	NSString *elementId = [self selectedId];
-	NSXMLElement *element = elementId != nil ? [[self editor] elementWithId:elementId] : nil;
-	NSString *type = [element localName];
-	return [type isEqualToString:@"userTask"] || [type isEqualToString:@"startEvent"] ? element : nil;
+	WKDNode *node = [[self editor].model nodeWithId:[self selectedId] ?: @""];
+	return node.elementType.holdsForm ? node : nil;
+}
+
+/* What is beside the process, which is saved; nil, said, when it is not. */
+- (WKDDeployment *)deploymentKeeping:(NSString *)what
+{
+	NSURL *file = [self.host documentURLForCommands:self];
+	if (file == nil) {
+		[self.host commands:self alert:@"Save the process first."
+		              detail:[NSString stringWithFormat:@"Its %@ are kept beside it, and deployed with it.", what]];
+		return nil;
+	}
+	return [[WKDDeployment alloc] initWithModel:[self editor].model directory:[file URLByDeletingLastPathComponent]
+	                                     edited:[self.host editedResourcesForCommands:self]];
 }
 
 - (IBAction)editForm:(id)sender
 {
-	NSXMLElement *element = [self formElement];
-	if (element == nil) {
+	WKDNode *node = [self formNode];
+	if (node == nil) {
 		[self.host commands:self alert:@"Select a user task or a start event."
 		              detail:@"Their forms are what the form designer edits."];
 		return;
 	}
-	NSURL *file = [self.host documentURLForCommands:self];
-	if (file == nil) {
-		[self.host commands:self alert:@"Save the process first." detail:@"Its forms are kept beside it, and deployed with it."];
+	WKDDeployment *deployment = [self deploymentKeeping:@"forms"];
+	if (deployment == nil) {
 		return;
 	}
-	NSXMLDocument *document = [self editor].document;
-	NSString *elementId = WKDAttribute(element, @"id");
-	NSString *name = WKDEmbeddedFormOf(document, element);
-	BOOL named = name != nil;
-	if (!named) {
-		name = [elementId stringByAppendingPathExtension:@"xhtml"];
+	NSError *error = nil;
+	NSURL *form = [deployment formFileOf:node error:&error];
+	if (form == nil) {
+		[self.host commands:self alert:@"Could not make the form." detail:[error localizedDescription]];
+		return;
 	}
-	NSURL *form = [[file URLByDeletingLastPathComponent] URLByAppendingPathComponent:name];
-	if (![[NSFileManager defaultManager] fileExistsAtPath:[form path]]) {
-		NSError *error = nil;
-		NSXMLDocument *made = WKDGeneratedForm(document, elementId, &error);
-		if (made == nil || ![[made XMLDataWithOptions:NSXMLNodePrettyPrint | NSXMLNodeCompactEmptyElement]
-		                       writeToURL:form options:NSDataWritingAtomic error:&error]) {
-			[self.host commands:self alert:[NSString stringWithFormat:@"Could not make %@.", name]
-			              detail:[error localizedDescription]];
-			return;
-		}
-	}
-	if (!named) {
-		/* One change: the key that names it, undone like any other. */
-		[[self editor] edit:elementId action:@"Form key" with:^(NSXMLElement *edited, NSXMLDocument *xml) {
-			WKDSetQualifiedAttribute(xml, edited, WKDCamundaNamespace, @"formKey",
-			                         [@"embedded:deployment:" stringByAppendingString:name]);
-		}];
+	if (node.embeddedForm == nil) {
+		[[self editor] setEmbeddedForm:[form lastPathComponent] of:node.elementId];
 	}
 	[self.host commands:self open:form decision:nil];
 }
 
 /* The business rule task selected. */
-- (NSXMLElement *)decisionElement
+- (WKDNode *)decisionNode
 {
-	NSString *elementId = [self selectedId];
-	NSXMLElement *element = elementId != nil ? [[self editor] elementWithId:elementId] : nil;
-	return [[element localName] isEqualToString:@"businessRuleTask"] ? element : nil;
+	WKDNode *node = [[self editor].model nodeWithId:[self selectedId] ?: @""];
+	return node.elementType.evaluatesDecision ? node : nil;
 }
 
 - (IBAction)editDecision:(id)sender
 {
-	NSXMLElement *element = [self decisionElement];
-	if (element == nil) {
+	WKDNode *node = [self decisionNode];
+	if (node == nil) {
 		[self.host commands:self alert:@"Select a business rule task."
 		              detail:@"Its decision is what the decision editor edits."];
 		return;
 	}
-	NSURL *file = [self.host documentURLForCommands:self];
-	if (file == nil) {
-		[self.host commands:self alert:@"Save the process first."
-		              detail:@"Its decisions are kept beside it, and deployed with it."];
-		return;
-	}
-	NSXMLDocument *document = [self editor].document;
-	NSString *elementId = WKDAttribute(element, @"id");
-	NSString *key = WKDQualifiedAttribute(document, element, WKDCamundaNamespace, @"decisionRef");
-	if ([key hasPrefix:@"${"] || [key hasPrefix:@"#{"] || [key hasPrefix:@"="]) {
+	if (node.decidesByExpression) {
 		[self.host commands:self alert:@"The task names its decision by an expression."
 		              detail:@"Which decision it evaluates is known only as it runs."];
 		return;
 	}
-	BOOL named = [key length] > 0;
-	if (!named) {
-		key = elementId;
+	WKDDeployment *deployment = [self deploymentKeeping:@"decisions"];
+	if (deployment == nil) {
+		return;
 	}
-	NSURL *directory = [file URLByDeletingLastPathComponent];
-	NSString *name = WKDDecisionFileDefining(key, directory, [self.host editedResourcesForCommands:self])
-		?: [key stringByAppendingPathExtension:@"dmn"];
-	NSURL *url = [directory URLByAppendingPathComponent:name];
-	if (![[NSFileManager defaultManager] fileExistsAtPath:[url path]]) {
-		/* A file of its own, whose one table is the decision. */
-		WKDDmnEditor *made = [[WKDDmnEditor alloc] initWithDocument:[WKDDmnEditor newDecisionsDocument] undoManager:nil];
-		NSString *first = [made.decisions firstObject].decisionId;
-		NSString *title = WKDAttribute(element, @"name");
-		[made renameDecision:first to:key error:NULL];
-		[made setName:[title length] > 0 ? title : key of:key];
-		NSError *error = nil;
-		if (![[made.document XMLDataWithOptions:NSXMLNodePrettyPrint | NSXMLNodeCompactEmptyElement]
-		        writeToURL:url options:NSDataWritingAtomic error:&error]) {
-			[self.host commands:self alert:[NSString stringWithFormat:@"Could not make %@.", name]
-			              detail:[error localizedDescription]];
-			return;
-		}
+	NSString *key = node.decisionKey ?: node.elementId;
+	NSError *error = nil;
+	NSURL *url = [deployment decisionFileOf:node key:key error:&error];
+	if (url == nil) {
+		[self.host commands:self alert:@"Could not make the decision's file." detail:[error localizedDescription]];
+		return;
 	}
-	if (!named) {
-		[[self editor] edit:elementId action:@"Decision" with:^(NSXMLElement *edited, NSXMLDocument *xml) {
-			WKDSetQualifiedAttribute(xml, edited, WKDCamundaNamespace, @"decisionRef", key);
-		}];
+	if (node.decisionKey == nil) {
+		[[self editor] setDecisionKey:key of:node.elementId];
 	}
 	[self.host commands:self open:url decision:key];
 }
@@ -348,13 +325,21 @@ static NSString * const WKDFragmentPasteboardType = @"local.workflowkit.bpmn-fra
 {
 	SEL action = [item action];
 	if (sel_isEqual(action, @selector(editForm:))) {
-		return [self formElement] != nil;
+		return [self formNode] != nil;
 	}
 	if (sel_isEqual(action, @selector(editDecision:))) {
-		return [self decisionElement] != nil;
+		return [self decisionNode] != nil;
 	}
 	if (sel_isEqual(action, @selector(addPool:))) {
 		return [self editor].model.pool == nil;
+	}
+	if (sel_isEqual(action, @selector(addParticipant:))) {
+		return [self editor].model.process != nil;
+	}
+	if (sel_isEqual(action, @selector(addLane:))) {
+		/* Not into a pool with no process. */
+		WKDLane *band = [[self editor].model laneWithId:[self selectedId]];
+		return band == nil || band.process != nil;
 	}
 	if (sel_isEqual(action, @selector(copy:)) || sel_isEqual(action, @selector(cut:)) || sel_isEqual(action, @selector(duplicate:))) {
 		return [[self selection].selectedIds count] > 0;

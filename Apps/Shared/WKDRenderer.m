@@ -185,6 +185,16 @@ WKDDrawText(id<DKSurface> surface, NSString *text, NSRect rect, double size)
 	WKDDrawLines(surface, lines, centred, font, NSHeight(centred));
 }
 
+NSString *
+WKDNameAndState(NSString *name, NSString *state)
+{
+	if ([state length] == 0) {
+		return name;
+	}
+	return [name length] > 0 ? [NSString stringWithFormat:@"%@\n[%@]", name, state]
+		: [NSString stringWithFormat:@"[%@]", state];
+}
+
 void
 WKDDrawLabel(id<DKSurface> surface, NSString *name, NSRect rect)
 {
@@ -274,8 +284,30 @@ WKDEventMarker(id<DKSurface> surface, NSString *definition, NSRect circle, BOOL 
 		WKDPolygon(surface, @[ WKDP(cx - r * 0.45, cy - r * 0.15), WKDP(cx + r * 0.05, cy - r * 0.15), WKDP(cx + r * 0.05, cy - r * 0.4),
 		                       WKDP(cx + r * 0.5, cy), WKDP(cx + r * 0.05, cy + r * 0.4), WKDP(cx + r * 0.05, cy + r * 0.15),
 		                       WKDP(cx - r * 0.45, cy + r * 0.15) ], throwing);
+	} else if ([definition isEqualToString:@"multipleEventDefinition"]) {
+		/* A pentagon, point up. */
+		NSMutableArray *corners = [NSMutableArray array];
+		for (int i = 0; i < 5; i++) {
+			double angle = -M_PI / 2 + i * 2 * M_PI / 5;
+			[corners addObject:WKDP(cx + r * 0.5 * cos(angle), cy + r * 0.5 * sin(angle))];
+		}
+		WKDPolygon(surface, corners, throwing);
+	} else if ([definition isEqualToString:@"parallelMultipleEventDefinition"]) {
+		/* A plus, outlined. */
+		double a = r * 0.5, w = r * 0.15;
+		WKDPolygon(surface, @[ WKDP(cx - w, cy - a), WKDP(cx + w, cy - a), WKDP(cx + w, cy - w), WKDP(cx + a, cy - w),
+		                       WKDP(cx + a, cy + w), WKDP(cx + w, cy + w), WKDP(cx + w, cy + a), WKDP(cx - w, cy + a),
+		                       WKDP(cx - w, cy + w), WKDP(cx - a, cy + w), WKDP(cx - a, cy - w), WKDP(cx - w, cy - w) ],
+		           NO);
 	} else if ([definition isEqualToString:@"terminateEventDefinition"]) {
 		[surface fillPath:[DKPath pathWithOvalInRect:NSInsetRect(circle, r * 0.4, r * 0.4)] color:WKDInk()];
+	} else if ([definition isEqualToString:@"cancelEventDefinition"]) {
+		/* An X. */
+		double a = r * 0.45, w = r * 0.13;
+		WKDPolygon(surface, @[ WKDP(cx - a, cy - a + w), WKDP(cx - a + w, cy - a), WKDP(cx, cy - w), WKDP(cx + a - w, cy - a),
+		                       WKDP(cx + a, cy - a + w), WKDP(cx + w, cy), WKDP(cx + a, cy + a - w), WKDP(cx + a - w, cy + a),
+		                       WKDP(cx, cy + w), WKDP(cx - a + w, cy + a), WKDP(cx - a, cy + a - w), WKDP(cx - w, cy) ],
+		           throwing);
 	}
 }
 
@@ -370,8 +402,9 @@ void
 WKDDrawNode(id<DKSurface> surface, WKDLook *look, NSRect rect, BOOL names)
 {
 	NSString *type = look.type;
-	BOOL container = WKDIsContainerType(type);
-	WKDShapeKind kind = WKDKindOfType(type, NULL);
+	WKDElementType *elementType = [WKDElementType named:type];
+	BOOL container = elementType.isContainer;
+	WKDShapeKind kind = elementType.kind;
 	if (kind == WKDShapeEvent) {
 		NSRect circle = NSInsetRect(rect, 1, 1);
 		DKPath *outline = [DKPath pathWithOvalInRect:circle];
@@ -434,6 +467,54 @@ WKDDrawNode(id<DKSurface> surface, WKDLook *look, NSRect rect, BOOL names)
 		}
 		return;
 	}
+	if ([type isEqualToString:@"dataObjectReference"] || [type isEqualToString:@"dataStoreReference"]) {
+		NSRect body = NSInsetRect(rect, 0.75, 0.75);
+		DKPath *outline = [DKPath path];
+		if ([type isEqualToString:@"dataObjectReference"]) {
+			/* A page with its top right corner folded down. */
+			double fold = MIN(NSWidth(body), NSHeight(body)) * 0.3;
+			[outline moveTo:NSMakePoint(NSMinX(body), NSMinY(body))];
+			[outline lineTo:NSMakePoint(NSMaxX(body) - fold, NSMinY(body))];
+			[outline lineTo:NSMakePoint(NSMaxX(body), NSMinY(body) + fold)];
+			[outline lineTo:NSMakePoint(NSMaxX(body), NSMaxY(body))];
+			[outline lineTo:NSMakePoint(NSMinX(body), NSMaxY(body))];
+			[outline close];
+			[surface fillPath:outline color:WKDPaper()];
+			WKDStroke(surface, outline, WKDInk(), 1, DKStrokeSolid);
+			DKPath *corner = [DKPath path];
+			[corner moveTo:NSMakePoint(NSMaxX(body) - fold, NSMinY(body))];
+			[corner lineTo:NSMakePoint(NSMaxX(body) - fold, NSMinY(body) + fold)];
+			[corner lineTo:NSMakePoint(NSMaxX(body), NSMinY(body) + fold)];
+			WKDStroke(surface, corner, WKDInk(), 1, DKStrokeSolid);
+		} else {
+			/* A cylinder: its top an ellipse, its sides down to a half one. */
+			double lip = MIN(NSHeight(body) * 0.2, 10);
+			NSRect top = NSMakeRect(NSMinX(body), NSMinY(body), NSWidth(body), 2 * lip);
+			NSRect bottom = NSMakeRect(NSMinX(body), NSMaxY(body) - 2 * lip, NSWidth(body), 2 * lip);
+			[surface fillPath:[DKPath pathWithRect:NSMakeRect(NSMinX(body), NSMidY(top), NSWidth(body),
+			                                                   NSMidY(bottom) - NSMidY(top))] color:WKDPaper()];
+			[surface fillPath:[DKPath pathWithOvalInRect:bottom] color:WKDPaper()];
+			[surface fillPath:[DKPath pathWithOvalInRect:top] color:WKDPaper()];
+			WKDStroke(surface, [DKPath pathWithOvalInRect:top], WKDInk(), 1, DKStrokeSolid);
+			DKPath *sides = [DKPath path];
+			[sides moveTo:NSMakePoint(NSMinX(body), NSMidY(top))];
+			[sides lineTo:NSMakePoint(NSMinX(body), NSMidY(bottom))];
+			/* The bottom ellipse's lower half, as two quarter curves. */
+			double rx = NSWidth(body) / 2, k = 0.5523, cy = NSMidY(bottom);
+			[sides curveTo:NSMakePoint(NSMidX(body), NSMaxY(body))
+			      control1:NSMakePoint(NSMinX(body), cy + k * lip)
+			      control2:NSMakePoint(NSMidX(body) - k * rx, NSMaxY(body))];
+			[sides curveTo:NSMakePoint(NSMaxX(body), cy)
+			      control1:NSMakePoint(NSMidX(body) + k * rx, NSMaxY(body))
+			      control2:NSMakePoint(NSMaxX(body), cy + k * lip)];
+			[sides lineTo:NSMakePoint(NSMaxX(body), NSMidY(top))];
+			WKDStroke(surface, sides, WKDInk(), 1, DKStrokeSolid);
+		}
+		if (names) {
+			WKDDrawText(surface, WKDNameAndState(look.name, look.dataState), WKDNodeLabelRect(type, rect), 10);
+		}
+		return;
+	}
 	if (kind == WKDShapeArtifact) {
 		DKPath *bracket = [DKPath path];
 		[bracket moveTo:NSMakePoint(NSMinX(rect) + 10, NSMinY(rect))];
@@ -460,6 +541,15 @@ WKDDrawNode(id<DKSurface> surface, WKDLook *look, NSRect rect, BOOL names)
 	}
 	WKDTaskMarker(surface, type, rect);
 	WKDLoopMarker(surface, look.loop, rect);
+	if ([type isEqualToString:@"adHocSubProcess"]) {
+		/* The tilde, beside a loop marker if there is one. */
+		double cx = NSMidX(rect) + (look.loop != nil ? 14 : 0), y = NSMaxY(rect) - 11;
+		DKPath *tilde = [DKPath path];
+		[tilde moveTo:NSMakePoint(cx - 7, y + 1)];
+		[tilde curveTo:NSMakePoint(cx, y) control1:NSMakePoint(cx - 5, y - 4) control2:NSMakePoint(cx - 2, y - 3)];
+		[tilde curveTo:NSMakePoint(cx + 7, y - 1) control1:NSMakePoint(cx + 2, y + 3) control2:NSMakePoint(cx + 5, y + 4)];
+		WKDStroke(surface, tilde, WKDInk(), 1.5, DKStrokeSolid);
+	}
 	if (names) {
 		if (container) {
 			WKDDrawText(surface, look.name, NSMakeRect(NSMinX(rect) + 8, NSMinY(rect) + 4, NSWidth(rect) - 16, 16), 11);
@@ -487,6 +577,35 @@ WKDDrawAssociation(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor co
 		[head lineTo:end];
 		[head lineTo:NSMakePoint(end.x - 9 * cos(angle + 0.45), end.y - 9 * sin(angle + 0.45))];
 		WKDStroke(surface, head, color, 1.2, DKStrokeSolid);
+	}
+}
+
+void
+WKDDrawMessageFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, NSString *name)
+{
+	if ([points count] < 2) {
+		return;
+	}
+	WKDStroke(surface, WKDPolyline(points), color, 1.5, DKStrokeDashed);
+	NSPoint start = [[points objectAtIndex:0] pointValue];
+	NSPoint next = [[points objectAtIndex:1] pointValue];
+	double out = atan2(next.y - start.y, next.x - start.x);
+	NSPoint centre = NSMakePoint(start.x + 4 * cos(out), start.y + 4 * sin(out));
+	DKPath *circle = [DKPath pathWithOvalInRect:NSMakeRect(centre.x - 4, centre.y - 4, 8, 8)];
+	[surface fillPath:circle color:WKDPaper()];
+	WKDStroke(surface, circle, color, 1.2, DKStrokeSolid);
+	NSPoint end = [[points lastObject] pointValue];
+	NSPoint before = [[points objectAtIndex:[points count] - 2] pointValue];
+	double angle = atan2(end.y - before.y, end.x - before.x);
+	DKPath *head = [DKPath path];
+	[head moveTo:end];
+	[head lineTo:NSMakePoint(end.x - 11 * cos(angle - 0.4), end.y - 11 * sin(angle - 0.4))];
+	[head lineTo:NSMakePoint(end.x - 11 * cos(angle + 0.4), end.y - 11 * sin(angle + 0.4))];
+	[head close];
+	[surface fillPath:head color:WKDPaper()];
+	WKDStroke(surface, head, color, 1.2, DKStrokeSolid);
+	if ([name length] > 0) {
+		WKDDrawLabel(surface, name, WKDFlowLabelRect(points));
 	}
 }
 
@@ -536,7 +655,7 @@ WKDDrawFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, BO
 DKPath *
 WKDNodeOutline(NSString *type, NSRect rect)
 {
-	switch (WKDKindOfType(type, NULL)) {
+	switch ([WKDElementType named:type].kind) {
 	case WKDShapeEvent:
 		return [DKPath pathWithOvalInRect:rect];
 	case WKDShapeGateway:
@@ -546,10 +665,54 @@ WKDNodeOutline(NSString *type, NSRect rect)
 	}
 }
 
+/* The text shortened, an ellipsis at its end, until it is no wider than
+ * room. */
+static NSString *
+WKDShortened(id<DKSurface> surface, NSString *text, DKFont *font, double room)
+{
+	BOOL cut = NO;
+	while ([text length] > 1 && [surface sizeOfText:(cut ? [text stringByAppendingString:@"…"] : text) font:font].width
+	       > room) {
+		text = [text substringToIndex:[text length] - 1];
+		cut = YES;
+	}
+	return cut ? [text stringByAppendingString:@"…"] : text;
+}
+
+/* WKDLines' lines, at most count of them: the last takes the rest, and
+ * each is shortened to the width. */
+static NSArray<NSString *> *
+WKDLinesAtMost(id<DKSurface> surface, NSString *text, DKFont *font, double width, NSUInteger count)
+{
+	NSArray *all = WKDLines(surface, text, font, width);
+	NSMutableArray *lines = [NSMutableArray array];
+	for (NSUInteger i = 0; i < [all count] && i < count; i++) {
+		NSString *line = i + 1 < count ? [all objectAtIndex:i]
+			: [[all subarrayWithRange:NSMakeRange(i, [all count] - i)] componentsJoinedByString:@" "];
+		[lines addObject:WKDShortened(surface, line, font, width)];
+	}
+	return lines;
+}
+
 void
-WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal)
+WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal, BOOL blackBox)
 {
 	WKDStroke(surface, [DKPath pathWithRect:rect], WKDInk(), 1.2, DKStrokeSolid);
+	DKFont *font = [DKFont systemFontOfSize:11 bold:NO];
+	double leading = [surface sizeOfText:@"Xg" font:font].height;
+	if (blackBox) {
+		/* Level, centred, on as many lines as it holds. */
+		if ([name length] > 0) {
+			NSArray *lines = WKDLinesAtMost(surface, name, font, NSWidth(rect) - 16,
+			                          MAX(1, (NSUInteger)floor((NSHeight(rect) - 8) / leading)));
+			double first = NSMidY(rect) - leading * ((double)[lines count] - 1) / 2;
+			for (NSUInteger i = 0; i < [lines count]; i++) {
+				[surface drawText:[lines objectAtIndex:i] centeredAt:NSMakePoint(NSMidX(rect), first + leading * i)
+				             font:font color:WKDInk() rotation:DKTextRotationNone];
+			}
+		}
+		return;
+	}
 	NSRect band = WKDLaneBandRect(rect, horizontal);
 	DKPath *edge = horizontal ? WKDLine(NSMakePoint(NSMaxX(band), NSMinY(band)), NSMakePoint(NSMaxX(band), NSMaxY(band)))
 	                          : WKDLine(NSMakePoint(NSMinX(band), NSMaxY(band)), NSMakePoint(NSMaxX(band), NSMaxY(band)));
@@ -557,16 +720,22 @@ WKDDrawLane(id<DKSurface> surface, NSRect rect, NSString *name, BOOL horizontal)
 	if ([name length] == 0) {
 		return;
 	}
-	DKFont *font = [DKFont systemFontOfSize:11 bold:NO];
+	/* Along the band, on as many lines as its width holds. */
 	double room = (horizontal ? NSHeight(band) : NSWidth(band)) - 8;
-	NSString *text = name;
-	while ([text length] > 1 && [surface sizeOfText:text font:font].width > room) {
-		text = [[text substringToIndex:[text length] - 2] stringByAppendingString:@"…"];
-	}
+	double across = (horizontal ? NSWidth(band) : NSHeight(band)) - 4;
+	NSUInteger count = MAX(1, (NSUInteger)floor(across / leading));
+	NSArray *lines = WKDLinesAtMost(surface, name, font, room, count);
 	/* A horizontal pool's or lane's name turned a quarter anticlockwise,
-	 * read from the bottom up; a vertical one's level. */
-	[surface drawText:text centeredAt:NSMakePoint(NSMidX(band), NSMidY(band)) font:font color:WKDInk()
-	         rotation:horizontal ? DKTextRotationQuarterAnticlockwise : DKTextRotationNone];
+	 * read from the bottom up, its first line nearest the band's left
+	 * edge; a vertical one's level, from the top. */
+	double first = -leading * ((double)[lines count] - 1) / 2;
+	for (NSUInteger i = 0; i < [lines count]; i++) {
+		double offset = first + leading * i;
+		NSPoint at = horizontal ? NSMakePoint(NSMidX(band) + offset, NSMidY(band))
+		                        : NSMakePoint(NSMidX(band), NSMidY(band) + offset);
+		[surface drawText:[lines objectAtIndex:i] centeredAt:at font:font color:WKDInk()
+		         rotation:horizontal ? DKTextRotationQuarterAnticlockwise : DKTextRotationNone];
+	}
 }
 
 void

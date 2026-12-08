@@ -6,11 +6,15 @@
  *   wf-build Processes/orders                     # ./orders.wfdeployment
  *   wf-build -o build/orders.wfdeployment Processes/orders
  *   wf-build -name Orders -o Orders.wfdeployment Processes/orders
+ *   wf-build -advice Processes/orders              # and its structure
  *
  * Every problem is said on standard error as compilers say them --
  * Processes/orders/order.bpmn:12:5: error: ship: no outgoing flow -- and
  * nothing is written. It exits 0 when it wrote the deployment, 1 when the
- * deployment has problems, 2 when it was asked wrongly.
+ * deployment has problems, 2 when it was asked wrongly. With -advice it
+ * also says, as warnings, where a process the deployment takes is not
+ * well-formed (WFStructureAdvisor.h) or not sound (WFSoundnessChecker.h);
+ * they do not stop the build.
  */
 #import <Foundation/Foundation.h>
 #import "WorkflowKit.h"
@@ -18,7 +22,7 @@
 static int
 WFUsage(void)
 {
-	fprintf(stderr, "usage: wf-build [-name NAME] [-o OUTPUT.wfdeployment] DIRECTORY\n");
+	fprintf(stderr, "usage: wf-build [-advice] [-name NAME] [-o OUTPUT.wfdeployment] DIRECTORY\n");
 	return 2;
 }
 
@@ -33,10 +37,13 @@ main(int argc, const char *argv[])
 {
 	@autoreleasepool {
 		NSString *name = nil, *output = nil, *directory = nil;
+		BOOL advice = NO;
 		NSArray *arguments = [[NSProcessInfo processInfo] arguments];
 		for (NSUInteger i = 1; i < [arguments count]; i++) {
 			NSString *argument = [arguments objectAtIndex:i];
-			if (([argument isEqualToString:@"-name"] || [argument isEqualToString:@"-o"]) && i + 1 < [arguments count]) {
+			if ([argument isEqualToString:@"-advice"]) {
+				advice = YES;
+			} else if (([argument isEqualToString:@"-name"] || [argument isEqualToString:@"-o"]) && i + 1 < [arguments count]) {
 				NSString *value = [arguments objectAtIndex:++i];
 				if ([argument isEqualToString:@"-name"]) {
 					name = value;
@@ -64,7 +71,15 @@ main(int argc, const char *argv[])
 		}
 		NSArray<WFProblem *> *problems = nil;
 		WFBuiltDeployment *deployment = [WFBuiltDeployment deploymentNamed:name resources:resources problems:&problems];
-		for (WFProblem *problem in problems) {
+		NSMutableArray *said = [NSMutableArray arrayWithArray:problems ?: @[]];
+		if (advice && deployment != nil) {
+			for (WFProblem *problem in [WFDeploymentChecker problemsInResources:resources advice:YES]) {
+				if (problem.isAdvice) {
+					[said addObject:problem];
+				}
+			}
+		}
+		for (WFProblem *problem in said) {
 			/* Its file by the path it was read from, for editors to open. */
 			NSString *said = [problem description];
 			if (problem.resourceName != nil) {

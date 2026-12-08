@@ -3,7 +3,7 @@
 @class WFFeelExpression;
 
 /* How a decision table's matching rules become its result, as DMN's
- * hitPolicy says. Camunda 7's: PRIORITY and OUTPUT ORDER are refused. */
+ * hitPolicy says. */
 typedef NS_ENUM(NSInteger, WFHitPolicy) {
 	/* At most one rule may match. */
 	WFHitPolicyUnique = 0,
@@ -15,7 +15,11 @@ typedef NS_ENUM(NSInteger, WFHitPolicy) {
 	WFHitPolicyRuleOrder,
 	/* Every matching rule, in no particular order, or with an aggregation
 	 * one value from them all. */
-	WFHitPolicyCollect
+	WFHitPolicyCollect,
+	/* The matching rule whose outputs come first in the outputs' values. */
+	WFHitPolicyPriority,
+	/* Every matching rule, ordered by the outputs' values. */
+	WFHitPolicyOutputOrder
 };
 
 /* A COLLECT table's aggregation over its single output. */
@@ -46,6 +50,9 @@ typedef NS_ENUM(NSInteger, WFCollectAggregation) {
 @property (nonatomic, readonly, copy) NSString *name;
 @property (nonatomic, readonly, copy) NSString *label;
 @property (nonatomic, readonly, copy) NSString *typeRef;
+/* outputValues: the values it may have, highest priority first; nil when
+ * not given. */
+@property (nonatomic, readonly, copy) NSArray *outputValues;
 @end
 
 /* One rule: an input entry per input, unary tests of its value (nil for
@@ -82,11 +89,18 @@ typedef NS_ENUM(NSInteger, WFCollectAggregation) {
 @end
 
 /*
- * A decision, as a DMN file defines it: a decision table or a literal
- * expression, evaluated over variables. A decision may require others of
+ * A decision, as a DMN file defines it: a decision table, a literal
+ * expression or another boxed expression (a context, an invocation, a
+ * list, a relation, a function definition, a conditional, a filter, an
+ * iteration), evaluated over variables. A decision may require others of
  * the same file; they are evaluated first, and their outputs are
  * variables of the one that requires them: each output's value, or, when
- * the required decision had several results, the list of them.
+ * the required decision had several results, the list of them -- and the
+ * decision's own value under its variable's name. The business knowledge
+ * models and decision services it requires are functions of their
+ * variables' names. A decision service is a decision of its own too: its
+ * input data and input decisions are taken from the variables, and its
+ * result holds each output decision's value.
  *
  * Deployed, a decision has a version per key, as a process does.
  */
@@ -101,7 +115,9 @@ typedef NS_ENUM(NSInteger, WFCollectAggregation) {
 @property (nonatomic, readonly, copy) NSString *definitionId;
 @property (nonatomic, readonly, copy) NSString *deploymentId;
 @property (nonatomic, readonly, copy) NSString *resourceName;
-/* A decision table, or nil for a literal expression. */
+/* Its deployment's tenant; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
+/* A decision table, or nil for another expression. */
 @property (nonatomic, readonly, strong) WFDecisionTable *table;
 /* A literal expression's, the variable it gives. */
 @property (nonatomic, readonly, strong) WFFeelExpression *literalExpression;
@@ -119,12 +135,13 @@ typedef NS_ENUM(NSInteger, WFCollectAggregation) {
 @end
 
 /*
- * Reads DMN 1.1, 1.2 and 1.3, as Camunda Modeler writes it: decisions
- * with a decision table or a literal expression, and the decisions they
- * require. Expressions are FEEL -- input expressions, output entries and
- * literal expressions; input entries are unary tests -- and Camunda 7's
- * `${...}` is read as for BPMN. Anything else is refused, with an error
- * saying what.
+ * Reads DMN 1.1 to 1.5: decisions with any boxed expression, the decisions
+ * they require, business knowledge models and decision services.
+ * Expressions are FEEL -- input expressions, output entries and literal
+ * expressions; input entries are unary tests -- and Camunda 7's `${...}`
+ * is read as for BPMN; the names the file gives variables and parameters
+ * are read whole in them (Loan-to-value). Anything else is refused, with
+ * an error saying what.
  */
 @interface WFDmnReader : NSObject
 + (NSArray<WFDecisionDefinition *> *)decisionsFromData:(NSData *)data error:(NSError **)error;

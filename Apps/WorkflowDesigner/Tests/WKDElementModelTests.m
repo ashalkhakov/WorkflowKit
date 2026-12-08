@@ -22,7 +22,7 @@
 
 - (WKDElementModel *)section:(NSString *)title of:(NSString *)elementId in:(WKDEditor *)editor
 {
-	for (WKDSection *section in WKDSectionsFor(editor, elementId)) {
+	for (WKDSection *section in [WKDInspection sectionsIn:editor of:elementId]) {
 		if ([section.title isEqualToString:title]) {
 			return [[WKDElementModel alloc] initWithEditor:editor elementId:elementId section:section];
 		}

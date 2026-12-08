@@ -2,14 +2,6 @@
 #import "WKDModel.h"
 #import "WKDModel.h"
 
-/* A type a node can have: its BPMN name, its event's definition (nil for
- * none), and what to call it. */
-@interface WKDNodeType : NSObject
-@property (nonatomic, readonly, copy) NSString *type;
-@property (nonatomic, readonly, copy) NSString *eventDefinition;
-@property (nonatomic, readonly, copy) NSString *title;
-+ (instancetype)type:(NSString *)type eventDefinition:(NSString *)eventDefinition title:(NSString *)title;
-@end
 
 /* Posted, by the editor, after every change, undo and redo included. */
 extern NSString * const WKDEditorDidChangeNotification;
@@ -69,24 +61,39 @@ extern NSString * const WKDEditorWillRenameNotification;
 /* Nodes with what they contain and the flows that touch them, and flows. */
 - (void)deleteElements:(NSArray<NSString *> *)elementIds;
 
-/* A change to one element -- the process, a node, a flow -- as one undo
- * step named for it: the block gets the element and the document. NO when
- * there is no element of that id. */
-- (BOOL)edit:(NSString *)elementId
-      action:(NSString *)action
-        with:(void (^)(NSXMLElement *element, NSXMLDocument *document))edit;
+/* The model's element of the id -- a node, a flow, a lane or pool, a
+ * process, a definition, a data association -- whose settings the
+ * inspector shows; nil when there is none. */
+- (WKDModelElement *)settingsHolder:(NSString *)elementId;
+/* A setting of the element (WKDSettings.h) -- a string, nil or empty for
+ * none, or an NSNumber for a flag -- as one undo step named for it; NO
+ * when the model has no element of the id. The node decides what goes
+ * with it (-[WKDNode setSetting:to:]). */
+- (BOOL)setSetting:(NSString *)key to:(id)value of:(NSString *)elementId action:(NSString *)action;
+
 /* A new id, and every reference to the old one with it: flows' ends,
  * boundary events' activities, defaults, incoming and outgoing, the
  * diagram. NO, with why, for an id that is taken or not an XML name. */
 - (BOOL)renameElement:(NSString *)elementId to:(NSString *)newId error:(NSString **)reason;
 /* Why the element cannot have the id; nil when it can. */
 - (NSString *)refusalToRename:(NSString *)elementId to:(NSString *)newId;
-/* An element of the document anywhere, by id. */
+/* The form the node is done with, a file deployed with the process:
+ * camunda:formKey="embedded:deployment:<name>". */
+- (void)setEmbeddedForm:(NSString *)name of:(NSString *)elementId;
+/* The decision a business rule task evaluates, by key. */
+- (void)setDecisionKey:(NSString *)key of:(NSString *)elementId;
+/* The flow its source's default, or no longer: written on the source. */
+- (BOOL)setFlow:(NSString *)flowId isDefault:(BOOL)isDefault;
+/* An element of the document anywhere, by id, as the document is written
+ * now (-document): for what reads the XML, never for editing. */
 - (NSXMLElement *)elementWithId:(NSString *)elementId;
-/* A top-level definition -- bpmn:message, signal, error, escalation --
- * whose attribute (name, errorCode, escalationCode) has the value: its id,
- * made with the value as its name too when there is none. For an edit. */
-- (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value;
+/* The element's reference (messageRef, signalRef, errorRef, escalationRef)
+ * to the definition of the kind whose name or code -- by "name", or by
+ * "errorCode" or "escalationCode" -- is the value, as one step: one is
+ * made, the value its name and code, when there is none; none for nil or
+ * empty. NO when the model has no element of the id. */
+- (BOOL)setReference:(NSString *)key to:(NSString *)value of:(NSString *)elementId
+                kind:(NSString *)local by:(NSString *)by action:(NSString *)action;
 
 /* The flow's route between two shapes, as a modeller draws it: straight
  * where they face each other, with right-angle bends where they do not. */
@@ -102,9 +109,13 @@ extern NSString * const WKDEditorWillRenameNotification;
  * branches of a split. */
 + (NSArray<NSValue *> *)routeFrom:(NSRect)source to:(NSRect)target fromBoundary:(BOOL)fromBoundary
                       fromGateway:(BOOL)fromGateway toActivity:(BOOL)toActivity intoSide:(BOOL)intoSide;
-/* The default size of a node of the type. */
-+ (NSSize)sizeOfType:(NSString *)type;
 
+@end
+
+@interface WKDFlow (WKDRouting)
+/* Its route were its ends' shapes at those bounds, as the editor's router
+ * starts from: what a gesture under way shows. */
+- (NSArray<NSValue *> *)routeBetween:(NSRect)source and:(NSRect)target;
 @end
 
 /* What the canvas changes directly (WKDEditor+Canvas.m). */
@@ -140,11 +151,16 @@ extern NSString * const WKDEditorWillRenameNotification;
 /* The process in a pool: a collaboration whose participant it is, round
  * what the diagram shows. Its id; the pool's when it has one already. */
 - (NSString *)addPool;
-/* A lane after the lane, or at the bottom of the pool for the pool's id or
- * nil, what is below it moved down to make room; a process without a pool
- * is given one, and a pool without lanes a lane holding what it holds
- * first. The new lane's id; nil for another process's pool. */
+/* A lane after the lane, or at the bottom of the pool for the pool's id
+ * (the main process's for nil), what is below it moved down to make room;
+ * a process without a pool is given one, and a pool without lanes a lane
+ * holding what it holds first. The new lane's id; nil for a pool with no
+ * process. */
 - (NSString *)addLaneAfter:(NSString *)elementId;
+/* Another participant in the collaboration, below the lowest pool: a new
+ * process with a start event, in a pool of its own. The process is put in
+ * a pool first when it has none. The new pool's id. */
+- (NSString *)addParticipant;
 
 @end
 

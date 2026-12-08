@@ -54,6 +54,7 @@ WKDFirstDifference(NSString *a, NSString *b)
 		@"modeller": WKDModellerFile,
 		@"undrawn": WKDUndrawnFile,
 		@"lanes": WKDLanesFile,
+		@"collaboration": WKDCollaborationFile,
 	}];
 	NSString *here = [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
 	NSString *examples = [[here stringByAppendingPathComponent:@"../../../Examples/Processes"] stringByStandardizingPath];
@@ -112,8 +113,9 @@ WKDFirstDifference(NSString *a, NSString *b)
 		XCTAssertEqualObjects([model.flows valueForKey:@"elementId"], [diagram.flows valueForKey:@"elementId"], @"%@", name);
 		for (WKDFlow *connection in diagram.flows) {
 			WKDFlow *flow = [model flowWithId:connection.elementId];
-			XCTAssertEqualObjects(flow.source.elementId, connection.source.elementId, @"%@ %@", name, connection.elementId);
-			XCTAssertEqualObjects(flow.target.elementId, connection.target.elementId, @"%@ %@", name, connection.elementId);
+			XCTAssertEqualObjects(flow.sourceId, connection.sourceId, @"%@ %@", name, connection.elementId);
+			XCTAssertEqualObjects(flow.targetId, connection.targetId, @"%@ %@", name, connection.elementId);
+			XCTAssertEqual(flow.isMessageFlow, connection.isMessageFlow, @"%@ %@", name, connection.elementId);
 			XCTAssertEqualObjects(flow.name, connection.name, @"%@ %@", name, connection.elementId);
 			XCTAssertEqual(flow.isAssociation, connection.isAssociation, @"%@ %@", name, connection.elementId);
 			XCTAssertEqual(flow.isDefault, connection.isDefault, @"%@ %@", name, connection.elementId);
@@ -124,8 +126,10 @@ WKDFirstDifference(NSString *a, NSString *b)
 			if ([flow.waypoints count] > 0) {
 				XCTAssertEqualObjects(flow.waypoints, connection.waypoints, @"%@ %@", name, connection.elementId);
 			}
-			XCTAssertTrue([flow.source.outgoing containsObject:flow], @"%@ %@", name, connection.elementId);
-			XCTAssertTrue([flow.target.incoming containsObject:flow], @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.source == nil || [flow.source.outgoing containsObject:flow], @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.target == nil || [flow.target.incoming containsObject:flow], @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.source != nil || flow.sourcePool.isPool, @"%@ %@", name, connection.elementId);
+			XCTAssertTrue(flow.target != nil || flow.targetPool.isPool, @"%@ %@", name, connection.elementId);
 		}
 		XCTAssertEqualObjects(model.pool.elementId, diagram.pool.elementId, @"%@", name);
 		XCTAssertEqualObjects([model.lanes valueForKey:@"elementId"], [diagram.lanes valueForKey:@"elementId"], @"%@", name);
@@ -191,6 +195,65 @@ WKDFirstDifference(NSString *a, NSString *b)
 	XCTAssertTrue([model flowWithId:@"f4"].isDefault);
 	XCTAssertFalse([model flowWithId:@"f3"].isDefault);
 	XCTAssertTrue([model flowWithId:@"f3"].hasCondition);
+}
+
+/* The Release Baseline example's data: its references' states, the
+ * associations reading and writing them, routed by their waypoints while
+ * those meet the ends and straight across once an end has moved; and its
+ * extent takes in the loops routed around everything. */
+- (void)testDataObjectsShowTheirStatesAndAssociations
+{
+	NSString *here = [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
+	NSString *path = [here stringByAppendingPathComponent:
+		@"../../../Examples/Processes/release-baseline/release-baseline.bpmn"];
+	NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+	XCTAssertNotNil(text, @"%@", path);
+	WKDModel *model = [WKDModel modelOfDocument:[self parse:text]];
+	XCTAssertEqualObjects([model nodeWithId:@"crOpened"].dataState, @"open");
+	XCTAssertNil([model nodeWithId:@"authorizationListDecided"].dataState);
+	XCTAssertNil([model nodeWithId:@"retrieveCI"].dataState);
+
+	NSArray<WKDDataAssociation *> *associations = model.dataAssociations;
+	XCTAssertEqual([associations count], (NSUInteger)10);
+	WKDDataAssociation *read = nil, *written = nil;
+	for (WKDDataAssociation *association in associations) {
+		if ([association.elementId isEqualToString:@"crOpen_to_retrieveCI"]) {
+			read = association;
+		} else if ([association.elementId isEqualToString:@"crOpened_from"]) {
+			written = association;
+		}
+	}
+	XCTAssertEqualObjects(read.source.elementId, @"crOpen", @"an input reads the reference");
+	XCTAssertEqualObjects(read.target.elementId, @"retrieveCI");
+	XCTAssertEqualObjects(written.source.elementId, @"openCR", @"an output writes it");
+	XCTAssertEqualObjects(written.target.elementId, @"crOpened");
+	XCTAssertEqualObjects([written routeFrom:written.source.bounds to:written.target.bounds], written.waypoints);
+	NSRect moved = NSOffsetRect(written.target.bounds, 200, 0);
+	NSArray *straight = [written routeFrom:written.source.bounds to:moved];
+	XCTAssertEqual([straight count], (NSUInteger)2);
+	XCTAssertTrue(NSPointInRect([[straight lastObject] pointValue], NSInsetRect(moved, -1, -1)));
+	XCTAssertFalse(NSPointInRect([[straight lastObject] pointValue], NSInsetRect(moved, 2, 2)), @"on its edge");
+
+	XCTAssertLessThanOrEqual(NSMinY(model.contentBounds), 90.0, @"the loop over the top");
+	XCTAssertGreaterThanOrEqual(NSMaxY(model.contentBounds), 640.0, @"the way round underneath");
+}
+
+/* An event of several definitions shows the multiple or the parallel
+ * multiple marker; its definition stays the first. */
+- (void)testMultipleEventsShowTheirMarker
+{
+	WKDModel *model = [WKDModel modelOfDocument:[self parse:WKDModellerFile]];
+	XCTAssertEqualObjects([model nodeWithId:@"late"].eventMarker, @"timerEventDefinition");
+	NSString *opening = @"<bpmn:boundaryEvent id=\"late\" attachedToRef=\"review\" cancelActivity=\"false\">";
+	for (NSString *parallel in @[ @"", @" parallelMultiple=\"true\"" ]) {
+		NSString *text = [WKDModellerFile stringByReplacingOccurrencesOfString:opening withString:
+			[NSString stringWithFormat:@"<bpmn:boundaryEvent id=\"late\" attachedToRef=\"review\" cancelActivity=\"false\"%@>"
+			                           @"<bpmn:signalEventDefinition/>", parallel]];
+		WKDNode *late = [[WKDModel modelOfDocument:[self parse:text]] nodeWithId:@"late"];
+		XCTAssertEqualObjects(late.eventDefinition, @"signalEventDefinition");
+		XCTAssertEqualObjects(late.eventMarker, [parallel length] > 0 ? @"parallelMultipleEventDefinition"
+		                                                               : @"multipleEventDefinition");
+	}
 }
 
 /* A change writes what changed, and only that: read again, the document
@@ -273,16 +336,19 @@ WKDFirstDifference(NSString *a, NSString *b)
 	XCTAssertNotEqualObjects(after, before, @"%@ changed the document", name);
 	XCTAssertNil([model disagreementWith:[WKDModel modelOfDocument:[self parse:after]]], @"%@", name);
 	WKDJournalStep *redo = [model.journal undo:done];
+	[model write];
 	XCTAssertEqualObjects([document XMLString], before, @"%@ undone: %@", name, WKDFirstDifference([document XMLString], before));
 	XCTAssertNil([model disagreementWith:[WKDModel modelOfDocument:[self parse:[document XMLString]]]], @"%@ undone", name);
 	WKDJournalStep *again = [model.journal undo:redo];
+	[model write];
 	XCTAssertEqualObjects([document XMLString], after, @"%@ redone: %@", name, WKDFirstDifference([document XMLString], after));
 	XCTAssertNil([model disagreementWith:[WKDModel modelOfDocument:[self parse:[document XMLString]]]], @"%@ redone", name);
 	[model.journal undo:again];
+	[model write];
 	XCTAssertEqualObjects([document XMLString], before, @"%@ undone again: %@", name, WKDFirstDifference([document XMLString], before));
 }
 
-- (void)testJournalledStepsUndoToTheExactXML
+- (void)testUndoneStepsWriteTheExactXML
 {
 	[self checkStep:^(WKDModel *model) {
 		WKDNode *review = [model nodeWithId:@"review"];

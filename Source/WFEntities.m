@@ -4,12 +4,14 @@
 NSString * const WFEventTypeMessage = @"message";
 NSString * const WFEventTypeSignal = @"signal";
 NSString * const WFEventTypeConditional = @"conditional";
+NSString * const WFEventTypeTimerStart = @"timer-start";
 NSString * const WFEventTypeCompensate = @"compensate";
 NSString * const WFEventTypeCompensating = @"compensating";
 NSString * const WFJobTypeTimerName = @"timer";
 NSString * const WFJobTypeTimerStartName = @"timer-start";
 NSString * const WFJobTypeAsyncBeforeName = @"async-before";
 NSString * const WFJobTypeAsyncAfterName = @"async-after";
+NSString * const WFJobTypeCaseTimerName = @"case-timer";
 NSString * const WFIncidentTypeFailedJobName = @"failedJob";
 NSString * const WFIncidentTypeFailedExternalTaskName = @"failedExternalTask";
 NSString * const WFHistoricStateActive = @"ACTIVE";
@@ -21,7 +23,7 @@ NSString * const WFHistoricStateExternallyTerminated = @"EXTERNALLY_TERMINATED";
 
 - (BOOL)isProcessInstance
 {
-	return self.parent == nil;
+	return self.parent == nil && self.eventScopeParent == nil;
 }
 
 - (WFExecutionEntity *)processInstance
@@ -66,6 +68,99 @@ NSString * const WFHistoricStateExternallyTerminated = @"EXTERNALLY_TERMINATED";
 		}
 	}
 	return nil;
+}
+
+- (NSDictionary<NSString *, id> *)localVariables
+{
+	NSMutableDictionary *local = [NSMutableDictionary dictionary];
+	for (WFVariableEntity *variable in self.variables) {
+		if (![variable isDeleted]) {
+			[local setObject:[variable wf_value] ?: [NSNull null] forKey:variable.name];
+		}
+	}
+	return local;
+}
+
+- (NSArray<WFExecutionEntity *> *)subtree
+{
+	NSMutableArray *all = [NSMutableArray array];
+	NSMutableArray *pending = [NSMutableArray arrayWithObject:self];
+	while ([pending count] > 0) {
+		WFExecutionEntity *execution = [pending lastObject];
+		[pending removeLastObject];
+		if ([execution isDeleted] || [execution managedObjectContext] == nil) {
+			continue;
+		}
+		[all addObject:execution];
+		[pending addObjectsFromArray:[execution.children allObjects]];
+	}
+	return all;
+}
+
+- (WFExecutionEntity *)executionOfActivityInstance:(NSString *)activityInstanceId
+{
+	for (WFExecutionEntity *execution in [self subtree]) {
+		if (execution.activityId != nil && [execution.activityInstanceId isEqualToString:activityInstanceId]
+		    && ![execution.parent.activityInstanceId isEqualToString:activityInstanceId]) {
+			return execution;
+		}
+	}
+	return nil;
+}
+
+- (BOOL)isInstanceOf:(NSString *)activityId
+{
+	return self.isScope && self.parent.isMultiInstanceBody && [self.parent.activityId isEqualToString:activityId];
+}
+
+- (NSArray<WFEventSubscriptionEntity *> *)subscriptionsOfType:(NSString *)eventType
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (WFEventSubscriptionEntity *subscription in self.eventSubscriptions) {
+		if (![subscription isDeleted] && [subscription.eventType isEqualToString:eventType]) {
+			[found addObject:subscription];
+		}
+	}
+	return [found sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"sequence"
+	                                                                            ascending:NO] ]];
+}
+
+- (WFExecutionEntity *)eventScopeWithId:(NSString *)executionId
+{
+	for (WFExecutionEntity *at = self; at != nil; at = at.parent) {
+		for (WFExecutionEntity *eventScope in at.eventScopes) {
+			if (![eventScope isDeleted] && [eventScope.executionId isEqualToString:executionId]) {
+				return eventScope;
+			}
+		}
+	}
+	return nil;
+}
+
+- (BOOL)isWaitingFor:(NSString *)activityId
+{
+	for (WFEventSubscriptionEntity *subscription in self.eventSubscriptions) {
+		if (![subscription isDeleted] && [subscription.activityId isEqualToString:activityId]) {
+			return YES;
+		}
+	}
+	for (WFJobEntity *job in self.jobs) {
+		if (![job isDeleted] && [job.jobType isEqualToString:WFJobTypeTimer]
+		    && [job.activityId isEqualToString:activityId]) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
+- (BOOL)isUnderActivityInstance:(NSString *)activityInstanceId
+{
+	for (WFExecutionEntity *scope = self; scope != nil; scope = scope.parent) {
+		if ([scope.activityInstanceId isEqualToString:activityInstanceId]) {
+			return YES;
+		}
+	}
+	return NO;
 }
 
 @end

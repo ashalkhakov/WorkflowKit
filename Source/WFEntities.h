@@ -16,6 +16,9 @@
 #import "WFExecutionEntity.h"
 #import "WFExecutionEntity+CoreDataProperties.h"
 
+#import "WFCaseExecutionEntity+CoreDataClass.h"
+#import "WFCaseRecordEntity+CoreDataClass.h"
+#import "WFDataStoreEntity+CoreDataClass.h"
 #import "WFDecisionRecordEntity+CoreDataClass.h"
 #import "WFDefinitionRecordEntity+CoreDataClass.h"
 #import "WFDeploymentEntity+CoreDataClass.h"
@@ -23,6 +26,8 @@
 #import "WFExternalTaskEntity+CoreDataClass.h"
 #import "WFFormRecordEntity+CoreDataClass.h"
 #import "WFHistoricActivityInstanceEntity+CoreDataClass.h"
+#import "WFHistoricCaseActivityInstanceEntity+CoreDataClass.h"
+#import "WFHistoricCaseInstanceEntity+CoreDataClass.h"
 #import "WFHistoricDecisionInstanceEntity+CoreDataClass.h"
 #import "WFHistoricIncidentEntity+CoreDataClass.h"
 #import "WFHistoricJobLogEntity+CoreDataClass.h"
@@ -67,6 +72,9 @@ extern NSString * const WFIdentityLinkStarter;
 
 extern NSString * const WFEventTypeMessage;
 extern NSString * const WFEventTypeSignal;
+/* An instance waiting at its parallel multiple start event for the
+ * definition's timer start: named for the start event. */
+extern NSString * const WFEventTypeTimerStart;
 /* A conditional event waiting for its condition to hold; without an
  * execution, a process's conditional start event. */
 extern NSString * const WFEventTypeConditional;
@@ -82,6 +90,7 @@ extern NSString * const WFEventTypeCompensating;
 #define WFJobTypeTimerStart WFJobTypeTimerStartName
 #define WFJobTypeAsyncBefore WFJobTypeAsyncBeforeName
 #define WFJobTypeAsyncAfter WFJobTypeAsyncAfterName
+#define WFJobTypeCaseTimer WFJobTypeCaseTimerName
 
 #define WFIncidentTypeFailedJob WFIncidentTypeFailedJobName
 #define WFIncidentTypeFailedExternalTask WFIncidentTypeFailedExternalTaskName

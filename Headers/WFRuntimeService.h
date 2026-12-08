@@ -1,6 +1,7 @@
 #import "WFTypes.h"
 
 @class WFProcessEngine;
+@class WFIdentity;
 
 /* A running process instance, as last committed. */
 @interface WFProcessInstance : NSObject
@@ -8,8 +9,12 @@
 @property (nonatomic, readonly, copy) NSString *businessKey;
 @property (nonatomic, readonly, copy) NSString *definitionId;
 @property (nonatomic, readonly, copy) NSString *definitionKey;
+/* The tenant of its definition; nil for none. */
+@property (nonatomic, readonly, copy) NSString *tenantId;
 /* The instance whose call activity started this one; nil otherwise. */
 @property (nonatomic, readonly, copy) NSString *superProcessInstanceId;
+/* The case instance whose process task started this one; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *superCaseInstanceId;
 /* Suspended: its tasks cannot be completed, its jobs and external tasks
  * wait, and messages and signals pass it by, until it is activated. */
 @property (nonatomic, readonly, getter=isSuspended) BOOL suspended;
@@ -117,6 +122,25 @@
                                      businessKey:(NSString *)businessKey
                                        variables:(NSDictionary *)variables
                                            error:(NSError **)error;
+/* The latest version the tenant deployed; nil, the latest of no tenant.
+ * The methods without a tenant id start a key any one tenant deployed,
+ * and refuse one several did. */
+- (WFProcessInstance *)startProcessInstanceByKey:(NSString *)key
+                                        tenantId:(NSString *)tenantId
+                                     businessKey:(NSString *)businessKey
+                                       variables:(NSDictionary *)variables
+                                           error:(NSError **)error;
+/* Started by someone: refused with WFErrorNotAuthorized unless they are
+ * one of the process's candidate starters (-[WFProcessDefinition
+ * isStartableBy:]), and their user id put in the variable the start
+ * event's camunda:initiator names. nil, a caller the engine trusts, as
+ * above. */
+- (WFProcessInstance *)startProcessInstanceByKey:(NSString *)key
+                                        tenantId:(NSString *)tenantId
+                                     businessKey:(NSString *)businessKey
+                                       variables:(NSDictionary *)variables
+                                        identity:(WFIdentity *)identity
+                                           error:(NSError **)error;
 
 /* nil, with an error, for an instance that has ended or never existed. */
 - (WFProcessInstance *)processInstanceWithId:(NSString *)processInstanceId
@@ -145,6 +169,22 @@
  * none. A suspended instance cannot be modified. */
 - (BOOL)modifyProcessInstance:(WFProcessInstanceModification *)modification error:(NSError **)error;
 
+/*
+ * An ad-hoc subprocess instance, by its activity instance id (from the
+ * activity instance tree): the activities that can be started in it --
+ * those with no incoming flow, sorted; none while it completes or, when
+ * it is sequential, while one of its paths runs. Starting one runs it on
+ * a new path, the variables its own; completing it does what its
+ * completion condition holding would.
+ */
+- (NSArray<NSString *> *)enabledActivitiesInAdHocSubProcess:(NSString *)activityInstanceId
+                                                      error:(NSError **)error;
+- (BOOL)startActivity:(NSString *)activityId
+    inAdHocSubProcess:(NSString *)activityInstanceId
+            variables:(NSDictionary *)variables
+                error:(NSError **)error;
+- (BOOL)completeAdHocSubProcess:(NSString *)activityInstanceId error:(NSError **)error;
+
 /* Checks the plan against its two definitions: YES, or NO with an error
  * saying what cannot be mapped. */
 - (BOOL)validateMigrationPlan:(WFMigrationPlan *)plan error:(NSError **)error;
@@ -161,6 +201,12 @@
 /* The process instance's own variables. */
 - (NSDictionary *)variablesForProcessInstance:(NSString *)processInstanceId
                                         error:(NSError **)error;
+/* A BPMN data store's value, which every instance of its tenant shares:
+ * NSNull while none has set it; nil, with an error, for a store no
+ * deployed process of the tenant uses. The first is the store of no
+ * tenant's. */
+- (id)valueOfDataStore:(NSString *)name error:(NSError **)error;
+- (id)valueOfDataStore:(NSString *)name tenantId:(NSString *)tenantId error:(NSError **)error;
 - (BOOL)setVariables:(NSDictionary *)variables
    processInstanceId:(NSString *)processInstanceId
                error:(NSError **)error;
@@ -200,12 +246,34 @@
                                correlationKeys:(NSDictionary *)correlationKeys
                                      variables:(NSDictionary *)variables
                                          error:(NSError **)error;
+/* Both, among the tenant's recipients alone: its instances and the
+ * starts of its definitions; nil, those of no tenant. */
+- (BOOL)correlateMessage:(NSString *)messageName
+                tenantId:(NSString *)tenantId
+             businessKey:(NSString *)businessKey
+         correlationKeys:(NSDictionary *)correlationKeys
+               variables:(NSDictionary *)variables
+                   error:(NSError **)error;
+- (NSArray<NSString *> *)correlateMessageToAll:(NSString *)messageName
+                                      tenantId:(NSString *)tenantId
+                                   businessKey:(NSString *)businessKey
+                               correlationKeys:(NSDictionary *)correlationKeys
+                                     variables:(NSDictionary *)variables
+                                         error:(NSError **)error;
 /*
  * Sends a signal: every path waiting for it, in every process instance,
  * receives it, and every process whose start event it is starts. Nobody
  * waiting is not an error. The variables are set on each receiver.
+ *
+ * A signal a process instance throws reaches its own tenant's and those
+ * of no tenant; one an instance of no tenant throws, every tenant's.
  */
 - (BOOL)signal:(NSString *)signalName
+     variables:(NSDictionary *)variables
+         error:(NSError **)error;
+/* To the tenant's paths and starts alone; nil, those of no tenant. */
+- (BOOL)signal:(NSString *)signalName
+      tenantId:(NSString *)tenantId
      variables:(NSDictionary *)variables
          error:(NSError **)error;
 /* To the paths of one instance waiting for it. */

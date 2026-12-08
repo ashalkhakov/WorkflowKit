@@ -64,6 +64,15 @@ typedef NS_ENUM(NSInteger, WFListenerEvent) {
 @property (nonatomic, readonly, getter=isCanceled) BOOL canceled;
 /* The fields, evaluated. */
 @property (nonatomic, readonly, copy) NSDictionary *fields;
+/* On a case -- a case execution or variable listener, a case's human
+ * task's task listener -- the case instance, the plan item's execution
+ * and the case definition, and nil on a process; the variables are then
+ * the case instance's, its own and visible alike. */
+@property (nonatomic, readonly, copy) NSString *caseInstanceId;
+@property (nonatomic, readonly, copy) NSString *caseExecutionId;
+@property (nonatomic, readonly, copy) NSString *caseDefinitionId;
+/* A variable listener's variable; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *variableName;
 - (instancetype)init NS_UNAVAILABLE;
 /* The variables visible on the path, and one of them; nil when unset. */
 - (NSDictionary *)variables;
@@ -105,6 +114,26 @@ typedef NS_ENUM(NSInteger, WFListenerEvent) {
 
 @protocol WFTaskListener <NSObject>
 - (BOOL)notifyWithTask:(WFDelegateTask *)task error:(NSError **)error;
+@end
+
+/*
+ * A call activity's camunda:variableMappingClass or
+ * camunda:variableMappingDelegateExpression, resolved as a delegate is.
+ * Its camunda:in and camunda:out are applied first; the delegate then
+ * adds to them. Called in the command, on the calling path: NO, with an
+ * error, fails the command.
+ */
+@protocol WFVariableMappingDelegate <NSObject>
+/* The variables the called instance starts with: inputs, what its
+ * camunda:in mapped, with what the delegate adds or changes. */
+- (NSDictionary *)inputVariables:(NSDictionary *)inputs
+                     fromCalling:(WFDelegateExecution *)execution
+                           error:(NSError **)error;
+/* The called instance has ended with these variables: what the delegate
+ * brings back, it sets on the calling path, after its camunda:out. */
+- (BOOL)outputVariables:(NSDictionary *)calledVariables
+              toCalling:(WFDelegateExecution *)execution
+                  error:(NSError **)error;
 @end
 
 /*

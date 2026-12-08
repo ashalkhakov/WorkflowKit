@@ -12,6 +12,7 @@
                 <outlet property="split" destination="wkup-sp-000" id="wkup-co-003" />
                 <outlet property="outlineHost" destination="wkup-hs-001" id="wkup-co-004" />
                 <outlet property="canvasHost" destination="wkup-hs-002" id="wkup-co-005" />
+                <outlet property="replayHost" destination="wkup-rh-000" id="wkup-co-009" />
                 <outlet property="statusField" destination="wkup-st-000" id="wkup-co-006" />
                 <outlet property="problemView" destination="wkup-pv-000" id="wkup-co-007" />
                 <outlet property="problemLabel" destination="wkup-pl-000" id="wkup-co-008" />
@@ -49,6 +50,11 @@
                                 <outlet property="delegate" destination="-2" id="wkup-sp-001" />
                             </connections>
                         </splitView>
+                        <!-- The replay bar's place, shown while a soundness problem's instance is replayed (WKDReplayViewController) -->
+                        <customView hidden="YES" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="wkup-rh-000" userLabel="replayHost">
+                            <rect key="frame" x="0.0" y="22" width="900" height="30" />
+                            <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMaxY="YES" />
+                        </customView>
                         <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="wkup-st-000" userLabel="statusField">
                             <rect key="frame" x="8" y="3" width="884" height="16" />
                             <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMaxY="YES" />

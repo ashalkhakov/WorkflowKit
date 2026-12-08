@@ -20,6 +20,12 @@
                                     version:(NSInteger)version
                                   variables:(NSDictionary *)variables
                                       error:(NSError **)error;
+/* The tenant's decision; nil, one of no tenant. */
+- (WFDecisionResult *)evaluateDecisionByKey:(NSString *)key
+                                    version:(NSInteger)version
+                                   tenantId:(NSString *)tenantId
+                                  variables:(NSDictionary *)variables
+                                      error:(NSError **)error;
 - (WFDecisionResult *)evaluateDecisionById:(NSString *)definitionId
                                  variables:(NSDictionary *)variables
                                      error:(NSError **)error;

@@ -50,6 +50,7 @@ extern NSString * const WKDDmnDINamespace;
 @property (nonatomic, readwrite, copy) NSString *expression;
 @property (nonatomic, readwrite, copy) NSString *inputVariable;
 @property (nonatomic, readwrite, copy) NSString *name;
+@property (nonatomic, readwrite, copy) NSString *outputValues;
 /* An input's inputExpression, and its id. */
 @property (nonatomic, strong) NSXMLElement *expressionElement;
 @property (nonatomic, copy) NSString *expressionId;
@@ -88,6 +89,10 @@ extern NSString * const WKDDmnDINamespace;
 @property (nonatomic, copy) NSString *variableId;
 /* Its DMNShape, when the diagram draws it. */
 @property (nonatomic, strong) NSXMLElement *shapeElement;
+/* The writer's: where its carrier and shape were when it left, to go
+ * back there. */
+@property (nonatomic) NSUInteger carrierIndex;
+@property (nonatomic) NSUInteger shapeIndex;
 @end
 
 @interface WKDDmnModel () <WKDJournalModel>
@@ -105,8 +110,8 @@ extern NSString * const WKDDmnDINamespace;
 /* A new id, Prefix_n, with the least n neither the document nor an element
  * not yet written has. */
 - (NSString *)freshId:(NSString *)prefix;
-/* An element of the carrier the model holds as its own. */
-- (void)carry:(NSXMLNode *)node;
+/* Whether an element of the document, as last written, has the id. */
+- (BOOL)documentHasId:(NSString *)elementId;
 
 /* What the editor makes and removes; each made one is written at the
  * next write. */

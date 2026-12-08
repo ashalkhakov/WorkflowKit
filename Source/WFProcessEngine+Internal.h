@@ -1,6 +1,8 @@
 #import "WFProcessEngine.h"
 
 @class WFCommandContext;
+@class WFStore;
+@class WFIdentity;
 @class WFProcessDefinition;
 @class WFExecutionEntity;
 @class WFTaskEntity;
@@ -53,8 +55,37 @@
                        duration:(NSTimeInterval)duration;
 @end
 
+@interface WFRuntimeService (WFTenants)
+/* Among the tenants, as -[WFRepositoryService wf_definitionForKey:...]
+ * picks; nil, any. The identity, whose user is the initiator, is not
+ * checked: the caller has done that. */
+- (WFProcessInstance *)wf_startProcessInstanceByKey:(NSString *)key
+                                            tenants:(NSArray *)tenants
+                                        businessKey:(NSString *)businessKey
+                                          variables:(NSDictionary *)variables
+                                           identity:(WFIdentity *)identity
+                                              error:(NSError **)error;
+/* To exactly one recipient among the tenants' (WFTenantPredicate's). */
+- (BOOL)wf_correlateMessage:(NSString *)messageName
+                    tenants:(NSArray *)tenants
+                businessKey:(NSString *)businessKey
+                  variables:(NSDictionary *)variables
+                      error:(NSError **)error;
+@end
+
 @interface WFManagementService (WFInternal)
 - (instancetype)initWithProcessEngine:(WFProcessEngine *)engine;
+@end
+
+@interface WFCaseService (WFInternal)
+- (instancetype)initWithProcessEngine:(WFProcessEngine *)engine;
+/* Of the latest version among the tenants, as -[WFRepositoryService
+ * wf_definitionForKey:...] looks a key up. */
+- (WFCaseExecution *)wf_createCaseInstanceByKey:(NSString *)key
+                                        tenants:(NSArray *)tenants
+                                    businessKey:(NSString *)businessKey
+                                      variables:(NSDictionary *)variables
+                                          error:(NSError **)error;
 @end
 
 @interface WFRepositoryService (WFInternal)
@@ -63,7 +94,45 @@
 @property (nonatomic, copy) void (^didStoreDeployment)(void);
 /* The engine whose commands suspend and activate definitions. */
 - (void)wf_setEngine:(WFProcessEngine *)engine;
+- (WFProcessEngine *)wf_engine;
+- (WFStore *)wf_store;
+/* -deployResources:..., marked built: as an application deploys what it
+ * ships. */
+- (WFDeployment *)wf_deployResources:(NSDictionary<NSString *, NSData *> *)resources
+                                name:(NSString *)name
+                            tenantId:(NSString *)tenantId
+                    filterDuplicates:(BOOL)filterDuplicates
+                               built:(BOOL)built
+                               error:(NSError **)error;
+/*
+ * The latest version of the key -- version 0 any, else that one; a nil
+ * versionTag any, else carrying it -- among the tenants: tenant ids, NSNull
+ * among them for the definitions deployed for none. A tenant's own
+ * definition is picked before a shared one; two tenants' are an error
+ * (name the tenant). nil tenants: any tenant's, which must then be one.
+ */
+- (WFProcessDefinition *)wf_definitionForKey:(NSString *)key
+                                     version:(NSInteger)version
+                                  versionTag:(NSString *)versionTag
+                                     tenants:(NSArray *)tenants
+                                       error:(NSError **)error;
+- (WFDecisionDefinition *)wf_decisionForKey:(NSString *)key
+                                    version:(NSInteger)version
+                                 versionTag:(NSString *)versionTag
+                                    tenants:(NSArray *)tenants
+                                      error:(NSError **)error;
+- (WFCaseDefinition *)wf_caseDefinitionForKey:(NSString *)key
+                                      version:(NSInteger)version
+                                      tenants:(NSArray *)tenants
+                                        error:(NSError **)error;
+/* The version of the case deployed in that deployment. */
+- (WFCaseDefinition *)wf_caseDefinitionForKey:(NSString *)key
+                                 inDeployment:(NSString *)deploymentId
+                                        error:(NSError **)error;
 @end
+
+/* A tenant id as a selection of tenants: that one, or NSNull for none. */
+NSArray *WFTenantSelection(NSString *tenantId);
 
 @interface WFWorkItem (WFInternal)
 + (instancetype)wf_workItemWithEntity:(WFTaskEntity *)entity;
@@ -95,10 +164,20 @@
 
 @interface WFFormService (WFInternal)
 - (instancetype)initWithProcessEngine:(WFProcessEngine *)engine;
+/* Among the tenants, as -[WFRepositoryService wf_definitionForKey:...]
+ * picks; nil, any. */
+- (WFFormData *)wf_startFormDataForKey:(NSString *)definitionKey tenants:(NSArray *)tenants error:(NSError **)error;
+- (WFProcessInstance *)wf_submitStartFormForKey:(NSString *)definitionKey
+                                        tenants:(NSArray *)tenants
+                                    businessKey:(NSString *)businessKey
+                                       instance:(NSXMLDocument *)instance
+                                       identity:(WFIdentity *)identity
+                                          error:(NSError **)error;
 @end
 
 @interface WFHistoryService (WFInternal)
 - (instancetype)initWithProcessEngine:(WFProcessEngine *)engine;
+- (WFProcessEngine *)wf_engine;
 @end
 
 @interface WFDecisionService (WFInternal)

@@ -28,6 +28,15 @@
  * instances that end. */
 @interface WFCompletingDelegate : NSObject <WFProcessEngineDelegate>
 @property (nonatomic, strong) NSMutableArray *ended;
+/* Why the last task it completed was not completed, if it was not. */
+@property (atomic, strong) NSError *failure;
+@end
+
+/* A delegate that records the messages the engine throws, by name. */
+@interface WFMessageRecorder : NSObject <WFProcessEngineDelegate>
+- (NSArray<NSString *> *)messages;
+/* What each message carried, in the same order. */
+- (NSArray<NSDictionary *> *)variables;
 @end
 
 /* What the delegates and listeners below were called for, in order:
@@ -49,8 +58,16 @@
 @interface WFFailingDelegate : NSObject <WFActivityDelegate>
 @end
 
-/* Records each call; a task listener with a field "assignee" assigns the
- * task to it. */
+/* Passes in what the inputs mapped, with "mappedIn" (how many there were)
+ * and the calling activity's id as "caller"; brings back the called
+ * instance's "verdict" as "mappedOut". Refuses to map in when the calling
+ * path has "refuse". */
+@interface WFRecordingVariableMapping : NSObject <WFVariableMappingDelegate>
+@end
+
+/* Records each call, as event@activity (:variable, for a variable
+ * listener); a task listener with a field "assignee" assigns the task to
+ * it. */
 @interface WFRecordingListener : NSObject <WFExecutionListener, WFTaskListener>
 @end
 
@@ -63,7 +80,7 @@
 #ifdef WORKFLOWKIT_ODATA
 /* Who is asking, from headers: X-User the subject, X-Groups (comma
  * separated) the groups claim, X-Department a department claim, X-Scopes
- * the scope claim. An empty X-User: no one; none: a tester with every
+ * the scope claim, X-Tenants (comma separated) the tenants claim. An empty X-User: no one; none: a tester with every
  * scope the API has. */
 @interface WFHeaderAuthenticator : NSObject <HSAuthenticator>
 @end
@@ -115,6 +132,15 @@
 - (NSURL *)temporaryStoreURL;
 
 - (WFProcessEngine *)durableEngineAtURL:(NSURL *)url handler:(WFMapHandler *)handler;
+
+/* Turns the store at url, which the current model wrote, into one the
+ * older version model wrote, as an engine of that version would have
+ * left it: what model lacks is gone. For the migration tests. */
+- (void)downgradeStoreAtURL:(NSURL *)url toModel:(NSManagedObjectModel *)model;
+
+/* Whether the store at url opens with the current model when nothing
+ * migrates it: NO for a store an older version wrote. */
+- (BOOL)opensWithoutMigrationStoreAtURL:(NSURL *)url;
 
 - (void)deploy:(WFProcessDefinition *)definition engine:(WFProcessEngine *)engine;
 

@@ -308,6 +308,38 @@
 	XCTAssertTrue([[self passed:declined engine:engine] containsObject:@"failed"]);
 }
 
+/* Paid: registered. Not paid: the transaction is cancelled, and the room
+ * (by its number, kept in the hotel's own variable) and the seat are given
+ * back, newest first, before the attendee is told. */
+- (void)testConferenceRegistration
+{
+	WFMapHandler *handler = [[WFMapHandler alloc] init];
+	[handler.results setObject:@{ @"room": @"204" } forKey:@"reserve-room"];
+	[handler.results setObject:@{ @"paid": @YES } forKey:@"charge-fee"];
+	WFProcessEngine *engine = [self engineWithHandler:handler];
+	[self deployExample:@"conference-registration" engine:engine];
+
+	NSString *paid = [self startExample:@"conference-registration" businessKey:@"R-1" variables:nil engine:engine];
+	XCTAssertTrue([self ended:paid engine:engine]);
+	XCTAssertEqualObjects([handler topicsFor:paid], (@[ @"reserve-seat", @"reserve-room", @"charge-fee" ]));
+	XCTAssertTrue([[self passed:paid engine:engine] containsObject:@"done"]);
+
+	[handler.results setObject:@{ @"paid": @NO } forKey:@"charge-fee"];
+	NSString *unpaid = [self startExample:@"conference-registration" businessKey:@"R-2" variables:nil engine:engine];
+	XCTAssertEqualObjects([handler topicsFor:unpaid],
+	                      (@[ @"reserve-seat", @"reserve-room", @"charge-fee", @"cancel-room", @"release-seat" ]));
+	for (WFServiceInvocation *invocation in handler.invocations) {
+		if ([invocation.processInstanceId isEqualToString:unpaid] && [invocation.topic isEqualToString:@"cancel-room"]) {
+			XCTAssertEqualObjects([invocation.variables objectForKey:@"room"], @"204");
+		}
+	}
+	XCTAssertNil([[engine.runtimeService variablesForProcessInstance:unpaid error:NULL] objectForKey:@"room"],
+	             @"the room is the hotel's own");
+	[self complete:@"tellAttendee" of:unpaid engine:engine variables:nil];
+	XCTAssertTrue([self ended:unpaid engine:engine]);
+	XCTAssertTrue([[self passed:unpaid engine:engine] containsObject:@"notRegistered"]);
+}
+
 /* Reminded after a week, documents in: the checks a large customer abroad
  * needs run together, and the account manager is chased after two days. */
 - (void)testCustomerOnboarding
@@ -513,6 +545,113 @@
 	XCTAssertTrue([engine.taskService completeTask:counting.taskId variables:nil error:&error], @"%@", error);
 	XCTAssertTrue([engine waitUntilSettled:counting.processInstanceId timeout:10.0]);
 	XCTAssertTrue([self waitForTopic:@"stock-report" handler:handler]);
+}
+
+/* Two purchase orders, each starting a sales order at the supplier; the
+ * second's confirmation and invoice find their way back to it by its
+ * purchase order number, the conversation's key, and not to the first. */
+- (void)testPurchasing
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	[self deployExample:@"purchasing" engine:engine];
+	NSString *first = [self startExample:@"purchase-order" businessKey:nil
+	                           variables:@{ @"poNumber": @"PO-1", @"item": @"Desk", @"quantity": @1 } engine:engine];
+	NSString *second = [self startExample:@"purchase-order" businessKey:nil
+	                            variables:@{ @"poNumber": @"PO-2", @"item": @"Lamp", @"quantity": @4 } engine:engine];
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"awaitConfirmation" ]);
+	XCTAssertEqualObjects([self active:second engine:engine], @[ @"awaitConfirmation" ]);
+	NSArray<WFWorkItem *> *checks = [engine.taskService tasksForCandidateGroup:@"sales"];
+	XCTAssertEqual([checks count], (NSUInteger)2, @"a sales order for each");
+	NSString *sales = nil;
+	for (WFWorkItem *check in checks) {
+		if ([[[self variables:check.processInstanceId engine:engine] objectForKey:@"poNumber"] isEqual:@"PO-2"]) {
+			sales = check.processInstanceId;
+		}
+	}
+	XCTAssertNotNil(sales, @"the supplier keeps the key it was sent");
+	[self complete:@"checkStock" of:sales engine:engine variables:nil];
+	XCTAssertTrue([engine waitUntilSettled:second timeout:10.0]);
+	XCTAssertEqualObjects([self active:second engine:engine], @[ @"invoiceReceived" ], @"confirmed");
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"awaitConfirmation" ], @"not the other order");
+	[self complete:@"ship" of:sales engine:engine variables:nil];
+	XCTAssertTrue([self ended:sales engine:engine]);
+	XCTAssertTrue([engine waitUntilSettled:second timeout:10.0]);
+	XCTAssertEqualObjects([self active:second engine:engine], @[ @"pay" ], @"invoiced");
+	[self complete:@"pay" of:second engine:engine variables:nil];
+	XCTAssertTrue([self ended:second engine:engine]);
+	XCTAssertEqualObjects([self passed:second engine:engine],
+	                      (@[ @"needed", @"sendOrder", @"awaitConfirmation", @"invoiceReceived", @"pay", @"paid" ]));
+	XCTAssertEqualObjects([self active:first engine:engine], @[ @"awaitConfirmation" ]);
+}
+
+/* The Release Baseline of El-Saber and Boronat's Figure 2: its documents
+ * are data objects whose states the tasks set. Two change requests are
+ * chosen and opened while the configuration items are retrieved,
+ * changed and documented and the requests closed; then the baseline is
+ * released. A requester not authorized goes straight to the end. */
+- (void)testReleaseBaseline
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	[self deployExample:@"release-baseline" engine:engine];
+	NSString *pid = [self startExample:@"release-baseline" businessKey:nil
+	                         variables:@{ @"requester": @"ann", @"release": @"R-2.1" } engine:engine];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"checkAuthorization" ]);
+	[self complete:@"checkAuthorization" of:pid engine:engine variables:@{ @"granted": @YES }];
+	XCTAssertEqualObjects([[self variables:pid engine:engine] objectForKey:@"authorizationList"],
+	                      (@{ @"requester": @"ann", @"state": @"granted" }));
+	XCTAssertEqualObjects([NSSet setWithArray:[self active:pid engine:engine]],
+	                      ([NSSet setWithObjects:@"chooseCR", @"retrieveCI", nil]), @"both branches");
+
+	[self complete:@"chooseCR" of:pid engine:engine
+	     variables:@{ @"number": @"CR-1", @"approved": @YES, @"waiting": @1 }];
+	XCTAssertEqualObjects([[[self variables:pid engine:engine] objectForKey:@"changeRequest"] objectForKey:@"state"],
+	                      @"initial");
+	[self complete:@"openCR" of:pid engine:engine variables:nil];
+	NSDictionary *request = [[self variables:pid engine:engine] objectForKey:@"changeRequest"];
+	XCTAssertEqualObjects([request objectForKey:@"number"], @"CR-1");
+	XCTAssertEqualObjects([request objectForKey:@"state"], @"open");
+	XCTAssertEqualObjects([NSSet setWithArray:[self active:pid engine:engine]],
+	                      ([NSSet setWithObjects:@"chooseCR", @"retrieveCI", nil]), @"another CR waits");
+
+	[self complete:@"retrieveCI" of:pid engine:engine variables:@{ @"item": @"billing-service" }];
+	XCTAssertEqualObjects([[self variables:pid engine:engine] objectForKey:@"ciDocument"],
+	                      (@{ @"item": @"billing-service", @"changeRequest": @"CR-1", @"state": @"inUse" }));
+	[self complete:@"changeCI" of:pid engine:engine variables:nil];
+	[self complete:@"documentCI" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([[[self variables:pid engine:engine] objectForKey:@"ciDocument"] objectForKey:@"state"],
+	                      @"documented");
+	[self complete:@"closeCR" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([[[self variables:pid engine:engine] objectForKey:@"changeRequest"] objectForKey:@"state"],
+	                      @"closed");
+
+	[self complete:@"chooseCR" of:pid engine:engine
+	     variables:@{ @"number": @"CR-2", @"approved": @YES, @"waiting": @0 }];
+	[self complete:@"openCR" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"retrieveCI" ], @"the join waits for the CIs");
+	[self complete:@"retrieveCI" of:pid engine:engine variables:@{ @"item": @"ledger" }];
+	[self complete:@"changeCI" of:pid engine:engine variables:nil];
+	[self complete:@"documentCI" of:pid engine:engine variables:nil];
+	[self complete:@"closeCR" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"releaseBaseline" ]);
+	[self complete:@"releaseBaseline" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([[self variables:pid engine:engine] objectForKey:@"baseline"],
+	                      (@{ @"name": @"R-2.1", @"state": @"released" }));
+	[self complete:@"makeAvailable" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+	NSArray *passed = [self passed:pid engine:engine];
+	NSCountedSet *counted = [NSCountedSet setWithArray:passed];
+	XCTAssertEqual([counted countForObject:@"closeCR"], (NSUInteger)2);
+	XCTAssertEqual([counted countForObject:@"openCR"], (NSUInteger)2);
+	XCTAssertEqualObjects([passed lastObject], @"ended");
+
+	NSString *declined = [self startExample:@"release-baseline" businessKey:nil
+	                              variables:@{ @"requester": @"bob", @"release": @"R-2.2" } engine:engine];
+	[self complete:@"checkAuthorization" of:declined engine:engine variables:@{ @"granted": @NO }];
+	XCTAssertTrue([self ended:declined engine:engine]);
+	XCTAssertEqualObjects([self passed:declined engine:engine],
+	                      (@[ @"requested", @"checkAuthorization", @"authorized", @"done", @"ended" ]));
 }
 
 - (BOOL)waitForTopic:(NSString *)topic handler:(WFMapHandler *)handler

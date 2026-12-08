@@ -13,20 +13,31 @@
  * is -- its name, its resources, the processes and decisions in them, the
  * WorkflowKit that built it -- and Resources/, the files as they were
  * checked, by their paths in the deployment.
+ *
+ * A deployment may ship migration.plist: for a process of it, by its key,
+ * how the instances of its older versions move to the version it ships --
+ * Activities, each source activity's id to its target's, and
+ * MapEqualActivities (YES unless NO: the activities of the same id and
+ * kind). Building checks that each process is the deployment's and each
+ * target its process's; launching migrates (-[WFRuntimeService
+ * migrateProcessInstances:plan:error:]). Without a plan, instances stay on
+ * the version they started on.
  */
 
 WORKFLOWKIT_EXPORT NSString * const WFBuiltDeploymentExtension;
+WORKFLOWKIT_EXPORT NSString * const WFMigrationPlanResource;
 
 @interface WFBuiltDeployment : NSObject
 
 @property (nonatomic, readonly, copy) NSString *name;
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, NSData *> *resources;
-/* The keys of the processes and the decisions it deploys. */
+/* The keys of the processes, the decisions and the cases it deploys. */
 @property (nonatomic, readonly, copy) NSArray<NSString *> *processKeys;
 @property (nonatomic, readonly, copy) NSArray<NSString *> *decisionKeys;
+@property (nonatomic, readonly, copy) NSArray<NSString *> *caseKeys;
 
 /* A deployment's directory as resources: every file under it by its path
- * there, hidden ones aside -- what wf-serve deploys of a directory. */
+ * there, hidden ones aside -- what wf-build builds. */
 + (NSDictionary<NSString *, NSData *> *)resourcesInDirectory:(NSURL *)directory error:(NSError **)error;
 
 /* The resources checked as deploying them would be: nil, with every
@@ -43,11 +54,24 @@ WORKFLOWKIT_EXPORT NSString * const WFBuiltDeploymentExtension;
 @end
 
 @interface WFRepositoryService (WFBuiltDeployments)
-/* Deployed under its name, unless the latest deployment of that name is
- * the same byte for byte: what an application does at every launch. */
-- (WFDeployment *)deployBuiltDeployment:(WFBuiltDeployment *)deployment error:(NSError **)error;
-/* Every .wfdeployment in the bundle's resources, in name order. */
+/*
+ * What an application ships, deployed as it launches. Each deployment is
+ * stored under its name, unless the latest deployment of that name is the
+ * same byte for byte; all of them in one save, or, with an error, none --
+ * and a launch beside it on the same store, in this process or another,
+ * stores before or after it, never both what one would (WFStore
+ * -inDeploymentBatch:error:). Then a deployment built and shipped before
+ * that is not among them is withdrawn: its definitions suspended, starting
+ * nothing (their running instances carry on); one shipped again is
+ * activated. Last, each migration plan shipped is run: an error then says
+ * which instances did not move, the deployments being stored.
+ */
+- (NSArray<WFDeployment *> *)deployBuiltDeployments:(NSArray<WFBuiltDeployment *> *)deployments
+                                              error:(NSError **)error;
+/* Every .wfdeployment in the bundle's resources, in name order, as above. */
 - (NSArray<WFDeployment *> *)deployBuiltDeploymentsInBundle:(NSBundle *)bundle error:(NSError **)error;
+/* One deployment as above, the others left as they are. */
+- (WFDeployment *)deployBuiltDeployment:(WFBuiltDeployment *)deployment error:(NSError **)error;
 @end
 
 @interface WFProcessEngine (WFTesting)

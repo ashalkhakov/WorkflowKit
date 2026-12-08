@@ -48,7 +48,14 @@ typedef NS_ENUM(NSInteger, WFEventTrigger) {
 	 * same name in its scope. */
 	WFEventTriggerLink,
 	/* Fires when a condition over the variables holds. */
-	WFEventTriggerConditional
+	WFEventTriggerConditional,
+	/* A cancel end event cancels the transaction it is in; the cancel
+	 * boundary event on the transaction catches it. */
+	WFEventTriggerCancel,
+	/* Several definitions, each a part of the event (WFEvent.parts):
+	 * catching, any one of them fires it -- with parallelMultiple, all of
+	 * them; throwing, it throws every one. */
+	WFEventTriggerMultiple
 };
 
 typedef NS_ENUM(NSInteger, WFTaskKind) {
@@ -69,7 +76,10 @@ typedef NS_ENUM(NSInteger, WFGatewayKind) {
 	WFGatewayKindExclusive = 0,
 	WFGatewayKindParallel,
 	WFGatewayKindInclusive,
-	WFGatewayKindEventBased
+	WFGatewayKindEventBased,
+	/* Activates when its activation condition holds over the tokens
+	 * waiting, then waits to reset: see WFGateway.activationCondition. */
+	WFGatewayKindComplex
 };
 
 typedef NS_ENUM(NSInteger, WFTokenState) {
@@ -101,7 +111,12 @@ typedef NS_ENUM(NSInteger, WFErrorCode) {
 	WFErrorInvalidQuery,
 	/* Values a form does not take: of another type, missing where
 	 * required, outside its constraints. */
-	WFErrorInvalidFormData
+	WFErrorInvalidFormData,
+	/* A CMMN resource the engine cannot read. */
+	WFErrorInvalidCmmn,
+	/* The caller does not hold a role the step needs: a case role that
+	 * plans a discretionary item or makes a user event listener occur. */
+	WFErrorNotAuthorized
 };
 
 WORKFLOWKIT_EXPORT NSString * const WFErrorDomain;

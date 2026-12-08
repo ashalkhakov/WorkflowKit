@@ -3,6 +3,7 @@
 #import "WFForm.h"
 
 @class WFFeelExpression;
+@class WFEvent;
 @class WFMultiInstance;
 @class WFParameter;
 
@@ -35,6 +36,10 @@
 /* camunda:taskPriority: an external task's priority, over the process's.
  * nil when not set. */
 @property (nonatomic, readonly, strong) NSNumber *taskPriority;
+/* camunda:jobPriority: the priority of its jobs (async continuations,
+ * timers), over the process's. Due jobs run highest first. nil when not
+ * set. */
+@property (nonatomic, readonly, strong) NSNumber *jobPriority;
 /* multiInstanceLoopCharacteristics: nil for an activity that runs once. */
 @property (nonatomic, readonly, strong) WFMultiInstance *multiInstance;
 /* isForCompensation: a compensation handler, run only when compensation
@@ -48,6 +53,11 @@
  * activity interrupted by a boundary event maps no outputs. */
 @property (nonatomic, readonly, copy) NSArray<WFParameter *> *inputParameters;
 @property (nonatomic, readonly, copy) NSArray<WFParameter *> *outputParameters;
+/* The data stores it reads or writes, by name: BPMN's data store
+ * references in its data associations. Its parameters' expressions see
+ * each store's value under the store's name, and an output named for one
+ * sets the store, which every instance shares and which outlives them. */
+@property (nonatomic, readonly, copy) NSArray<NSString *> *dataStores;
 /* camunda:executionListener: start and end listeners. */
 @property (nonatomic, readonly, copy) NSArray<WFListener *> *executionListeners;
 /* A user task's or a start event's form: camunda:formKey and
@@ -70,7 +80,34 @@
  * The completion condition is evaluated each time an instance finishes;
  * when it holds, the instances still running are canceled and the
  * activity is left. Boundary events on the activity are on the body.
+ *
+ * Its behavior says which events the body throws as an instance
+ * completes, before the completion condition is asked: none, the
+ * behavior event each time; one, the behavior event the first time;
+ * complex, the event of each complex behavior whose condition holds
+ * there; all (the default), none. An event is a signal, broadcast, a
+ * message, thrown as a message throw event's, or an escalation, which
+ * the activity's boundary events catch first. A signal or message
+ * carries the event's inputs, else nrOfInstances, nrOfActiveInstances,
+ * nrOfCompletedInstances and the completed instance's loopCounter.
  */
+typedef NS_ENUM(NSInteger, WFMultiInstanceBehavior) {
+	WFMultiInstanceBehaviorAll,
+	WFMultiInstanceBehaviorNone,
+	WFMultiInstanceBehaviorOne,
+	WFMultiInstanceBehaviorComplex
+};
+
+/* complexBehaviorDefinition: the condition, over the body's variables
+ * and the completed instance's loopCounter, and the event thrown when it
+ * holds. */
+@interface WFComplexBehavior : NSObject
+@property (nonatomic, readonly, strong) WFFeelExpression *condition;
+@property (nonatomic, readonly, strong) WFEvent *event;
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithCondition:(WFFeelExpression *)condition event:(WFEvent *)event NS_DESIGNATED_INITIALIZER;
+@end
+
 @interface WFMultiInstance : NSObject
 @property (nonatomic, readonly, getter=isSequential) BOOL sequential;
 /* A whole number of instances; nil over a collection. */
@@ -80,12 +117,70 @@
 /* The name each instance sees its item under; nil for none. */
 @property (nonatomic, readonly, copy) NSString *elementVariable;
 @property (nonatomic, readonly, strong) WFFeelExpression *completionCondition;
+/* loopDataOutputRef and outputDataItem: each instance's value of the
+ * output element goes into the list at its index, which is set where the
+ * activity is as it completes; an instance that did not finish leaves
+ * null. Both nil for none. */
+@property (nonatomic, readonly, copy) NSString *outputCollection;
+@property (nonatomic, readonly, copy) NSString *outputElement;
+/* camunda:asyncBefore, asyncAfter and exclusive on the loop
+ * characteristics: the body's, before it starts its instances and after
+ * the last; the activity's own are each instance's. */
+@property (nonatomic, readonly, getter=isAsyncBefore) BOOL asyncBefore;
+@property (nonatomic, readonly, getter=isAsyncAfter) BOOL asyncAfter;
+@property (nonatomic, readonly, getter=isExclusive) BOOL exclusive;
+@property (nonatomic, readonly) WFMultiInstanceBehavior behavior;
+/* The none or one behavior's event (noneBehaviorEventRef or
+ * oneBehaviorEventRef); nil for none. */
+@property (nonatomic, readonly, strong) WFEvent *behaviorEvent;
+@property (nonatomic, readonly, copy) NSArray<WFComplexBehavior *> *complexBehaviors;
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initSequential:(BOOL)sequential
                loopCardinality:(WFFeelExpression *)loopCardinality
                     collection:(WFFeelExpression *)collection
                elementVariable:(NSString *)elementVariable
-           completionCondition:(WFFeelExpression *)completionCondition NS_DESIGNATED_INITIALIZER;
+           completionCondition:(WFFeelExpression *)completionCondition;
+- (instancetype)initSequential:(BOOL)sequential
+               loopCardinality:(WFFeelExpression *)loopCardinality
+                    collection:(WFFeelExpression *)collection
+               elementVariable:(NSString *)elementVariable
+           completionCondition:(WFFeelExpression *)completionCondition
+              outputCollection:(NSString *)outputCollection
+                 outputElement:(NSString *)outputElement
+                   asyncBefore:(BOOL)asyncBefore
+                    asyncAfter:(BOOL)asyncAfter
+                     exclusive:(BOOL)exclusive NS_DESIGNATED_INITIALIZER;
+@end
+
+/*
+ * standardLoopCharacteristics: the activity runs again, one run after
+ * another, while the loop condition holds -- tested after each run, and
+ * before the first too when testBefore -- and at most loopMaximum times.
+ * It runs as a sequential multi-instance activity does, under a body that
+ * holds nrOfCompletedInstances and nrOfActiveInstances and carries the
+ * boundary events, each run with its loopCounter; it has no cardinality,
+ * collection or completion condition of its own.
+ */
+@interface WFStandardLoop : WFMultiInstance
+/* Whether to run again; nil to run loopMaximum times. Evaluated where
+ * the body is, which sees what the runs set outside themselves. */
+@property (nonatomic, readonly, strong) WFFeelExpression *loopCondition;
+@property (nonatomic, readonly, getter=isTestBefore) BOOL testBefore;
+/* The most runs; nil for no limit but the condition. */
+@property (nonatomic, readonly, strong) NSNumber *loopMaximum;
+- (instancetype)initSequential:(BOOL)sequential
+               loopCardinality:(WFFeelExpression *)loopCardinality
+                    collection:(WFFeelExpression *)collection
+               elementVariable:(NSString *)elementVariable
+           completionCondition:(WFFeelExpression *)completionCondition
+              outputCollection:(NSString *)outputCollection
+                 outputElement:(NSString *)outputElement
+                   asyncBefore:(BOOL)asyncBefore
+                    asyncAfter:(BOOL)asyncAfter
+                     exclusive:(BOOL)exclusive NS_UNAVAILABLE;
+- (instancetype)initWithCondition:(WFFeelExpression *)loopCondition
+                       testBefore:(BOOL)testBefore
+                          maximum:(NSNumber *)loopMaximum NS_DESIGNATED_INITIALIZER;
 @end
 
 typedef NS_ENUM(NSInteger, WFTimerKind) {
@@ -157,17 +252,30 @@ typedef NS_ENUM(NSInteger, WFTimerKind) {
 /* A compensation throw's activityRef: the activity to compensate; nil
  * for every completed one in the scope. */
 @property (nonatomic, readonly, copy) NSString *activityRef;
+/* A compensation throw's waitForCompletion: whether it waits for the
+ * handlers it runs (the default), or goes on as they run beside it. */
+@property (nonatomic, readonly) BOOL waitsForCompletion;
 /* A compensation boundary event's handler, the activity its association
  * points at. */
 @property (nonatomic, readonly, copy) NSString *compensationHandlerId;
 /* camunda:errorCodeVariable, camunda:escalationCodeVariable: where a
  * catching error or escalation event puts the code it caught. */
 @property (nonatomic, readonly, copy) NSString *codeVariable;
+/* camunda:initiator on a process's start event: the variable that holds
+ * the user id of who started the instance, when it was started with an
+ * identity (-[WFRuntimeService startProcessInstanceByKey:...identity:...]). */
+@property (nonatomic, readonly, copy) NSString *initiatorVariable;
 @property (nonatomic, readonly, copy) NSString *attachedToId;
 @property (nonatomic, readonly, copy) NSString *errorRef;
 /* A boundary event's cancelActivity, or an event subprocess's start
  * event's isInterrupting. */
 @property (nonatomic, readonly, getter=isInterrupting) BOOL interrupting;
+/* A multiple event's definitions, each an event of one trigger with the
+ * event's id, kind and host; nil for an event of one trigger. */
+@property (nonatomic, readonly, copy) NSArray<WFEvent *> *parts;
+/* parallelMultiple="true": a multiple catch event fires once every part
+ * has. */
+@property (nonatomic, readonly, getter=isParallelMultiple) BOOL parallelMultiple;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                              kind:(WFEventKind)kind
@@ -193,7 +301,11 @@ typedef NS_ENUM(NSInteger, WFCalledElementBinding) {
 	/* The version deployed together with the calling process. */
 	WFCalledElementBindingDeployment,
 	/* The version camunda:calledElementVersion names. */
-	WFCalledElementBindingVersion
+	WFCalledElementBindingVersion,
+	/* The latest version carrying the version tag
+	 * camunda:calledElementVersionTag (camunda:decisionRefVersionTag)
+	 * names: camunda:versionTag on the process, or on the decision. */
+	WFCalledElementBindingVersionTag
 };
 
 /* What of a decision's result a business rule task keeps, as
@@ -214,8 +326,14 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 /* The topic a service, send or business rule task's external task has,
  * and the action a script task runs. */
 @property (nonatomic, readonly, copy) NSString *actionKey;
-/* The message a receive task waits for: the actionKey it was made with. */
+/* The message a receive task waits for (the actionKey it was made with),
+ * or a send task sends. */
 @property (nonatomic, readonly, copy) NSString *messageName;
+/* instantiate="true": the receive task, with no incoming flow, is where
+ * its process starts, in place of a start event. Its message starts an
+ * instance, which begins with the task done; an instance started
+ * otherwise -- by key, or by a call activity -- waits there for it. */
+@property (nonatomic, readonly, getter=isInstantiate) BOOL instantiate;
 /* A service, send or business rule task's code: camunda:class or
  * camunda:delegateExpression; nil for an external task. */
 @property (nonatomic, readonly, strong) WFDelegateReference *delegate;
@@ -226,9 +344,20 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
  * mapping has it, or nowhere when nil. A business rule task without a
  * decision is an external task. */
 @property (nonatomic, readonly, copy) NSString *decisionRef;
+/* camunda:decisionRef given as an expression, ${key} or =FEEL: evaluated
+ * over the variables as the task is entered, to the decision's key. When
+ * set, decisionRef is nil. */
+@property (nonatomic, readonly, strong) WFFeelExpression *decisionRefExpression;
 @property (nonatomic, readonly) WFCalledElementBinding decisionBinding;
 /* For WFCalledElementBindingVersion; 0 otherwise. */
 @property (nonatomic, readonly) NSInteger decisionVersion;
+/* For WFCalledElementBindingVersionTag; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *decisionVersionTag;
+/* camunda:decisionRefTenantId: the tenant whose decision is evaluated,
+ * literal text, or an expression whose value is a tenant id or null (no
+ * tenant). Neither set: the process's own tenant's, else a shared one. */
+@property (nonatomic, readonly, copy) NSString *decisionRefTenantId;
+@property (nonatomic, readonly, strong) WFFeelExpression *decisionRefTenantIdExpression;
 @property (nonatomic, readonly, copy) NSString *resultVariable;
 @property (nonatomic, readonly) WFDecisionResultMapping mapDecisionResult;
 /* A user task's assignee when it is literal text; nil when it is computed
@@ -257,6 +386,23 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @interface WFGateway : WFFlowNode
 @property (nonatomic, readonly) WFGatewayKind kind;
 @property (nonatomic, readonly, copy) NSString *defaultFlowId;
+/*
+ * A complex gateway's activationCondition, as BPMN gives it. Waiting for
+ * start, the gateway evaluates it as a token arrives, seeing
+ * activationCount, the tokens waiting on its incoming flows, and
+ * activationCounts, how many on each, by flow id; when it holds, the
+ * gateway takes one token from each incoming flow that has one and sends
+ * tokens out as an inclusive gateway does -- every flow whose condition
+ * holds, else the default, else the command fails. It then waits to
+ * reset: for a token on each flow that gave none, unless, as for an
+ * inclusive join, none can come. Resetting, it takes those tokens and
+ * evaluates the conditions again; none holding and no default, it sends
+ * nothing. Conditions see waitingForStart, true as it activates and
+ * false as it resets; a flow without one is taken as it activates only.
+ * nil for a gateway with one incoming flow, which activates on each
+ * token.
+ */
+@property (nonatomic, readonly, strong) WFFeelExpression *activationCondition;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                              kind:(WFGatewayKind)kind
@@ -273,6 +419,26 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
  * event -- message, timer, signal or error -- starts it while the scope
  * around it is active, interrupting that scope or running beside it. */
 @property (nonatomic, readonly, getter=isTriggeredByEvent) BOOL triggeredByEvent;
+/* A transaction subprocess: one a cancel end event inside it cancels,
+ * compensating what it completed before it leaves through its cancel
+ * boundary event. */
+@property (nonatomic, readonly, getter=isTransaction) BOOL transaction;
+/*
+ * An ad-hoc subprocess: no start or end events, and its activities run
+ * when they are started (-[WFRuntimeService startActivity:inAdHocSubProcess:
+ * variables:error:]) -- those with no incoming flow, any number of times,
+ * one at a time when it is sequential -- and its flows lead on from
+ * them. An intermediate catch event with no incoming flow waits while it
+ * is active and goes on from each time it fires. After each path in it
+ * ends, the completion condition is asked over its variables: when it
+ * holds (or it is told to complete), it completes, the paths still in it
+ * canceled when cancelRemainingInstances says so, else once they have
+ * ended. Without a condition it completes only when told to.
+ */
+@property (nonatomic, readonly, getter=isAdHoc) BOOL adHoc;
+@property (nonatomic, readonly, getter=isSequential) BOOL sequential;
+@property (nonatomic, readonly) BOOL cancelRemainingInstances;
+@property (nonatomic, readonly, strong) WFFeelExpression *completionCondition;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                  innerDefinition:(WFProcessDefinition *)innerDefinition NS_DESIGNATED_INITIALIZER;
@@ -290,19 +456,32 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @end
 
 /* One camunda:in or camunda:out of a call activity: a variable copied to
- * another name, every variable, or the business key. */
+ * another name, an expression's value, every variable, or the business
+ * key. */
 @interface WFVariableMapping : NSObject
-/* nil for all variables or the business key. */
+/* nil for an expression, all variables or the business key. */
 @property (nonatomic, readonly, copy) NSString *source;
+/* camunda:sourceExpression: evaluated over the variables of the side it
+ * maps from -- the calling path's for an input, the called instance's for
+ * an output -- its value set as target. */
+@property (nonatomic, readonly, strong) WFFeelExpression *sourceExpression;
 @property (nonatomic, readonly, copy) NSString *target;
+/* local="true": an input reads only the call activity's own variables
+ * (its input parameters'), not those of the scopes around it; an output
+ * is set as a variable of the call activity's own, for its output
+ * parameters to read, not where it is visible. */
+@property (nonatomic, readonly, getter=isLocal) BOOL local;
 /* variables="all": every variable, under its own name. */
 @property (nonatomic, readonly, getter=isAllVariables) BOOL allVariables;
 /* businessKey="#{execution.processBusinessKey}": the calling instance's
  * business key becomes the called one's. Inputs only. */
 @property (nonatomic, readonly, getter=isBusinessKey) BOOL businessKey;
 + (instancetype)mappingFrom:(NSString *)source to:(NSString *)target;
++ (instancetype)mappingFromExpression:(WFFeelExpression *)expression to:(NSString *)target;
 + (instancetype)allVariables;
 + (instancetype)businessKey;
+/* The same mapping, local="true". Not for the business key. */
+- (instancetype)localMapping;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -314,13 +493,31 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
  * on the process instance).
  */
 @interface WFCallActivity : WFFlowNode
-/* The called process's key. */
+/* The called process's key; nil when it is an expression. */
 @property (nonatomic, readonly, copy) NSString *calledElement;
+/* camunda:caseRef: calledElement is the key of a case, of which the
+ * activity creates an instance and waits for it to complete. Its binding
+ * is camunda:caseBinding (no versionTag), its tenant camunda:caseTenantId;
+ * inputs and outputs map the case instance's variables. */
+@property (nonatomic, readonly) BOOL callsCase;
+/* calledElement given as an expression, ${key} or =FEEL: evaluated over
+ * the variables as the activity is entered, to the called process's key. */
+@property (nonatomic, readonly, strong) WFFeelExpression *calledElementExpression;
 @property (nonatomic, readonly) WFCalledElementBinding binding;
 /* For WFCalledElementBindingVersion; 0 otherwise. */
 @property (nonatomic, readonly) NSInteger calledElementVersion;
+/* For WFCalledElementBindingVersionTag; nil otherwise. */
+@property (nonatomic, readonly, copy) NSString *calledElementVersionTag;
+/* camunda:calledElementTenantId: the tenant whose process is called, as
+ * decisionRefTenantId picks a decision's. */
+@property (nonatomic, readonly, copy) NSString *calledElementTenantId;
+@property (nonatomic, readonly, strong) WFFeelExpression *calledElementTenantIdExpression;
 @property (nonatomic, readonly, copy) NSArray<WFVariableMapping *> *inputs;
 @property (nonatomic, readonly, copy) NSArray<WFVariableMapping *> *outputs;
+/* camunda:variableMappingClass or camunda:variableMappingDelegateExpression:
+ * a WFVariableMappingDelegate that adds to what the inputs pass in and to
+ * what the outputs bring back (WFDelegation.h). */
+@property (nonatomic, readonly, strong) WFDelegateReference *variableMapping;
 - (instancetype)initWithElementId:(NSString *)elementId
                              name:(NSString *)name
                     calledElement:(NSString *)calledElement NS_DESIGNATED_INITIALIZER;
@@ -338,6 +535,9 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
 @property (nonatomic, readonly, getter=isDefaultFlow) BOOL defaultFlow;
 /* camunda:executionListener: take listeners. */
 @property (nonatomic, readonly, copy) NSArray<WFListener *> *listeners;
+/* Its edge's route in the diagram, the BPMN DI di:waypoints as NSPoint
+ * values, first to last; empty when it has none. */
+@property (nonatomic, readonly, copy) NSArray<NSValue *> *waypoints;
 
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithElementId:(NSString *)elementId
@@ -348,3 +548,48 @@ typedef NS_ENUM(NSInteger, WFDecisionResultMapping) {
                       defaultFlow:(BOOL)defaultFlow NS_DESIGNATED_INITIALIZER;
 
 @end
+
+/*
+ * A message flow of a collaboration from an element of the process (a
+ * message throw or end event, or a send task) to another process of the
+ * same file: as the element sends its message, the engine correlates it
+ * to the target in the same command. The target is a message catch,
+ * boundary or start event or a receive task, or, for a pool, the
+ * process's message start.
+ */
+@interface WFMessageFlow : NSObject
+@property (nonatomic, readonly, copy) NSString *flowId;
+@property (nonatomic, readonly, copy) NSString *sourceId;
+@property (nonatomic, readonly, copy) NSString *targetProcessKey;
+/* nil: the target process's pool. */
+@property (nonatomic, readonly, copy) NSString *targetId;
+/* The flow's messageRef; nil, the message its source sends. */
+@property (nonatomic, readonly, copy) NSString *messageName;
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithId:(NSString *)flowId
+                    source:(NSString *)sourceId
+             targetProcess:(NSString *)targetProcessKey
+                    target:(NSString *)targetId
+                   message:(NSString *)messageName NS_DESIGNATED_INITIALIZER;
+@end
+
+/*
+ * A correlation property of the conversations a process takes part in,
+ * and how each message gives it: its correlationPropertyRetrievalExpression's
+ * messagePath, evaluated over what the message carries. In an instance
+ * the property is the root variable of its name, set the first time the
+ * instance sends or receives a message that gives it; a message reaches
+ * an instance whose variables are what the message gives.
+ */
+@interface WFCorrelationProperty : NSObject
+@property (nonatomic, readonly, copy) NSString *name;
+/* By message name. */
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, WFFeelExpression *> *retrievals;
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithName:(NSString *)name
+                  retrievals:(NSDictionary<NSString *, WFFeelExpression *> *)retrievals NS_DESIGNATED_INITIALIZER;
+/* What the message gives the property: nil when the message has no
+ * retrieval for it, or it evaluates to null. */
+- (id)valueOfMessage:(NSString *)messageName payload:(NSDictionary *)payload;
+@end
+

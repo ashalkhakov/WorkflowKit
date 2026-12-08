@@ -61,6 +61,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFLaunchInMemoryTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingInMemoryTests : WFInMemoryTestCase
 @end
 
@@ -138,6 +145,41 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFAdHocInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFAdHocInMemoryTests
+#include "WFAdHocTests.inc"
+@end
+
+@interface WFTenantInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFTenantInMemoryTests
+#include "WFTenantTests.inc"
+@end
+
+@interface WFCaseInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFCaseInMemoryTests
+#include "WFCaseTests.inc"
+@end
+
+@interface WFTransactionInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFTransactionInMemoryTests
+#include "WFTransactionTests.inc"
+@end
+
+@interface WFMigrationInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFMigrationInMemoryTests
+#include "WFMigrationTests.inc"
+@end
+
 @interface WFOperationsInMemoryTests : WFInMemoryTestCase
 @end
 
@@ -180,6 +222,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFCollaborationInMemoryTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionInMemoryTests : WFInMemoryTestCase
 @end
 
@@ -194,11 +243,11 @@
 #include "WFModificationTests.inc"
 @end
 
-@interface WFMigrationInMemoryTests : WFInMemoryTestCase
+@interface WFStoreMigrationInMemoryTests : WFInMemoryTestCase
 @end
 
-@implementation WFMigrationInMemoryTests
-#include "WFMigrationTests.inc"
+@implementation WFStoreMigrationInMemoryTests
+#include "WFStoreMigrationTests.inc"
 @end
 
 @interface WFDelegationInMemoryTests : WFInMemoryTestCase

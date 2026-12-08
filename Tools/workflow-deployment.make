@@ -24,9 +24,11 @@
 # target's {application,tool,framework,bundle}.make.
 #
 # wf-build is looked up on PATH; override with WF_BUILD=... (WorkflowKit's
-# own tests point it at the tool built in the tree).
+# own tests point it at the tool built in the tree). WF_ADVICE=yes has it
+# say, as warnings, where a process is not well-formed.
 
 WF_BUILD ?= wf-build
+_WF_ADVICE = $(if $(filter yes,$(WF_ADVICE)),-advice)
 
 _WF_TARGETS = $(FRAMEWORK_NAME) $(APP_NAME) $(TOOL_NAME) $(BUNDLE_NAME) $(LIBRARY_NAME) $(CTOOL_NAME)
 _WF_DIR = $(GNUSTEP_OBJ_DIR)/WorkflowDeployments
@@ -57,7 +59,7 @@ _wf-force-build:
 define _wf_rule_template
 $(call _wf_built,$(1)): _wf-force-build
 	@mkdir -p $(_WF_DIR)
-	$$(WF_BUILD) -o $$@ $(patsubst %/,%,$(1))
+	$$(WF_BUILD) $$(_WF_ADVICE) -o $$@ $(patsubst %/,%,$(1))
 endef
 
 $(foreach _wf_source,$(sort $(_WF_ALL_SOURCES)),$(eval $(call _wf_rule_template,$(_wf_source))))

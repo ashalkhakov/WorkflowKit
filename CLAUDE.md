@@ -49,7 +49,9 @@ roots the gnustep layout knows.
 The store is Core Data: FreeCoreData on GNUstep (installed in `ois-dev`,
 the release `.github/pins.env` names in CI), Apple's on macOS. Its model
 is `Model/WorkflowKit.xcdatamodeld`, compiled by `momc`; edit it there, never
-build a model in code. Its entities' classes are generated from it as the
+build a model in code. It is versioned: once an engine has
+used a version, a change is a new version, and a store an older one wrote
+is migrated as `WFStore` opens it. Its entities' classes are generated from it as the
 library builds -- by Xcode, and on GNUstep by FreeCoreData's
 `coredata-model.make` (`WorkflowKit_COREDATA_CODEGEN`) -- so use their typed
 properties, not `valueForKey:`. Every entity is Codegen Class Definition but
@@ -92,7 +94,7 @@ check` runs all their tests.
 
 The engine's server is `WFServerApplication` (`OData/WFODataServer.h`, in
 WorkflowKitOData): an application of ODataKit's HTTPServerKit that opens a
-store, deploys a directory, loads plugins, runs the job executor and serves
+store, deploys what wf-build built (nothing else: the API has no deploy), loads plugins, runs the job executor and serves
 the OData API as its module. HTTPServerKit adds what every server has --
 who is asking, health and readiness, metrics, the access log, CORS, and
 OpenTelemetry traces (OTelKit) -- from settings its header lists; the

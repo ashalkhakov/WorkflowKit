@@ -15,6 +15,11 @@
  */
 @interface WDSession : NSObject
 
+/* The engine's model, as momc compiled it into the bundle, or where
+ * WORKFLOWKIT_MODEL says, as for the engine itself; its rows of the
+ * classes WDEntityClasses() names. */
++ (NSManagedObjectModel *)modelInBundle:(NSBundle *)bundle;
+
 - (instancetype)initWithServiceURL:(NSURL *)serviceURL
                        credentials:(id<ODataCredentialProviding>)credentials;
 

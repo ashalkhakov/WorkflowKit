@@ -241,7 +241,7 @@ WFDmnTable(NSString *key, NSString *hitPolicy, NSArray *inputs, NSArray *outputs
 		(@[ @{ @"ok": @YES } ]));
 
 	NSDictionary *refused = @{
-		@"hitPolicy=\"PRIORITY\"": @"PRIORITY",
+		@"hitPolicy=\"PRIORITY\"": @"values to rank by",
 		@"hitPolicy=\"FIRST\" aggregation=\"SUM\"": @"aggregation",
 	};
 	for (NSString *policy in refused) {
@@ -257,6 +257,157 @@ WFDmnTable(NSString *key, NSString *hitPolicy, NSArray *inputs, NSArray *outputs
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"javascript"].location != NSNotFound, @"%@", error);
 	XCTAssertNil([WFDmnReader decisionsFromXMLString:@"<definitions xmlns=\"urn:other\"/>" error:&error]);
 	XCTAssertEqual([error code], (NSInteger)WFErrorInvalidDmn);
+}
+
+
+/* PRIORITY: the matching rule whose output comes first in the output's
+ * values; OUTPUT ORDER: all of them in that order. */
+- (void)testPriorityAndOutputOrder
+{
+	NSString *table = @"<decision id=\"%@\" name=\"%@\"><decisionTable id=\"t_%@\" hitPolicy=\"%@\">"
+		@"<input id=\"i\" label=\"Amount\"><inputExpression id=\"ie\"><text>amount</text></inputExpression></input>"
+		@"<output id=\"o\" name=\"risk\"><outputValues><text>\"high\",\"medium\",\"low\"</text></outputValues></output>"
+		@"<rule id=\"r1\"><inputEntry><text>&gt; 0</text></inputEntry><outputEntry><text>\"low\"</text></outputEntry></rule>"
+		@"<rule id=\"r2\"><inputEntry><text>&gt; 100</text></inputEntry><outputEntry><text>\"high\"</text></outputEntry></rule>"
+		@"<rule id=\"r3\"><inputEntry><text>&gt; 10</text></inputEntry><outputEntry><text>\"medium\"</text></outputEntry></rule>"
+		@"</decisionTable></decision>";
+	WFDecisionDefinition *priority = [self decision:@"p"
+		in:[NSString stringWithFormat:table, @"p", @"p", @"p", @"PRIORITY"]];
+	XCTAssertEqual(priority.table.hitPolicy, WFHitPolicyPriority);
+	XCTAssertEqualObjects([self results:priority variables:@{ @"amount": @500 }], (@[ @{ @"risk": @"high" } ]));
+	XCTAssertEqualObjects([self results:priority variables:@{ @"amount": @50 }], (@[ @{ @"risk": @"medium" } ]));
+	WFDecisionDefinition *ordered = [self decision:@"o"
+		in:[NSString stringWithFormat:table, @"o", @"o", @"o", @"OUTPUT ORDER"]];
+	XCTAssertEqualObjects([self results:ordered variables:@{ @"amount": @500 }],
+		(@[ @{ @"risk": @"high" }, @{ @"risk": @"medium" }, @{ @"risk": @"low" } ]));
+}
+
+/* Business knowledge models are functions: called from a literal
+ * expression or an invocation, with a decision table or another
+ * expression as their body, and calling others. */
+- (void)testBusinessKnowledgeModels
+{
+	NSString *xml =
+		@"<businessKnowledgeModel id=\"fee\" name=\"Fee\"><variable name=\"Fee\"/>"
+		@"<encapsulatedLogic><formalParameter name=\"amount\"/><formalParameter name=\"rate\"/>"
+		@"<literalExpression><text>amount * rate + Base fee()</text></literalExpression></encapsulatedLogic>"
+		@"<knowledgeRequirement><requiredKnowledge href=\"#base\"/></knowledgeRequirement></businessKnowledgeModel>"
+		@"<businessKnowledgeModel id=\"base\" name=\"Base fee\"><variable name=\"Base fee\"/>"
+		@"<encapsulatedLogic><literalExpression><text>2</text></literalExpression></encapsulatedLogic>"
+		@"</businessKnowledgeModel>"
+		@"<businessKnowledgeModel id=\"band\" name=\"Band\"><variable name=\"Band\"/>"
+		@"<encapsulatedLogic><formalParameter name=\"score\"/>"
+		@"<decisionTable id=\"bt\" hitPolicy=\"FIRST\">"
+		@"<input id=\"bi\"><inputExpression id=\"bie\"><text>score</text></inputExpression></input>"
+		@"<output id=\"bo\" name=\"band\"/>"
+		@"<rule id=\"b1\"><inputEntry><text>&gt;= 700</text></inputEntry><outputEntry><text>\"A\"</text></outputEntry></rule>"
+		@"<rule id=\"b2\"><inputEntry><text>-</text></inputEntry><outputEntry><text>\"B\"</text></outputEntry></rule>"
+		@"</decisionTable></encapsulatedLogic></businessKnowledgeModel>"
+		@"<decision id=\"price\" name=\"Price\"><variable name=\"Price\"/>"
+		@"<knowledgeRequirement><requiredKnowledge href=\"#fee\"/></knowledgeRequirement>"
+		@"<literalExpression><text>Fee(order amount, 0.1)</text></literalExpression></decision>"
+		@"<decision id=\"rating\" name=\"Rating\"><variable name=\"Rating\"/>"
+		@"<knowledgeRequirement><requiredKnowledge href=\"#band\"/></knowledgeRequirement>"
+		@"<invocation><literalExpression><text>Band</text></literalExpression>"
+		@"<binding><parameter name=\"score\"/><literalExpression><text>credit score</text></literalExpression></binding>"
+		@"</invocation></decision>";
+	WFDecisionDefinition *price = [self decision:@"price" in:xml];
+	XCTAssertEqualObjects([[self results:price variables:@{ @"order amount": @100 }].firstObject objectForKey:@"Price"],
+		[NSDecimalNumber decimalNumberWithString:@"12"]);
+	WFDecisionDefinition *rating = [self decision:@"rating" in:xml];
+	XCTAssertEqualObjects([self results:rating variables:@{ @"credit score": @720 }], (@[ @{ @"Rating": @"A" } ]));
+	XCTAssertEqualObjects([self results:rating variables:@{ @"credit score": @500 }], (@[ @{ @"Rating": @"B" } ]));
+	/* Only what a decision requires is in its scope. */
+	NSString *unrequired = @"<decision id=\"x\" name=\"X\"><literalExpression><text>Fee(1, 1)</text></literalExpression></decision>"
+		@"<businessKnowledgeModel id=\"fee\" name=\"Fee\"><encapsulatedLogic><formalParameter name=\"a\"/>"
+		@"<formalParameter name=\"b\"/><literalExpression><text>a + b</text></literalExpression></encapsulatedLogic>"
+		@"</businessKnowledgeModel>";
+	XCTAssertEqualObjects([self results:[self decision:@"x" in:unrequired] variables:@{}], (@[ @{ @"x": [NSNull null] } ]));
+	NSError *error = nil;
+	NSString *missing = @"<decision id=\"y\" name=\"Y\"><knowledgeRequirement><requiredKnowledge href=\"#nope\"/>"
+		@"</knowledgeRequirement><literalExpression><text>1</text></literalExpression></decision>";
+	XCTAssertNil([WFDmnReader decisionsFromXMLString:WFDmnDocument(missing) error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"nope"].location != NSNotFound, @"%@", error);
+}
+
+- (void)testBoxedExpressions
+{
+	NSString *xml =
+		@"<decision id=\"offer\" name=\"Offer\"><variable name=\"Offer\"/><context>"
+		@"<contextEntry><variable name=\"monthly\"/><literalExpression><text>Loan-to-value * 100</text></literalExpression></contextEntry>"
+		@"<contextEntry><variable name=\"terms\"/><list><literalExpression><text>12</text></literalExpression>"
+		@"<literalExpression><text>24</text></literalExpression></list></contextEntry>"
+		@"<contextEntry><variable name=\"rates\"/><relation><column name=\"term\"/><column name=\"rate\"/>"
+		@"<row><literalExpression><text>12</text></literalExpression><literalExpression><text>0.05</text></literalExpression></row>"
+		@"<row><literalExpression><text>24</text></literalExpression><literalExpression><text>0.04</text></literalExpression></row>"
+		@"</relation></contextEntry>"
+		@"<contextEntry><variable name=\"double\"/><functionDefinition><formalParameter name=\"x\"/>"
+		@"<literalExpression><text>x * 2</text></literalExpression></functionDefinition></contextEntry>"
+		@"<contextEntry><literalExpression><text>{payment: double(monthly), longest: max(terms), "
+		@"best: rates[rate &lt; 0.045].term[1]}</text></literalExpression></contextEntry>"
+		@"</context></decision>"
+		@"<inputData id=\"ltv\" name=\"Loan-to-value\"><variable name=\"Loan-to-value\"/></inputData>";
+	WFDecisionDefinition *offer = [self decision:@"offer" in:xml];
+	NSDictionary *value = [[self results:offer variables:@{ @"Loan-to-value": @0.5 }].firstObject objectForKey:@"Offer"];
+	XCTAssertEqualObjects([value objectForKey:@"payment"], [NSDecimalNumber decimalNumberWithString:@"100"]);
+	XCTAssertEqualObjects([value objectForKey:@"longest"], [NSDecimalNumber decimalNumberWithString:@"24"]);
+	XCTAssertEqualObjects([value objectForKey:@"best"], [NSDecimalNumber decimalNumberWithString:@"24"]);
+
+	/* DMN 1.4's conditional, filter and iterators. */
+	NSString *dmn14 = [NSString stringWithFormat:
+		@"<definitions xmlns=\"https://www.omg.org/spec/DMN/20211108/MODEL/\" id=\"d\" name=\"D\" namespace=\"n\">"
+		@"<decision id=\"c\" name=\"C\"><conditional>"
+		@"<if><literalExpression><text>age &gt;= 18</text></literalExpression></if>"
+		@"<then><literalExpression><text>\"adult\"</text></literalExpression></then>"
+		@"<else><literalExpression><text>\"minor\"</text></literalExpression></else></conditional></decision>"
+		@"<decision id=\"f\" name=\"F\"><filter><in><literalExpression><text>items</text></literalExpression></in>"
+		@"<match><literalExpression><text>price &gt; 10</text></literalExpression></match></filter></decision>"
+		@"<decision id=\"for\" name=\"For\"><for iteratorVariable=\"n\"><in><literalExpression><text>[1, 2, 3]</text></literalExpression></in>"
+		@"<return><literalExpression><text>n * n</text></literalExpression></return></for></decision>"
+		@"<decision id=\"every\" name=\"Every\"><every iteratorVariable=\"n\"><in><literalExpression><text>[1, 2, 3]</text></literalExpression></in>"
+		@"<satisfies><literalExpression><text>n &gt; 0</text></literalExpression></satisfies></every></decision>"
+		@"</definitions>"];
+	NSError *error = nil;
+	NSArray *decisions = [WFDmnReader decisionsFromXMLString:dmn14 error:&error];
+	XCTAssertEqual([decisions count], (NSUInteger)4, @"%@", error);
+	NSDictionary *byKey = [NSDictionary dictionaryWithObjects:decisions forKeys:[decisions valueForKey:@"key"]];
+	XCTAssertEqualObjects([self results:[byKey objectForKey:@"c"] variables:@{ @"age": @20 }], (@[ @{ @"C": @"adult" } ]));
+	NSDictionary *items = @{ @"items": @[ @{ @"price": @5 }, @{ @"price": @15 } ] };
+	XCTAssertEqualObjects([self results:[byKey objectForKey:@"f"] variables:items], (@[ @{ @"F": @[ @{ @"price": @15 } ] } ]));
+	XCTAssertEqualObjects([[[self results:[byKey objectForKey:@"for"] variables:@{}].firstObject objectForKey:@"For"] valueForKey:@"description"],
+		(@[ @"1", @"4", @"9" ]));
+	XCTAssertEqualObjects([self results:[byKey objectForKey:@"every"] variables:@{}], (@[ @{ @"Every": @YES } ]));
+
+	NSString *java = @"<decision id=\"j\" name=\"J\"><functionDefinition kind=\"Java\"><context/></functionDefinition></decision>";
+	XCTAssertNil([WFDmnReader decisionsFromXMLString:WFDmnDocument(java) error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"Java"].location != NSNotFound, @"%@", error);
+}
+
+/* A decision service: a function of its input data and input decisions
+ * to its output decisions, and a decision of its own. */
+- (void)testDecisionServices
+{
+	NSString *xml =
+		@"<inputData id=\"income\" name=\"Income\"><variable name=\"Income\"/></inputData>"
+		@"<decision id=\"score\" name=\"Score\"><variable name=\"Score\"/>"
+		@"<literalExpression><text>Income / 1000</text></literalExpression></decision>"
+		@"<decision id=\"eligible\" name=\"Eligible\"><variable name=\"Eligible\"/>"
+		@"<informationRequirement><requiredDecision href=\"#score\"/></informationRequirement>"
+		@"<literalExpression><text>Score &gt;= 50</text></literalExpression></decision>"
+		@"<decisionService id=\"check\" name=\"Check\"><variable name=\"Check\"/>"
+		@"<outputDecision href=\"#eligible\"/><encapsulatedDecision href=\"#score\"/>"
+		@"<inputData href=\"#income\"/></decisionService>"
+		@"<decision id=\"both\" name=\"Both\"><variable name=\"Both\"/>"
+		@"<knowledgeRequirement><requiredKnowledge href=\"#check\"/></knowledgeRequirement>"
+		@"<literalExpression><text>[Check(60000), Check(Income: 10000)]</text></literalExpression></decision>";
+	WFDecisionDefinition *both = [self decision:@"both" in:xml];
+	XCTAssertEqualObjects([self results:both variables:@{}], (@[ @{ @"Both": @[ @YES, @NO ] } ]));
+	WFDecisionDefinition *check = [self decision:@"check" in:xml];
+	XCTAssertEqualObjects([self results:check variables:@{ @"Income": @70000 }], (@[ @{ @"Eligible": @YES } ]));
+	/* A required decision's value is a variable under its variable's
+	 * name. */
+	WFDecisionDefinition *eligible = [self decision:@"eligible" in:xml];
+	XCTAssertEqualObjects([self results:eligible variables:@{ @"Income": @40000 }], (@[ @{ @"Eligible": @NO } ]));
 }
 
 @end

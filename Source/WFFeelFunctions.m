@@ -1,8 +1,8 @@
 /*
  * FEEL's built-in functions (DMN 1.3, section 10.3.4) the engine
- * implements: conversion, strings, lists and numbers. Arguments are
- * positional. A call with the wrong number or kinds of arguments is null,
- * as FEEL has it.
+ * implements: conversion, strings, lists, numbers and time. Arguments are
+ * positional, or named as the specification names the parameters. A call
+ * with the wrong number or kinds of arguments is null, as FEEL has it.
  */
 #import "WFFeelInternal.h"
 #include <math.h>
@@ -121,19 +121,41 @@ WFStringOf(id value)
 	return WFFeelTemporalText(value) ?: WFFeelLiteralText(value);
 }
 
-/* A date, a date and time, or its text: the day it falls on. */
+/* A date, a date and time, or its text: the day it falls on, in the date
+ * and time's zone. */
 static WFFeelDateValue *
 WFDateOf(id value)
 {
 	if ([value isKindOfClass:[WFFeelDateValue class]]) {
 		return value;
 	}
-	if ([value isKindOfClass:[NSDate class]]) {
-		return [WFFeelDateValue dateOf:value];
+	if (WFFeelIsDateTime(value)) {
+		return WFFeelDateOfDateTime(value);
 	}
 	if ([value isKindOfClass:[NSString class]]) {
-		NSDate *instant = WFFeelParseDateTime(value);
-		return instant != nil ? [WFFeelDateValue dateOf:instant] : WFFeelParseDate(value);
+		id dateTime = WFFeelParseDateTimeValue(value);
+		return dateTime != nil ? WFFeelDateOfDateTime(dateTime) : WFFeelParseDate(value);
+	}
+	return nil;
+}
+
+/* A time, a date and time, a date (its midnight in UTC), or the text of a
+ * time or a date and time: the time of day. */
+static WFFeelTimeValue *
+WFTimeOf(id value)
+{
+	if ([value isKindOfClass:[WFFeelTimeValue class]]) {
+		return value;
+	}
+	if (WFFeelIsDateTime(value)) {
+		return WFFeelTimeOf(value);
+	}
+	if ([value isKindOfClass:[WFFeelDateValue class]]) {
+		return [WFFeelTimeValue seconds:0 offset:[NSNumber numberWithInteger:0] zoneName:nil];
+	}
+	if ([value isKindOfClass:[NSString class]]) {
+		id dateTime = WFFeelParseDateTimeValue(value);
+		return dateTime != nil ? WFFeelTimeOf(dateTime) : WFFeelParseTime(value);
 	}
 	return nil;
 }
@@ -159,6 +181,28 @@ WFFlattenInto(NSMutableArray *flat, NSArray *list)
 			[flat addObject:item];
 		}
 	}
+}
+
+/* The context with the value at the path of keys, the entries on the way
+ * contexts themselves; nil where one is not. */
+static NSDictionary *
+WFContextPut(id context, NSArray *keys, id value)
+{
+	if (![context isKindOfClass:[NSDictionary class]] || [keys count] == 0
+	    || ![[keys objectAtIndex:0] isKindOfClass:[NSString class]]) {
+		return nil;
+	}
+	NSString *key = [keys objectAtIndex:0];
+	if ([keys count] > 1) {
+		value = WFContextPut([context objectForKey:key], [keys subarrayWithRange:NSMakeRange(1, [keys count] - 1)],
+		                     value);
+		if (value == nil) {
+			return nil;
+		}
+	}
+	NSMutableDictionary *copy = [context mutableCopy];
+	[copy setObject:value forKey:key];
+	return copy;
 }
 
 static NSDictionary<NSString *, WFFeelFunction> *
@@ -429,6 +473,40 @@ WFFeelFunctions(void)
 			}
 			return distinct;
 		};
+		f[@"sort"] = ^id(NSArray *a) {
+			/* sort(list, precedes): precedes(x, y) is true when x goes
+			 * first; without it, FEEL's order of the items. */
+			if (([a count] != 1 && [a count] != 2) || ![[a objectAtIndex:0] isKindOfClass:[NSArray class]]) {
+				return WFNull();
+			}
+			id precedes = [a count] == 2 ? [a objectAtIndex:1] : nil;
+			if (precedes != nil && ![precedes isKindOfClass:[WFFeelFunctionValue class]]) {
+				return WFNull();
+			}
+			__block BOOL failed = NO;
+			NSMutableArray *items = [[a objectAtIndex:0] mutableCopy];
+			/* An insertion sort: stable, and asks only precedes. */
+			for (NSUInteger i = 1; i < [items count] && !failed; i++) {
+				id item = [items objectAtIndex:i];
+				NSUInteger j = i;
+				while (j > 0) {
+					id before = [items objectAtIndex:j - 1];
+					id goesFirst = precedes != nil ? WFFeelApply(precedes, @[ item, before ], nil)
+						: WFFeelCompareValues(WFFeelOperatorLess, item, before);
+					if (!WFFeelIsBoolean(goesFirst)) {
+						failed = YES;
+						break;
+					}
+					if (![goesFirst boolValue]) {
+						break;
+					}
+					[items replaceObjectAtIndex:j withObject:before];
+					j--;
+				}
+				[items replaceObjectAtIndex:j withObject:item];
+			}
+			return failed ? WFNull() : items;
+		};
 		f[@"flatten"] = ^id(NSArray *a) {
 			if ([a count] != 1 || ![[a objectAtIndex:0] isKindOfClass:[NSArray class]]) {
 				return WFNull();
@@ -436,6 +514,67 @@ WFFeelFunctions(void)
 			NSMutableArray *flat = [NSMutableArray array];
 			WFFlattenInto(flat, [a objectAtIndex:0]);
 			return flat;
+		};
+
+		/* Contexts (DMN 1.4, 10.3.4.10). */
+		f[@"get value"] = ^id(NSArray *a) {
+			if ([a count] != 2 || ![[a objectAtIndex:0] isKindOfClass:[NSDictionary class]]
+			    || ![[a objectAtIndex:1] isKindOfClass:[NSString class]]) {
+				return WFNull();
+			}
+			return [[a objectAtIndex:0] objectForKey:[a objectAtIndex:1]] ?: WFNull();
+		};
+		f[@"get entries"] = ^id(NSArray *a) {
+			if ([a count] != 1 || ![[a objectAtIndex:0] isKindOfClass:[NSDictionary class]]) {
+				return WFNull();
+			}
+			NSDictionary *context = [a objectAtIndex:0];
+			NSMutableArray *entries = [NSMutableArray array];
+			for (NSString *key in [[context allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+				[entries addObject:@{ @"key": key, @"value": [context objectForKey:key] }];
+			}
+			return entries;
+		};
+		f[@"context"] = ^id(NSArray *a) {
+			/* context(entries): a list of {key, value}; a key given twice
+			 * is null. */
+			if ([a count] != 1 || ![[a objectAtIndex:0] isKindOfClass:[NSArray class]]) {
+				return WFNull();
+			}
+			NSMutableDictionary *context = [NSMutableDictionary dictionary];
+			for (id entry in [a objectAtIndex:0]) {
+				id key = [entry isKindOfClass:[NSDictionary class]] ? [entry objectForKey:@"key"] : nil;
+				id value = [entry isKindOfClass:[NSDictionary class]] ? [entry objectForKey:@"value"] : nil;
+				if (![key isKindOfClass:[NSString class]] || value == nil || [context objectForKey:key] != nil) {
+					return WFNull();
+				}
+				[context setObject:value forKey:key];
+			}
+			return context;
+		};
+		f[@"context put"] = ^id(NSArray *a) {
+			/* context put(context, key, value), or keys, a path of them
+			 * into nested contexts (DMN 1.5). */
+			if ([a count] != 3) {
+				return WFNull();
+			}
+			id keys = [a objectAtIndex:1];
+			keys = [keys isKindOfClass:[NSString class]] ? @[ keys ] : keys;
+			return [keys isKindOfClass:[NSArray class]] ? (WFContextPut([a objectAtIndex:0], keys, [a objectAtIndex:2]) ?: WFNull())
+				: WFNull();
+		};
+		f[@"context merge"] = ^id(NSArray *a) {
+			if ([a count] != 1 || ![[a objectAtIndex:0] isKindOfClass:[NSArray class]]) {
+				return WFNull();
+			}
+			NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+			for (id context in [a objectAtIndex:0]) {
+				if (![context isKindOfClass:[NSDictionary class]]) {
+					return WFNull();
+				}
+				[merged addEntriesFromDictionary:context];
+			}
+			return merged;
 		};
 
 		/* Numbers. */
@@ -494,17 +633,53 @@ WFFeelFunctions(void)
 			return WFNull();
 		};
 		f[@"date and time"] = ^id(NSArray *a) {
+			if ([a count] == 2) {
+				/* date and time(date, time): the date may be a date and time,
+				 * whose day it is. */
+				id day = [a objectAtIndex:0];
+				WFFeelTimeValue *time = [[a objectAtIndex:1] isKindOfClass:[WFFeelTimeValue class]]
+					? [a objectAtIndex:1] : nil;
+				WFFeelDateValue *date = [day isKindOfClass:[NSString class]] ? nil : WFDateOf(day);
+				return WFFeelCombineDateTime(date, time) ?: WFNull();
+			}
 			if ([a count] != 1) {
 				return WFNull();
 			}
 			id value = [a objectAtIndex:0];
-			if ([value isKindOfClass:[NSDate class]]) {
+			if (WFFeelIsDateTime(value)) {
 				return value;
 			}
 			if ([value isKindOfClass:[WFFeelDateValue class]]) {
 				return [value startOfDay];
 			}
-			return [value isKindOfClass:[NSString class]] ? (WFFeelParseDateTime(value) ?: WFNull()) : WFNull();
+			return [value isKindOfClass:[NSString class]] ? (WFFeelParseDateTimeValue(value) ?: WFNull()) : WFNull();
+		};
+		f[@"time"] = ^id(NSArray *a) {
+			if ([a count] == 1) {
+				return WFTimeOf([a objectAtIndex:0]) ?: WFNull();
+			}
+			/* time(hour, minute, second), and an offset as a days and time
+			 * duration. */
+			long long h = 0, m = 0;
+			if (([a count] != 3 && [a count] != 4) || !WFInteger([a objectAtIndex:0], &h)
+			    || !WFInteger([a objectAtIndex:1], &m) || !WFFeelIsNumber([a objectAtIndex:2])
+			    || h < 0 || h > 23 || m < 0 || m > 59) {
+				return WFNull();
+			}
+			double second = [[a objectAtIndex:2] doubleValue];
+			if (second < 0 || second >= 60) {
+				return WFNull();
+			}
+			NSNumber *offset = nil;
+			if ([a count] == 4 && !WFFeelIsNull([a objectAtIndex:3])) {
+				WFFeelDuration *duration = [a objectAtIndex:3];
+				if (![duration isKindOfClass:[WFFeelDuration class]] || duration.yearsAndMonths) {
+					return WFNull();
+				}
+				offset = [NSNumber numberWithInteger:(NSInteger)duration.seconds];
+			}
+			return [WFFeelTimeValue seconds:(double)(h * 3600 + m * 60) + second offset:offset zoneName:nil]
+				?: WFNull();
 		};
 		f[@"duration"] = ^id(NSArray *a) {
 			return WFStrings(a, 1) ? (WFFeelParseDuration([a objectAtIndex:0]) ?: WFNull()) : WFNull();
@@ -600,4 +775,161 @@ WFFeelCall(NSString *name, NSArray *arguments)
 {
 	WFFeelFunction function = [WFFeelFunctions() objectForKey:name];
 	return function != nil ? (function(arguments) ?: WFNull()) : WFNull();
+}
+
+/* The built-ins' parameters as the specification names them, for named
+ * arguments: each of a function's forms. */
+static NSDictionary<NSString *, NSArray<NSArray<NSString *> *> *> *
+WFFeelParameters(void)
+{
+	static NSDictionary *parameters = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSArray *string1 = @[ @[ @"string" ] ];
+		NSArray *match = @[ @[ @"string", @"match" ] ];
+		NSArray *list1 = @[ @[ @"list" ] ];
+		NSArray *n = @[ @[ @"n" ] ];
+		NSArray *date1 = @[ @[ @"date" ] ];
+		parameters = @{
+			@"not": @[ @[ @"negand" ] ],
+			@"string": @[ @[ @"from" ] ],
+			@"number": @[ @[ @"from" ] ],
+			@"string length": string1, @"upper case": string1, @"lower case": string1,
+			@"substring": @[ @[ @"string", @"start position", @"length" ] ],
+			@"substring before": match, @"substring after": match, @"contains": match,
+			@"starts with": match, @"ends with": match,
+			@"string join": @[ @[ @"list", @"delimiter" ] ],
+			@"count": list1, @"min": list1, @"max": list1, @"sum": list1, @"mean": list1,
+			@"product": list1, @"all": list1, @"any": list1, @"reverse": list1,
+			@"distinct values": list1, @"flatten": list1,
+			@"sublist": @[ @[ @"list", @"start position", @"length" ] ],
+			@"list contains": @[ @[ @"list", @"element" ] ],
+			@"index of": @[ @[ @"list", @"match" ] ],
+			@"sort": @[ @[ @"list", @"precedes" ] ],
+			@"get value": @[ @[ @"m", @"key" ] ], @"get entries": @[ @[ @"m" ] ],
+			@"context": @[ @[ @"entries" ] ],
+			@"context put": @[ @[ @"context", @"key", @"value" ], @[ @"context", @"keys", @"value" ] ],
+			@"context merge": @[ @[ @"contexts" ] ],
+			@"decimal": @[ @[ @"n", @"scale" ] ],
+			@"floor": n, @"ceiling": n, @"abs": n,
+			@"modulo": @[ @[ @"dividend", @"divisor" ] ],
+			@"odd": @[ @[ @"number" ] ], @"even": @[ @[ @"number" ] ],
+			@"date": @[ @[ @"from" ], @[ @"year", @"month", @"day" ] ],
+			@"date and time": @[ @[ @"from" ], @[ @"date", @"time" ] ],
+			@"time": @[ @[ @"from" ], @[ @"hour", @"minute", @"second", @"offset" ] ],
+			@"duration": @[ @[ @"from" ] ],
+			@"years and months duration": @[ @[ @"from", @"to" ] ],
+			@"day of week": date1, @"month of year": date1, @"day of year": date1, @"week of year": date1,
+		};
+	});
+	return parameters;
+}
+
+id
+WFFeelCallNamed(NSString *name, NSArray *arguments, NSArray<NSString *> *names)
+{
+	NSSet *given = [NSSet setWithArray:names];
+	if ([given count] != [names count]) {
+		return WFNull();
+	}
+	for (NSArray *form in [WFFeelParameters() objectForKey:name]) {
+		if (![given isSubsetOfSet:[NSSet setWithArray:form]]) {
+			continue;
+		}
+		/* In the form's order, up to the last one given; one left out
+		 * before it is null. */
+		NSUInteger last = 0;
+		for (NSString *parameter in names) {
+			last = MAX(last, [form indexOfObject:parameter] + 1);
+		}
+		NSMutableArray *positional = [NSMutableArray array];
+		for (NSUInteger i = 0; i < last; i++) {
+			NSUInteger at = [names indexOfObject:[form objectAtIndex:i]];
+			[positional addObject:at != NSNotFound ? [arguments objectAtIndex:at] : WFNull()];
+		}
+		return WFFeelCall(name, positional);
+	}
+	return WFNull();
+}
+
+BOOL
+WFFeelIsTypeName(NSString *type)
+{
+	static NSSet *types = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		types = [NSSet setWithObjects:@"number", @"string", @"boolean", @"date", @"time", @"date and time",
+			@"days and time duration", @"years and months duration", @"list", @"context", @"range",
+			@"function", @"Any", @"Null", nil];
+	});
+	if ([types containsObject:type]) {
+		return YES;
+	}
+	NSRange open = [type rangeOfString:@"<"];
+	return open.location != NSNotFound && [type hasSuffix:@">"]
+		&& [types containsObject:[type substringToIndex:open.location]];
+}
+
+BOOL
+WFFeelIsInstanceOf(id value, NSString *type)
+{
+	if ([type isEqualToString:@"Any"]) {
+		return YES;
+	}
+	if (WFFeelIsNull(value)) {
+		return [type isEqualToString:@"Null"];
+	}
+	NSRange open = [type rangeOfString:@"<"];
+	if (open.location != NSNotFound) {
+		NSString *base = [type substringToIndex:open.location];
+		NSString *inner = [type substringWithRange:NSMakeRange(NSMaxRange(open),
+			[type length] - NSMaxRange(open) - 1)];
+		if ([base isEqualToString:@"list"] && [value isKindOfClass:[NSArray class]]) {
+			for (id item in value) {
+				if (!WFFeelIsInstanceOf(item, inner)) {
+					return NO;
+				}
+			}
+			return YES;
+		}
+		/* Other generic types: their base only. */
+		return WFFeelIsInstanceOf(value, base);
+	}
+	if ([type isEqualToString:@"number"]) {
+		return WFFeelIsNumber(value);
+	}
+	if ([type isEqualToString:@"boolean"]) {
+		return WFFeelIsBoolean(value);
+	}
+	if ([type isEqualToString:@"string"]) {
+		return [value isKindOfClass:[NSString class]];
+	}
+	if ([type isEqualToString:@"date"]) {
+		return [value isKindOfClass:[WFFeelDateValue class]];
+	}
+	if ([type isEqualToString:@"time"]) {
+		return [value isKindOfClass:[WFFeelTimeValue class]];
+	}
+	if ([type isEqualToString:@"date and time"]) {
+		return WFFeelIsDateTime(value);
+	}
+	if ([type isEqualToString:@"days and time duration"]) {
+		return [value isKindOfClass:[WFFeelDuration class]] && ![value yearsAndMonths];
+	}
+	if ([type isEqualToString:@"years and months duration"]) {
+		return [value isKindOfClass:[WFFeelDuration class]] && [value yearsAndMonths];
+	}
+	if ([type isEqualToString:@"list"]) {
+		return [value isKindOfClass:[NSArray class]];
+	}
+	if ([type isEqualToString:@"context"]) {
+		return [value isKindOfClass:[NSDictionary class]];
+	}
+	if ([type isEqualToString:@"range"]) {
+		return [value isKindOfClass:[WFFeelRange class]];
+	}
+	if ([type isEqualToString:@"function"]) {
+		return [value isKindOfClass:[WFFeelFunctionValue class]];
+	}
+	return NO;
 }

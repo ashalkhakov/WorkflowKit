@@ -1,4 +1,5 @@
 #import "WKDProcessEditor.h"
+#import "WKDReplay.h"
 #if __has_include(<WorkflowKit/WorkflowKit.h>)
 #import <WorkflowKit/WorkflowKit.h>
 #else
@@ -7,6 +8,7 @@
 
 NSString * const WKDProcessEditorDidChangeNotification = @"WKDProcessEditorDidChange";
 NSString * const WKDProcessEditorProblemsDidChangeNotification = @"WKDProcessEditorProblemsDidChange";
+NSString * const WKDProcessEditorReplayDidChangeNotification = @"WKDProcessEditorReplayDidChange";
 
 /* How long after a change the engine is asked: typing a name checks once. */
 static const NSTimeInterval WKDCheckDelay = 0.3;
@@ -119,10 +121,7 @@ WKDReadProcess(NSData *data, NSUndoManager *undoManager, BOOL *laidOut, NSError 
 	[ids addObjectsFromArray:[model.nodes valueForKey:@"elementId"]];
 	[ids addObjectsFromArray:[model.flows valueForKey:@"elementId"]];
 	[ids addObjectsFromArray:[model.lanes valueForKey:@"elementId"]];
-	[ids addObjectsFromArray:[model.otherPools valueForKey:@"elementId"]];
-	if (model.pool.elementId != nil) {
-		[ids addObject:model.pool.elementId];
-	}
+	[ids addObjectsFromArray:[model.pools valueForKey:@"elementId"]];
 	return ids;
 }
 
@@ -142,6 +141,7 @@ WKDReadProcess(NSData *data, NSUndoManager *undoManager, BOOL *laidOut, NSError 
 		_selection.selectedIds = ids;
 	}
 	[_selection keepOnly:[self elementIds]];
+	[self endReplay];
 	[[NSNotificationCenter defaultCenter] postNotificationName:WKDProcessEditorDidChangeNotification object:self];
 	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(checkNow) object:nil];
 	[self performSelector:@selector(checkNow) withObject:nil afterDelay:WKDCheckDelay];
@@ -163,7 +163,7 @@ WKDReadProcess(NSData *data, NSUndoManager *undoManager, BOOL *laidOut, NSError 
 	NSMutableDictionary *resources = [NSMutableDictionary dictionaryWithDictionary:
 		self.resourcesBeside != nil ? self.resourcesBeside() ?: @{} : @{}];
 	[resources setObject:[self data] forKey:self.fileName ?: @"process.bpmn"];
-	NSArray *problems = [WFDeploymentChecker problemsInResources:resources];
+	NSArray *problems = [WFDeploymentChecker problemsInResources:resources advice:YES];
 	if ([[problems valueForKey:@"description"] isEqualToArray:[_problems valueForKey:@"description"]]) {
 		return;
 	}
@@ -172,9 +172,39 @@ WKDReadProcess(NSData *data, NSUndoManager *undoManager, BOOL *laidOut, NSError 
 	                                                    object:self];
 }
 
+#pragma mark Replaying an instance
+
+- (BOOL)replayProblem:(WFProblem *)problem
+{
+	WKDReplay *replay = [[WKDReplay alloc] initWithProblem:problem];
+	if (replay == nil) {
+		return NO;
+	}
+	_replay = replay;
+	if (problem.elementId != nil && [[self elementIds] containsObject:problem.elementId]) {
+		_selection.selectedIds = @[ problem.elementId ];
+	}
+	[[NSNotificationCenter defaultCenter] postNotificationName:WKDProcessEditorReplayDidChangeNotification object:self];
+	return YES;
+}
+
+- (void)endReplay
+{
+	if (_replay == nil) {
+		return;
+	}
+	_replay = nil;
+	[[NSNotificationCenter defaultCenter] postNotificationName:WKDProcessEditorReplayDidChangeNotification object:self];
+}
+
 - (NSString *)problem
 {
-	return [[_problems firstObject] message];
+	for (WFProblem *problem in _problems) {
+		if (!problem.isAdvice) {
+			return problem.message;
+		}
+	}
+	return nil;
 }
 
 @end

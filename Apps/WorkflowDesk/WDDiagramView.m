@@ -156,11 +156,12 @@ WDIncidentColor(void)
 
 - (WKDLook *)lookOf:(WKDNode *)shape
 {
-	WKDLook *look = [WKDLook lookOfType:shape.type eventDefinition:shape.eventDefinition];
+	WKDLook *look = [WKDLook lookOfType:shape.type eventDefinition:shape.eventMarker];
 	look.interrupting = shape.interrupting;
 	look.eventSubProcess = shape.eventSubProcess;
 	look.loop = shape.loop;
 	look.name = shape.name;
+	look.dataState = shape.dataState;
 	return look;
 }
 
@@ -200,17 +201,20 @@ WDBadge(id<DKSurface> surface, NSPoint centre, NSUInteger count, DKColor colour)
 		return;
 	}
 	/* Pools and lanes under everything. */
-	NSMutableArray<WKDLane *> *bands = [NSMutableArray arrayWithArray:self.model.otherPools];
-	if (self.model.pool != nil) {
-		[bands addObject:self.model.pool];
-	}
+	NSMutableArray<WKDLane *> *bands = [NSMutableArray arrayWithArray:self.model.pools];
 	[bands addObjectsFromArray:self.model.lanes];
 	for (WKDLane *band in bands) {
 		if (band.hasBounds) {
-			WKDDrawLane(surface, band.bounds, band.name, band.horizontal);
+			WKDDrawLane(surface, band.bounds, band.name, band.horizontal, band.isBlackBox);
 		}
 	}
-	/* The way taken first, under the shapes. */
+	/* The data read and written, then the way taken, under the shapes. */
+	for (WKDDataAssociation *association in self.model.dataAssociations) {
+		if (association.source.hasBounds && association.target.hasBounds) {
+			WKDDrawAssociation(surface, [association routeFrom:association.source.bounds to:association.target.bounds],
+			                   WKDInk(), YES);
+		}
+	}
 	for (WKDFlow *connection in self.model.flows) {
 		BOOL taken = [self.finished containsObject:connection.source.elementId]
 			&& ([self.finished containsObject:connection.target.elementId]
@@ -219,6 +223,8 @@ WDBadge(id<DKSurface> surface, NSPoint centre, NSUInteger count, DKColor colour)
 		if (connection.isAssociation) {
 			WKDDrawAssociation(surface, connection.waypoints, colour,
 			                   ![WKDAttribute(connection.element, @"associationDirection") ?: @"None" isEqualToString:@"None"]);
+		} else if (connection.isMessageFlow) {
+			WKDDrawMessageFlow(surface, connection.waypoints, WKDInk(), nil);
 		} else {
 			WKDDrawFlow(surface, connection.waypoints, colour, connection.isDefault,
 			            connection.hasCondition && connection.source.kind == WKDShapeActivity, nil);
@@ -235,11 +241,12 @@ WDBadge(id<DKSurface> surface, NSPoint centre, NSUInteger count, DKColor colour)
 		NSRect label = WKDNodeLabelRect(shape.type, shape.bounds);
 		if (!NSIsEmptyRect(label) && [shape.name length] > 0) {
 			WKDDrawNode(surface, [self lookOf:shape], shape.bounds, NO);
-			WKDDrawLabel(surface, shape.name, NSIsEmptyRect(shape.labelBounds) ? label : shape.labelBounds);
+			WKDDrawLabel(surface, WKDNameAndState(shape.name, shape.dataState),
+			             NSIsEmptyRect(shape.labelBounds) ? label : shape.labelBounds);
 		} else {
 			WKDDrawNode(surface, [self lookOf:shape], shape.bounds, YES);
 		}
-		BOOL container = WKDIsContainerType(shape.type);
+		BOOL container = shape.isContainer;
 		NSRect outline = NSInsetRect(shape.bounds, -3, -3);
 		if ([self.finished containsObject:shape.elementId] && ![self.active containsObject:shape.elementId]
 		    && !container) {

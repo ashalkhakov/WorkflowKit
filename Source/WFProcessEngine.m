@@ -73,6 +73,7 @@ WFIsConflict(NSError *error)
 	_managementService = [[WFManagementService alloc] initWithProcessEngine:self];
 	_externalTaskService = [[WFExternalTaskService alloc] initWithProcessEngine:self];
 	_decisionService = [[WFDecisionService alloc] initWithProcessEngine:self];
+	_caseService = [[WFCaseService alloc] initWithProcessEngine:self];
 	_delegates = [NSMutableDictionary dictionary];
 	_delegateClasses = [NSMutableDictionary dictionary];
 	_plugins = [NSMutableArray array];
@@ -570,7 +571,7 @@ WFIsConflict(NSError *error)
 		if (job == nil || ![job.lockOwner isEqualToString:owner]) {
 			return YES;
 		}
-		[command runJob:job];
+		[command.jobs run:job];
 		return YES;
 	} error:&failure];
 	if (ran) {
@@ -594,7 +595,7 @@ WFIsConflict(NSError *error)
 		job.exceptionMessage = [failure localizedDescription];
 		job.lockOwner = nil;
 		job.lockExpiration = nil;
-		[command historyJob:job state:WFJobLogStateFailed];
+		[command.history job:job loggedAs:WFJobLogStateFailed];
 		if (job.retries == 0) {
 			[command raiseIncident:WFIncidentTypeFailedJob
 			         configuration:job.jobId
@@ -702,7 +703,9 @@ WFIsConflict(NSError *error)
 		                              predicate:[NSPredicate predicateWithFormat:
 		                                  @"dueDate <= %@ AND retries > 0 AND (lockExpiration == nil OR lockExpiration < %@)",
 		                                  now, now]
-		                                   sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"dueDate"
+		                                   sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"priority"
+		                                                                           ascending:NO],
+		                                           [NSSortDescriptor sortDescriptorWithKey:@"dueDate"
 		                                                                           ascending:YES] ]
 		                                  limit:WF_BATCH]) {
 			[jobs addObject:@[ job.jobId, job.processInstanceId ?: [NSNull null],

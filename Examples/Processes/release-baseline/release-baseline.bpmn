@@ -1,0 +1,478 @@
+<?xml version="1.0" encoding="utf-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="release-baseline-definitions" targetNamespace="http://example.com/workflowkit">
+  <bpmn:process id="release-baseline" name="Release baseline" isExecutable="true">
+    <bpmn:documentation>Configuration management's release of a baseline, after Figure 2 of El-Saber and Boronat, "BPMN Formalization and Verification using Maude" (BM-FA 2014). Once the requester's authorization is granted, change requests are chosen and opened while the configuration items they concern are retrieved, changed and documented, and the requests closed, until none waits; then the baseline is released and made available to read. The four documents are data objects, each a context whose state the tasks set, as the paper's data object states.</bpmn:documentation>
+    <bpmn:dataObject id="AuthorizationList" name="authorizationList"/>
+    <bpmn:dataObject id="ChangeRequest" name="changeRequest"/>
+    <bpmn:dataObject id="CIDocument" name="ciDocument"/>
+    <bpmn:dataObject id="Baseline" name="baseline"/>
+    <bpmn:dataObjectReference id="authorizationListNone" name="Authorization List" dataObjectRef="AuthorizationList">
+      <bpmn:dataState id="authorizationListNone_state" name="none"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="authorizationListDecided" name="Authorization List" dataObjectRef="AuthorizationList"/>
+    <bpmn:dataObjectReference id="crChosen" name="CR" dataObjectRef="ChangeRequest">
+      <bpmn:dataState id="crChosen_state" name="initial"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="crOpened" name="CR" dataObjectRef="ChangeRequest">
+      <bpmn:dataState id="crOpened_state" name="open"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="crOpen" name="CR" dataObjectRef="ChangeRequest">
+      <bpmn:dataState id="crOpen_state" name="open"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="crClosed" name="CR" dataObjectRef="ChangeRequest">
+      <bpmn:dataState id="crClosed_state" name="closed"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="ciInUse" name="CI doc" dataObjectRef="CIDocument">
+      <bpmn:dataState id="ciInUse_state" name="inUse"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="ciDocumented" name="CI doc" dataObjectRef="CIDocument">
+      <bpmn:dataState id="ciDocumented_state" name="documented"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="baselineReleased" name="Baseline" dataObjectRef="Baseline">
+      <bpmn:dataState id="baselineReleased_state" name="released"/>
+    </bpmn:dataObjectReference>
+    <bpmn:dataObjectReference id="baselineReadOnly" name="Baseline" dataObjectRef="Baseline">
+      <bpmn:dataState id="baselineReadOnly_state" name="readOnly"/>
+    </bpmn:dataObjectReference>
+    <bpmn:startEvent id="requested" name="Baseline change requested">
+      <bpmn:extensionElements>
+        <camunda:formData>
+          <camunda:formField id="requester" label="Requester" type="string">
+            <camunda:validation>
+              <camunda:constraint name="required"/>
+            </camunda:validation>
+          </camunda:formField>
+          <camunda:formField id="release" label="Baseline" type="string">
+            <camunda:validation>
+              <camunda:constraint name="required"/>
+            </camunda:validation>
+          </camunda:formField>
+        </camunda:formData>
+      </bpmn:extensionElements>
+    </bpmn:startEvent>
+    <bpmn:userTask id="checkAuthorization" name="Check Authorization" camunda:candidateGroups="configuration-management">
+      <bpmn:extensionElements>
+        <camunda:formData>
+          <camunda:formField id="granted" label="Granted" type="boolean"/>
+        </camunda:formData>
+      </bpmn:extensionElements>
+      <bpmn:property id="checkAuthorization_reads" name="__targetRef_placeholder"/>
+      <bpmn:dataInputAssociation id="authorizationListNone_to_checkAuthorization">
+        <bpmn:sourceRef>authorizationListNone</bpmn:sourceRef>
+        <bpmn:targetRef>checkAuthorization_reads</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="authorizationListDecided_from">
+        <bpmn:targetRef>authorizationListDecided</bpmn:targetRef>
+        <bpmn:transformation>{requester: requester, state: if granted then "granted" else "declined"}</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="authorized" name="Authorized?" default="notAuthorizedFlow"/>
+    <bpmn:parallelGateway id="fork"/>
+    <bpmn:exclusiveGateway id="nextCI"/>
+    <bpmn:userTask id="retrieveCI" name="Retrieve CI" camunda:candidateGroups="configuration-management">
+      <bpmn:extensionElements>
+        <camunda:formData>
+          <camunda:formField id="item" label="Configuration item" type="string"/>
+        </camunda:formData>
+      </bpmn:extensionElements>
+      <bpmn:property id="retrieveCI_reads" name="__targetRef_placeholder"/>
+      <bpmn:dataInputAssociation id="crOpen_to_retrieveCI">
+        <bpmn:sourceRef>crOpen</bpmn:sourceRef>
+        <bpmn:targetRef>retrieveCI_reads</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="ciInUse_from">
+        <bpmn:targetRef>ciInUse</bpmn:targetRef>
+        <bpmn:transformation>{item: item, changeRequest: changeRequest.number, state: "inUse"}</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:userTask id="changeCI" name="Change CI" camunda:candidateGroups="configuration-management">
+    </bpmn:userTask>
+    <bpmn:userTask id="documentCI" name="Document used CI" camunda:candidateGroups="configuration-management">
+      <bpmn:dataOutputAssociation id="ciDocumented_from">
+        <bpmn:targetRef>ciDocumented</bpmn:targetRef>
+        <bpmn:transformation>context put(ciDocument, "state", "documented")</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:userTask id="closeCR" name="Close CR" camunda:candidateGroups="configuration-management">
+      <bpmn:dataOutputAssociation id="crClosed_from">
+        <bpmn:targetRef>crClosed</bpmn:targetRef>
+        <bpmn:transformation>context put(changeRequest, "state", "closed")</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="moreToClose" name="More CRs?" default="noMoreToCloseFlow"/>
+    <bpmn:exclusiveGateway id="nextCR"/>
+    <bpmn:userTask id="chooseCR" name="Choose CR" camunda:candidateGroups="configuration-management">
+      <bpmn:extensionElements>
+        <camunda:formData>
+          <camunda:formField id="number" label="Change request" type="string"/>
+          <camunda:formField id="approved" label="Authorized" type="boolean"/>
+          <camunda:formField id="waiting" label="CRs still waiting" type="long"/>
+        </camunda:formData>
+      </bpmn:extensionElements>
+      <bpmn:dataOutputAssociation id="crChosen_from">
+        <bpmn:targetRef>crChosen</bpmn:targetRef>
+        <bpmn:transformation>{number: number, approved: approved, waiting: waiting, state: "initial"}</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="crAuthorized" name="Authorized CR?" default="crNotAuthorizedFlow"/>
+    <bpmn:userTask id="openCR" name="Open CR" camunda:candidateGroups="configuration-management">
+      <bpmn:dataOutputAssociation id="crOpened_from">
+        <bpmn:targetRef>crOpened</bpmn:targetRef>
+        <bpmn:transformation>context put(changeRequest, "state", "open")</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="crHandled"/>
+    <bpmn:exclusiveGateway id="moreToOpen" name="More CRs?" default="noMoreToOpenFlow"/>
+    <bpmn:parallelGateway id="join"/>
+    <bpmn:userTask id="releaseBaseline" name="Release Baseline" camunda:candidateGroups="configuration-management">
+      <bpmn:dataOutputAssociation id="baselineReleased_from">
+        <bpmn:targetRef>baselineReleased</bpmn:targetRef>
+        <bpmn:transformation>{name: release, state: "released"}</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:userTask id="makeAvailable" name="Make baseline available to read" camunda:candidateGroups="configuration-management">
+      <bpmn:dataOutputAssociation id="baselineReadOnly_from">
+        <bpmn:targetRef>baselineReadOnly</bpmn:targetRef>
+        <bpmn:transformation>context put(baseline, "state", "readOnly")</bpmn:transformation>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="done"/>
+    <bpmn:endEvent id="ended" name="Done"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="requested" targetRef="checkAuthorization"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="checkAuthorization" targetRef="authorized"/>
+    <bpmn:sequenceFlow id="authorizedFlow" name="Yes" sourceRef="authorized" targetRef="fork">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">authorizationList.state = "granted"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="notAuthorizedFlow" name="No" sourceRef="authorized" targetRef="done"/>
+    <bpmn:sequenceFlow id="toCIs" sourceRef="fork" targetRef="nextCI"/>
+    <bpmn:sequenceFlow id="toCRs" sourceRef="fork" targetRef="nextCR"/>
+    <bpmn:sequenceFlow id="f5" sourceRef="nextCI" targetRef="retrieveCI"/>
+    <bpmn:sequenceFlow id="f6" sourceRef="retrieveCI" targetRef="changeCI"/>
+    <bpmn:sequenceFlow id="f7" sourceRef="changeCI" targetRef="documentCI"/>
+    <bpmn:sequenceFlow id="f8" sourceRef="documentCI" targetRef="closeCR"/>
+    <bpmn:sequenceFlow id="f9" sourceRef="closeCR" targetRef="moreToClose"/>
+    <bpmn:sequenceFlow id="moreToCloseFlow" name="Yes" sourceRef="moreToClose" targetRef="nextCI">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">changeRequest.waiting > 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="noMoreToCloseFlow" name="No" sourceRef="moreToClose" targetRef="join"/>
+    <bpmn:sequenceFlow id="f10" sourceRef="nextCR" targetRef="chooseCR"/>
+    <bpmn:sequenceFlow id="f11" sourceRef="chooseCR" targetRef="crAuthorized"/>
+    <bpmn:sequenceFlow id="crAuthorizedFlow" name="Yes" sourceRef="crAuthorized" targetRef="openCR">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">changeRequest.approved</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="crNotAuthorizedFlow" name="No" sourceRef="crAuthorized" targetRef="crHandled"/>
+    <bpmn:sequenceFlow id="f12" sourceRef="openCR" targetRef="crHandled"/>
+    <bpmn:sequenceFlow id="f13" sourceRef="crHandled" targetRef="moreToOpen"/>
+    <bpmn:sequenceFlow id="moreToOpenFlow" name="Yes" sourceRef="moreToOpen" targetRef="nextCR">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">changeRequest.waiting > 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="noMoreToOpenFlow" name="No" sourceRef="moreToOpen" targetRef="join"/>
+    <bpmn:sequenceFlow id="f14" sourceRef="join" targetRef="releaseBaseline"/>
+    <bpmn:sequenceFlow id="f15" sourceRef="releaseBaseline" targetRef="makeAvailable"/>
+    <bpmn:sequenceFlow id="f16" sourceRef="makeAvailable" targetRef="done"/>
+    <bpmn:sequenceFlow id="f17" sourceRef="done" targetRef="ended"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="release-baseline-diagram">
+    <bpmndi:BPMNPlane id="release-baseline-plane" bpmnElement="release-baseline">
+      <bpmndi:BPMNShape id="requested_Shape" bpmnElement="requested">
+        <dc:Bounds x="42" y="302" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="checkAuthorization_Shape" bpmnElement="checkAuthorization">
+        <dc:Bounds x="120" y="280" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="authorized_Shape" bpmnElement="authorized">
+        <dc:Bounds x="275" y="295" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="fork_Shape" bpmnElement="fork">
+        <dc:Bounds x="365" y="295" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="nextCI_Shape" bpmnElement="nextCI">
+        <dc:Bounds x="445" y="145" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="retrieveCI_Shape" bpmnElement="retrieveCI">
+        <dc:Bounds x="530" y="130" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="changeCI_Shape" bpmnElement="changeCI">
+        <dc:Bounds x="680" y="130" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="documentCI_Shape" bpmnElement="documentCI">
+        <dc:Bounds x="830" y="130" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="closeCR_Shape" bpmnElement="closeCR">
+        <dc:Bounds x="980" y="130" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="moreToClose_Shape" bpmnElement="moreToClose">
+        <dc:Bounds x="1125" y="145" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="nextCR_Shape" bpmnElement="nextCR">
+        <dc:Bounds x="445" y="455" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="chooseCR_Shape" bpmnElement="chooseCR">
+        <dc:Bounds x="530" y="440" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="crAuthorized_Shape" bpmnElement="crAuthorized">
+        <dc:Bounds x="685" y="455" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="openCR_Shape" bpmnElement="openCR">
+        <dc:Bounds x="790" y="440" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="crHandled_Shape" bpmnElement="crHandled">
+        <dc:Bounds x="945" y="455" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="moreToOpen_Shape" bpmnElement="moreToOpen">
+        <dc:Bounds x="1125" y="455" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="join_Shape" bpmnElement="join">
+        <dc:Bounds x="1215" y="295" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="releaseBaseline_Shape" bpmnElement="releaseBaseline">
+        <dc:Bounds x="1300" y="280" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="makeAvailable_Shape" bpmnElement="makeAvailable">
+        <dc:Bounds x="1450" y="280" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="done_Shape" bpmnElement="done">
+        <dc:Bounds x="1605" y="295" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ended_Shape" bpmnElement="ended">
+        <dc:Bounds x="1702" y="302" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="authorizationListNone_Shape" bpmnElement="authorizationListNone">
+        <dc:Bounds x="152" y="405" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="192" y="417" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="authorizationListDecided_Shape" bpmnElement="authorizationListDecided">
+        <dc:Bounds x="152" y="185" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="192" y="197" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="crOpen_Shape" bpmnElement="crOpen">
+        <dc:Bounds x="542" y="240" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="494" y="252" width="44" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ciInUse_Shape" bpmnElement="ciInUse">
+        <dc:Bounds x="642" y="240" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="682" y="252" width="44" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ciDocumented_Shape" bpmnElement="ciDocumented">
+        <dc:Bounds x="862" y="240" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="902" y="252" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="crClosed_Shape" bpmnElement="crClosed">
+        <dc:Bounds x="1012" y="240" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1052" y="252" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="crChosen_Shape" bpmnElement="crChosen">
+        <dc:Bounds x="562" y="360" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="602" y="372" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="crOpened_Shape" bpmnElement="crOpened">
+        <dc:Bounds x="822" y="360" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="862" y="372" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="baselineReleased_Shape" bpmnElement="baselineReleased">
+        <dc:Bounds x="1332" y="185" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1372" y="197" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="baselineReadOnly_Shape" bpmnElement="baselineReadOnly">
+        <dc:Bounds x="1482" y="185" width="36" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1522" y="197" width="90" height="26"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="f1_Edge" bpmnElement="f1">
+        <di:waypoint x="78" y="320"/>
+        <di:waypoint x="120" y="320"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f2_Edge" bpmnElement="f2">
+        <di:waypoint x="220" y="320"/>
+        <di:waypoint x="275" y="320"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="authorizedFlow_Edge" bpmnElement="authorizedFlow">
+        <di:waypoint x="325" y="320"/>
+        <di:waypoint x="365" y="320"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="318" y="296" width="24" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="notAuthorizedFlow_Edge" bpmnElement="notAuthorizedFlow">
+        <di:waypoint x="300" y="345"/>
+        <di:waypoint x="300" y="640"/>
+        <di:waypoint x="1630" y="640"/>
+        <di:waypoint x="1630" y="345"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="306" y="372" width="20" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toCIs_Edge" bpmnElement="toCIs">
+        <di:waypoint x="390" y="295"/>
+        <di:waypoint x="390" y="170"/>
+        <di:waypoint x="445" y="170"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="toCRs_Edge" bpmnElement="toCRs">
+        <di:waypoint x="390" y="345"/>
+        <di:waypoint x="390" y="480"/>
+        <di:waypoint x="445" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f5_Edge" bpmnElement="f5">
+        <di:waypoint x="495" y="170"/>
+        <di:waypoint x="530" y="170"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f6_Edge" bpmnElement="f6">
+        <di:waypoint x="630" y="170"/>
+        <di:waypoint x="680" y="170"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f7_Edge" bpmnElement="f7">
+        <di:waypoint x="780" y="170"/>
+        <di:waypoint x="830" y="170"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f8_Edge" bpmnElement="f8">
+        <di:waypoint x="930" y="170"/>
+        <di:waypoint x="980" y="170"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f9_Edge" bpmnElement="f9">
+        <di:waypoint x="1080" y="170"/>
+        <di:waypoint x="1125" y="170"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="moreToCloseFlow_Edge" bpmnElement="moreToCloseFlow">
+        <di:waypoint x="1150" y="145"/>
+        <di:waypoint x="1150" y="90"/>
+        <di:waypoint x="470" y="90"/>
+        <di:waypoint x="470" y="145"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1158" y="124" width="24" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="noMoreToCloseFlow_Edge" bpmnElement="noMoreToCloseFlow">
+        <di:waypoint x="1175" y="170"/>
+        <di:waypoint x="1240" y="170"/>
+        <di:waypoint x="1240" y="295"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1180" y="150" width="20" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f10_Edge" bpmnElement="f10">
+        <di:waypoint x="495" y="480"/>
+        <di:waypoint x="530" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f11_Edge" bpmnElement="f11">
+        <di:waypoint x="630" y="480"/>
+        <di:waypoint x="685" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="crAuthorizedFlow_Edge" bpmnElement="crAuthorizedFlow">
+        <di:waypoint x="735" y="480"/>
+        <di:waypoint x="790" y="480"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="738" y="460" width="24" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="crNotAuthorizedFlow_Edge" bpmnElement="crNotAuthorizedFlow">
+        <di:waypoint x="710" y="505"/>
+        <di:waypoint x="710" y="565"/>
+        <di:waypoint x="970" y="565"/>
+        <di:waypoint x="970" y="505"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="716" y="534" width="20" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f12_Edge" bpmnElement="f12">
+        <di:waypoint x="890" y="480"/>
+        <di:waypoint x="945" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f13_Edge" bpmnElement="f13">
+        <di:waypoint x="995" y="480"/>
+        <di:waypoint x="1125" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="moreToOpenFlow_Edge" bpmnElement="moreToOpenFlow">
+        <di:waypoint x="1150" y="505"/>
+        <di:waypoint x="1150" y="600"/>
+        <di:waypoint x="470" y="600"/>
+        <di:waypoint x="470" y="505"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1156" y="534" width="24" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="noMoreToOpenFlow_Edge" bpmnElement="noMoreToOpenFlow">
+        <di:waypoint x="1175" y="480"/>
+        <di:waypoint x="1240" y="480"/>
+        <di:waypoint x="1240" y="345"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1180" y="460" width="20" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f14_Edge" bpmnElement="f14">
+        <di:waypoint x="1265" y="320"/>
+        <di:waypoint x="1300" y="320"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f15_Edge" bpmnElement="f15">
+        <di:waypoint x="1400" y="320"/>
+        <di:waypoint x="1450" y="320"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f16_Edge" bpmnElement="f16">
+        <di:waypoint x="1550" y="320"/>
+        <di:waypoint x="1605" y="320"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f17_Edge" bpmnElement="f17">
+        <di:waypoint x="1655" y="320"/>
+        <di:waypoint x="1702" y="320"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="authorizationListNone_to_checkAuthorization_Edge" bpmnElement="authorizationListNone_to_checkAuthorization">
+        <di:waypoint x="170" y="405"/>
+        <di:waypoint x="170" y="360"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="authorizationListDecided_from_Edge" bpmnElement="authorizationListDecided_from">
+        <di:waypoint x="170" y="280"/>
+        <di:waypoint x="170" y="235"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="crOpen_to_retrieveCI_Edge" bpmnElement="crOpen_to_retrieveCI">
+        <di:waypoint x="560" y="240"/>
+        <di:waypoint x="560" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="ciInUse_from_Edge" bpmnElement="ciInUse_from">
+        <di:waypoint x="620" y="210"/>
+        <di:waypoint x="660" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="ciDocumented_from_Edge" bpmnElement="ciDocumented_from">
+        <di:waypoint x="880" y="210"/>
+        <di:waypoint x="880" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="crClosed_from_Edge" bpmnElement="crClosed_from">
+        <di:waypoint x="1030" y="210"/>
+        <di:waypoint x="1030" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="crChosen_from_Edge" bpmnElement="crChosen_from">
+        <di:waypoint x="580" y="440"/>
+        <di:waypoint x="580" y="410"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="crOpened_from_Edge" bpmnElement="crOpened_from">
+        <di:waypoint x="840" y="440"/>
+        <di:waypoint x="840" y="410"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="baselineReleased_from_Edge" bpmnElement="baselineReleased_from">
+        <di:waypoint x="1350" y="280"/>
+        <di:waypoint x="1350" y="235"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="baselineReadOnly_from_Edge" bpmnElement="baselineReadOnly_from">
+        <di:waypoint x="1500" y="280"/>
+        <di:waypoint x="1500" y="235"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

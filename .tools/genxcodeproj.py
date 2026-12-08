@@ -324,15 +324,18 @@ b_frameworks = phase("PBXFrameworksBuildPhase", "wf-build", "Frameworks", names(
 
 
 # A target's deployments, each directory built by wf-build into its
-# resources; always run, as the GNUmakefile's rule is: a directory's mtime
-# does not change when a file in it does.
-def deployments_phase(target, base, directories):
-    built = ['"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/%s.wfdeployment"'
-             % os.path.splitext(os.path.basename(d.rstrip("/")))[0] for d in directories]
-    script = "".join('"$BUILT_PRODUCTS_DIR/wf-build" -o "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/%s.wfdeployment" '
-                     '"$SRCROOT/%s" || exit 1\n'
-                     % (os.path.splitext(os.path.basename(d.rstrip("/")))[0], os.path.normpath(os.path.join(base, d)))
-                     for d in directories)
+# resources (or into the directory given); always run, as the GNUmakefile's
+# rule is: a directory's mtime does not change when a file in it does.
+def deployments_phase(target, base, directories,
+                      into="$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)"):
+    built = ['"%s/%s.wfdeployment"' % (into, os.path.splitext(os.path.basename(d.rstrip("/")))[0])
+             for d in directories]
+    script = 'mkdir -p "%s"\n' % into.replace("$(", "$").replace(")", "")
+    script += "".join('"$BUILT_PRODUCTS_DIR/wf-build" -o "%s/%s.wfdeployment" '
+                      '"$SRCROOT/%s" || exit 1\n'
+                      % (into.replace("$(", "$").replace(")", ""),
+                         os.path.splitext(os.path.basename(d.rstrip("/")))[0], os.path.normpath(os.path.join(base, d)))
+                      for d in directories)
     return add(oid("phase", target, "Build Deployments"), "Build Deployments", [
         ("isa", "PBXShellScriptBuildPhase"),
         ("alwaysOutOfDate", "1"),
@@ -348,6 +351,11 @@ def deployments_phase(target, base, directories):
 
 
 t_deployments = deployments_phase("WorkflowKitTests", "Tests", TEST_DEPLOYMENTS)
+# What the wf-serve scheme deploys, as `make -C Server run` builds it.
+SERVE_DEPLOYMENTS = ["Examples/deployments/purchase", "Examples/deployments/charge"] + sorted(
+    os.path.join("../Examples/Processes", os.path.basename(os.path.dirname(p)))
+    for p in set(os.path.dirname(b) + "/" for b in glob.glob(os.path.join(ROOT, "Examples/Processes/*/*.bpmn"))))
+s_deployments = deployments_phase("wf-serve", "Server", SERVE_DEPLOYMENTS, into="$(BUILT_PRODUCTS_DIR)/deployments")
 
 t_sources = phase("PBXSourcesBuildPhase", "WorkflowKitTests", "Sources", names(
     [buildfile("WorkflowKitTests", test_refs[t], t) for t in TESTS]))
@@ -431,7 +439,10 @@ wt_sources = phase("PBXSourcesBuildPhase", "WorkflowDeskTests", "Sources", names
     [buildfile("WorkflowDeskTests", desk_test_refs[t], t) for t in DESK_TESTS] +
     [buildfile("WorkflowDeskTests", app_file(desk_refs, f), os.path.basename(f)) for f in DESK_TESTED]))
 wt_frameworks = phase("PBXFrameworksBuildPhase", "WorkflowDeskTests", "Frameworks", names(
-    [buildfile("WorkflowDeskTests", odatakit, "ODataKit.framework")]))
+    [buildfile("WorkflowDeskTests", odatakit, "ODataKit.framework"),
+     buildfile("WorkflowDeskTests", odatastore, "ODataIncrementalStore.framework")]))
+# Its rows' tests open the engine's model.
+wt_model = model_phase("WorkflowDeskTests")
 
 # The parts' tests, and the extension, compile the parts' sources and carry
 # their XIBs: the bundles are what -bundleForClass: finds them in.
@@ -629,6 +640,8 @@ DESK_S = {
 }
 DESK_TESTS_S = {
     "PRODUCT_BUNDLE_IDENTIFIER": "local.workflowkit.WorkflowDeskTests",
+    # The model's compiling script writes into the bundle.
+    "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     "GENERATE_INFOPLIST_FILE": "YES",
     "MACOSX_DEPLOYMENT_TARGET": "11.0",
     "HEADER_SEARCH_PATHS": '("$(SRCROOT)/Apps/WorkflowDesk", "$(SRCROOT)/Apps/Shared")',
@@ -730,15 +743,16 @@ t_tests = target("WorkflowKitTests", cl_tests, [t_sources, t_frameworks, t_deplo
 t_demo = target("PurchaseRequestDemo", cl_demo, [d_sources, d_frameworks],
                 [dependency("PurchaseRequestDemo", t_fw, "WorkflowKit")],
                 p_demo, "com.apple.product-type.tool")
-t_serve = target("wf-serve", cl_serve, [s_sources, s_frameworks],
-                 [dependency("wf-serve", t_fw, "WorkflowKit"), dependency("wf-serve", t_odata, "WorkflowKitOData")],
+t_serve = target("wf-serve", cl_serve, [s_sources, s_frameworks, s_deployments],
+                 [dependency("wf-serve", t_fw, "WorkflowKit"), dependency("wf-serve", t_odata, "WorkflowKitOData"),
+                  dependency("wf-serve", t_build, "wf-build")],
                  p_serve, "com.apple.product-type.tool")
 t_plugin = target("ExampleDelegates", cl_plugin, [pl_sources, pl_frameworks],
                   [dependency("ExampleDelegates", t_fw, "WorkflowKit")],
                   p_plugin, "com.apple.product-type.bundle")
 t_desk = target("WorkflowDesk", cl_desk, [w_model, w_sources, w_resources, w_frameworks, w_embed], [],
                 p_desk, "com.apple.product-type.application")
-t_desk_tests = target("WorkflowDeskTests", cl_desk_tests, [wt_sources, wt_frameworks], [],
+t_desk_tests = target("WorkflowDeskTests", cl_desk_tests, [wt_model, wt_sources, wt_frameworks], [],
                       p_desk_tests, "com.apple.product-type.bundle.unit-test")
 t_designer_tests = target("WorkflowDesignerTests", cl_designer_tests, [gt_sources, gt_frameworks, gt_resources],
                           [dependency("WorkflowDesignerTests", t_fw, "WorkflowKit")],
@@ -859,10 +873,12 @@ scheme("PurchaseRequestDemo", [demo_ref], run=demo_ref)
 build_ref = ref(t_build, "wf-build", "wf-build")
 scheme("wf-build", [fw_ref, build_ref])
 # Run from Server/, on the example deployments, as `make -C Server run` does,
-# with the example plugin built beside it rather than where make puts it.
+# with the example plugin and the built deployments beside it rather than
+# where make puts them.
 plugin_ref = ref(t_plugin, "ExampleDelegates", "ExampleDelegates.bundle")
 scheme("wf-serve", [plugin_ref, serve_ref], run=serve_ref, directory="$(PROJECT_DIR)/Server",
-       arguments=["-Config Examples/server.plist", "-Plugins $(BUILT_PRODUCTS_DIR)"])
+       arguments=["-Config Examples/server.plist", "-Plugins $(BUILT_PRODUCTS_DIR)",
+                  "-Deployments $(BUILT_PRODUCTS_DIR)/deployments"])
 desk_ref = ref(t_desk, "WorkflowDesk", "WorkflowDesk.app")
 desk_tests_ref = ref(t_desk_tests, "WorkflowDeskTests", "WorkflowDeskTests.xctest")
 scheme("WorkflowDesk", [desk_ref], test=desk_tests_ref, run=desk_ref)

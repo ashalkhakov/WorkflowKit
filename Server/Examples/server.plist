@@ -1,8 +1,9 @@
 {
     StoreType = InMemory;
-    /* The purchase request, and every example process (Examples/Processes)
-     * with its decisions and forms. */
-    Deployments = (Examples/deployments, ../Examples/Processes);
+    /* The purchase request, the worker's charge and every example process
+     * (Examples/Processes), as wf-build built them: make run builds them
+     * and names where with -Deployments, as the Xcode scheme does. */
+    Deployments = obj/deployments;
     /* What the example processes call: make -C ../Examples/Plugins. */
     Plugins = ../Examples/Plugins/obj;
     HistoryLevel = full;

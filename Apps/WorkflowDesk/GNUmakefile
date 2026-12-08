@@ -29,13 +29,15 @@ WorkflowDesk_OBJC_FILES = \
 	../Shared/WKDBpmnReader.m \
 	../Shared/WKDBpmnWriter.m \
 	../Shared/WKDModelCheck.m \
+	../Shared/WKDSettings.m \
+	../Shared/WKDTables.m \
 	../Shared/WKDJournal.m \
 	../Shared/WKDRenderer.m \
 	../Shared/WKDEditor.m \
 	../Shared/WKDEditor+Canvas.m \
 	../Shared/WKDEditor+Lanes.m \
 	../Shared/WDEntities.m \
-	WDFormDocument.m \
+	../Shared/WDForm.m \
 	WDFormWindowController.m \
 	WDInterface.m \
 	WDOperationsWindowController.m \

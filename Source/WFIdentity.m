@@ -31,6 +31,13 @@
 	return values;
 }
 
+- (BOOL)isInGroup:(NSString *)entry
+{
+	NSString *groupId = nil, *claimName = nil, *claimValue = nil;
+	WFSplitCandidate(entry, &groupId, &claimName, &claimValue);
+	return groupId != nil ? [_groups containsObject:groupId] : [[self valuesOfClaim:claimName] containsObject:claimValue];
+}
+
 @end
 
 /* key == value, built, never formatted. */

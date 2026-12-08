@@ -3,6 +3,7 @@
 #import "WKDXML.h"
 #import "WKDJournal.h"
 #import "WKDModelPriv.h"
+#import "WKDNotation.h"
 
 /* Inside a subprocess, around what it holds. */
 static const double WKDPadding = 40;
@@ -48,6 +49,14 @@ static const double WKDMargin = 80;
 	return editor.document;
 }
 
+/* The document as the model is now: what changed since it was last asked
+ * for written first. Editing never touches it. */
+- (NSXMLDocument *)document
+{
+	[_model write];
+	return _document;
+}
+
 - (instancetype)initWithDocument:(NSXMLDocument *)document undoManager:(NSUndoManager *)undoManager
 {
 	if ((self = [super init])) {
@@ -79,8 +88,7 @@ static BOOL WKDChecksAgreement = NO;
 		_model = [WKDModel modelOfDocument:_document];
 	}
 	if (WKDChecksAgreement && _model != nil) {
-		NSString *disagreement = [_model disagreementWith:[WKDModel modelOfDocument:_document]]
-			?: [_model.journal indexDisagreement];
+		NSString *disagreement = [_model disagreementWith:[WKDModel modelOfDocument:self.document]];
 		if (disagreement != nil) {
 			[NSException raise:NSInternalInconsistencyException format:@"the model disagrees with its document: %@", disagreement];
 		}
@@ -105,15 +113,9 @@ static BOOL WKDChecksAgreement = NO;
 		&& [[_undoManager undoActionName] isEqualToString:name];
 	WKDJournal *journal = _model.journal;
 	[journal begin];
-	self.needsSync = NO;
 	change();
-	[_model write];
+	[self keepDataAssociations];
 	[self keepLanes];
-	[_model write];
-	if (self.needsSync) {
-		[self syncModel];
-		self.needsSync = NO;
-	}
 	WKDJournalStep *step = [journal end];
 	if (step != nil) {
 		if (joins) {
@@ -129,26 +131,19 @@ static BOOL WKDChecksAgreement = NO;
 	[self reread];
 }
 
-/* The model read again from the document, every element's state and the
- * model's lists recorded first, so that undo puts them back. */
-- (void)syncModel
+/* Each data association whose edge no longer meets its ends' shapes --
+ * one of them moved or resized -- drawn straight between them again. */
+- (void)keepDataAssociations
 {
-	WKDJournal *journal = _model.journal;
-	[journal willChangeModel];
-	for (WKDNode *node in _model.nodes) {
-		[journal willChange:node];
+	for (WKDDataAssociation *association in _model.dataAssociations) {
+		if (!association.isDrawn || !association.source.hasBounds || !association.target.hasBounds) {
+			continue;
+		}
+		NSArray *route = [association routeFrom:association.source.bounds to:association.target.bounds];
+		if (![route isEqualToArray:association.waypoints]) {
+			[_model rerouteDataAssociation:association];
+		}
 	}
-	for (WKDFlow *flow in _model.flows) {
-		[journal willChange:flow];
-	}
-	for (WKDLane *lane in _model.lanes) {
-		[journal willChange:lane];
-	}
-	for (WKDLane *pool in _model.otherPools) {
-		[journal willChange:pool];
-	}
-	[journal willChange:_model.pool];
-	[_model readDocumentAgain:_document];
 }
 
 - (void)undoStep:(WKDJournalStep *)step
@@ -172,7 +167,7 @@ static BOOL WKDChecksAgreement = NO;
 		}
 		tail[7] = 0;
 		NSString *candidate = [NSString stringWithFormat:@"%@_%s", prefix, tail];
-		if ([_model.journal elementWithId:candidate] == nil) {
+		if (![_model takesId:candidate]) {
 			return candidate;
 		}
 	}
@@ -181,75 +176,16 @@ static BOOL WKDChecksAgreement = NO;
 NSString *
 WKDIdPrefix(NSString *type)
 {
-	BOOL flowNode = NO;
-	switch (WKDKindOfType(type, &flowNode)) {
-	case WKDShapeEvent:
-		return @"Event";
-	case WKDShapeGateway:
-		return @"Gateway";
-	case WKDShapeActivity:
-		return @"Activity";
-	default:
-		return @"Element";
-	}
+	return [WKDElementType named:type].idPrefix;
 }
 
 #pragma mark The diagram
 
-+ (NSSize)sizeOfType:(NSString *)type
-{
-	if (WKDIsContainerType(type)) {
-		return NSMakeSize(350, 200);
-	}
-	switch (WKDKindOfType(type, NULL)) {
-	case WKDShapeEvent:
-		return NSMakeSize(36, 36);
-	case WKDShapeGateway:
-		return NSMakeSize(50, 50);
-	default:
-		return NSMakeSize(100, 80);
-	}
-}
-
-/* The plane that shows the process, made when the document has none. */
-- (NSXMLElement *)plane
-{
-	return [_model ensurePlane];
-}
-
-/* The DI element that shows the BPMN element: BPMNShape or BPMNEdge. */
-- (NSXMLElement *)diagramElement:(NSString *)local of:(NSString *)elementId create:(BOOL)create
-{
-	NSXMLElement *plane = [self plane];
-	for (NSXMLElement *child in WKDChildren(plane, WKDBpmnDINamespace, local)) {
-		if ([WKDAttribute(child, @"bpmnElement") isEqualToString:elementId]) {
-			return child;
-		}
-	}
-	if (!create) {
-		return nil;
-	}
-	NSXMLElement *element = WKDNewElement(_document, WKDBpmnDINamespace, local);
-	NSString *prefix = [local isEqualToString:@"BPMNShape"] ? @"Shape" : @"Edge";
-	WKDLogAttribute(self.model.journal, element, @"id", [NSString stringWithFormat:@"%@_%@", elementId, prefix]);
-	WKDLogAttribute(self.model.journal, element, @"bpmnElement", elementId);
-	WKDLogAdd(self.model.journal, plane, element);
-	return element;
-}
-
-/* The model's element of the id. One an operation has just made in the XML
- * is read into the model first, until every operation makes its elements
- * in the model. */
+/* The model's node, flow, lane or pool of the id. */
 - (WKDModelElement *)modelElement:(NSString *)elementId
 {
-	WKDModelElement *element = [_model nodeWithId:elementId] ?: [_model flowWithId:elementId]
+	return [_model nodeWithId:elementId] ?: [_model flowWithId:elementId]
 		?: (WKDModelElement *)[_model laneWithId:elementId];
-	if (element == nil && elementId != nil) {
-		[self syncModel];
-		element = [_model nodeWithId:elementId] ?: [_model flowWithId:elementId]
-			?: (WKDModelElement *)[_model laneWithId:elementId];
-	}
-	return element;
 }
 
 /* Diagrams are written in whole points: the model holds what is written. */
@@ -270,31 +206,15 @@ WKDWholePoints(NSArray<NSValue *> *points)
 	return whole;
 }
 
-/* The geometry is the model's: set there and written at once, so what the
- * rest of a change reads of the XML is what it set. */
+/* The geometry is the model's, written with the rest. */
 - (void)setBounds:(NSRect)bounds of:(NSString *)elementId
 {
 	bounds = WKDWholeRect(bounds);
 	WKDModelElement *element = [self modelElement:elementId];
-	if (element == nil) {
-		/* An element not yet in the document (a lane being made): its shape
-		 * by its id, as before the model. */
-		NSXMLElement *shape = [self diagramElement:@"BPMNShape" of:elementId create:YES];
-		NSXMLElement *box = WKDChild(shape, WKDDCNamespace, @"Bounds");
-		if (box == nil) {
-			box = WKDNewElement(_document, WKDDCNamespace, @"Bounds");
-			WKDLogInsert(self.model.journal, shape, box, 0);
-		}
-		WKDLogAttribute(self.model.journal, box, @"x", WKDFormat(bounds.origin.x));
-		WKDLogAttribute(self.model.journal, box, @"y", WKDFormat(bounds.origin.y));
-		WKDLogAttribute(self.model.journal, box, @"width", WKDFormat(bounds.size.width));
-		WKDLogAttribute(self.model.journal, box, @"height", WKDFormat(bounds.size.height));
+	if (element == nil || [element isKindOfClass:[WKDFlow class]]) {
 		return;
 	}
-	if ([element isKindOfClass:[WKDFlow class]]) {
-		return;
-	}
-	[_model.journal willChange:element];
+	[element willChange];
 	if ([element isKindOfClass:[WKDNode class]]) {
 		((WKDNode *)element).bounds = bounds;
 		((WKDNode *)element).hasBounds = YES;
@@ -302,7 +222,6 @@ WKDWholePoints(NSArray<NSValue *> *points)
 		((WKDLane *)element).bounds = bounds;
 		((WKDLane *)element).hasBounds = YES;
 	}
-	[_model writeGeometryOf:element];
 }
 
 - (void)setWaypoints:(NSArray<NSValue *> *)points of:(NSString *)flowId
@@ -311,9 +230,8 @@ WKDWholePoints(NSArray<NSValue *> *points)
 	if (![flow isKindOfClass:[WKDFlow class]]) {
 		return;
 	}
-	[_model.journal willChange:flow];
+	[flow willChange];
 	flow.waypoints = WKDWholePoints(points);
-	[_model writeGeometryOf:flow];
 }
 
 - (void)setLabelBounds:(NSRect)bounds of:(NSString *)elementId
@@ -321,18 +239,17 @@ WKDWholePoints(NSArray<NSValue *> *points)
 	WKDModelElement *element = [self modelElement:elementId];
 	WKDFlow *flow = [element isKindOfClass:[WKDFlow class]] ? (WKDFlow *)element : nil;
 	WKDNode *node = [element isKindOfClass:[WKDNode class]] ? (WKDNode *)element : nil;
-	/* A label goes on a shape or an edge that is there. */
-	if ((flow == nil && node == nil) || (flow ?: (WKDModelElement *)node).diagramElement == nil) {
+	/* A label goes on a shape or an edge that is drawn. */
+	if ((flow == nil || [flow.waypoints count] < 2) && (node == nil || !node.hasBounds)) {
 		return;
 	}
-	[_model.journal willChange:element];
+	[element willChange];
 	bounds = WKDWholeRect(bounds);
 	if (flow != nil) {
 		flow.labelBounds = bounds;
 	} else {
 		node.labelBounds = bounds;
 	}
-	[_model writeGeometryOf:element];
 }
 
 static NSValue *
@@ -484,31 +401,18 @@ WKDCrossings(NSArray<NSValue *> *route, NSArray<NSValue *> *obstacles)
 	return obstacles;
 }
 
-/* A gateway with branches: what comes into it takes its side corner,
- * the branches its top and bottom. */
-static BOOL
-WKDIsSplit(WKDNode *node)
-{
-	if (node.kind != WKDShapeGateway) {
-		return NO;
-	}
-	NSUInteger branches = 0;
-	for (WKDFlow *flow in node.outgoing) {
-		branches += !flow.isAssociation;
-	}
-	return branches > 1;
-}
-
 /* The route the router would take, unless it passes through other
  * shapes: then the first of the other ways round that does not, or that
  * passes through fewest. */
 - (NSArray<NSValue *> *)routeFor:(WKDFlow *)connection
 {
+	if (connection.isMessageFlow || [connection.source.type isEqualToString:@"textAnnotation"]
+	    || [connection.target.type isEqualToString:@"textAnnotation"]) {
+		return [connection routeBetween:connection.sourceBounds and:connection.targetBounds];
+	}
 	NSRect s = connection.source.bounds, t = connection.target.bounds;
-	BOOL fromBoundary = connection.source.host != nil, fromGateway = connection.source.kind == WKDShapeGateway;
-	NSArray *primary = [WKDEditor routeFrom:s to:t fromBoundary:fromBoundary fromGateway:fromGateway
-	                             toActivity:connection.target.kind == WKDShapeActivity
-	                               intoSide:WKDIsSplit(connection.target)];
+	BOOL fromBoundary = connection.source.host != nil;
+	NSArray *primary = [connection routeBetween:s and:t];
 	NSArray *obstacles = [self obstaclesFor:connection];
 	if (WKDCrossings(primary, obstacles) == 0) {
 		return primary;
@@ -531,6 +435,35 @@ WKDIsSplit(WKDNode *node)
 			}
 		}
 	}
+	/* Over or under the shapes between the two: out of the top or the
+	 * bottom and into the target's, or out of the side and round. */
+	double left = MIN(NSMinX(s), NSMinX(t)) - 20, right = MAX(NSMaxX(s), NSMaxX(t)) + 20;
+	double over = MIN(NSMinY(s), NSMinY(t)), under = MAX(NSMaxY(s), NSMaxY(t));
+	for (NSValue *obstacle in obstacles) {
+		NSRect rect = [obstacle rectValue];
+		if (NSMaxX(rect) >= left && NSMinX(rect) <= right) {
+			over = MIN(over, NSMinY(rect));
+			under = MAX(under, NSMaxY(rect));
+		}
+	}
+	over -= 20;
+	under += 20;
+	BOOL forward = NSMinX(t) >= NSMaxX(s) + 40;
+	for (NSNumber *level in @[ @(over), @(under) ]) {
+		double y = [level doubleValue];
+		BOOL up = y < NSMinY(s);
+		if (up && fromBoundary) {
+			continue;  /* not back up through its host */
+		}
+		double sy = up ? NSMinY(s) : NSMaxY(s), ty = up ? NSMinY(t) : NSMaxY(t);
+		[candidates addObject:@[ WKDPoint(NSMidX(s), sy), WKDPoint(NSMidX(s), y), WKDPoint(NSMidX(t), y),
+		                         WKDPoint(NSMidX(t), ty) ]];
+		if (forward && !fromBoundary) {
+			double out = NSMaxX(s) + 20, in = NSMinX(t) - 20;
+			[candidates addObject:@[ WKDPoint(NSMaxX(s), NSMidY(s)), WKDPoint(out, NSMidY(s)), WKDPoint(out, y),
+			                         WKDPoint(in, y), WKDPoint(in, NSMidY(t)), WKDPoint(NSMinX(t), NSMidY(t)) ]];
+		}
+	}
 	NSArray *best = primary;
 	NSUInteger fewest = NSUIntegerMax;
 	for (NSArray *candidate in candidates) {
@@ -545,8 +478,7 @@ WKDIsSplit(WKDNode *node)
 
 - (void)reroute:(WKDFlow *)connection
 {
-	WKDNode *source = connection.source, *target = connection.target;
-	if (source.hasBounds && target.hasBounds) {
+	if (connection.endsHaveBounds) {
 		[self setWaypoints:[self routeFor:connection] of:connection.elementId];
 	}
 }
@@ -555,9 +487,9 @@ WKDIsSplit(WKDNode *node)
 
 /* The shapes laid out in the container, relative to its top left; the
  * containers in it laid out first, to know their sizes. */
-- (NSSize)layOut:(WKDNode *)container into:(NSMutableDictionary *)frames
+- (NSSize)layOut:(WKDNode *)container process:(WKDProcess *)process into:(NSMutableDictionary *)frames
 {
-	NSArray<WKDNode *> *shapes = [_model nodesIn:container];
+	NSArray<WKDNode *> *shapes = container != nil ? [_model nodesIn:container] : [_model topNodesOfProcess:process];
 	/* DiagramKit's layered layout, left to right, as a process reads. */
 	DKLayeredLayout *layout = [[DKLayeredLayout alloc] init];
 	/* Room for the names under events and gateways. */
@@ -569,9 +501,9 @@ WKDIsSplit(WKDNode *node)
 	NSMutableArray<WKDNode *> *eventSubProcesses = [NSMutableArray array];
 	NSMutableSet *laidOut = [NSMutableSet set];
 	for (WKDNode *shape in shapes) {
-		NSSize size = [WKDEditor sizeOfType:shape.type];
-		if (WKDIsContainerType(shape.type)) {
-			NSSize inner = [self layOut:shape into:frames];
+		NSSize size = shape.elementType.defaultSize;
+		if (shape.isContainer) {
+			NSSize inner = [self layOut:shape process:process into:frames];
 			size = NSMakeSize(MAX(size.width, inner.width + 2 * WKDPadding),
 			                  MAX(size.height, inner.height + 2 * WKDPadding));
 		} else if (shape.hasBounds && shape.kind == WKDShapeActivity) {
@@ -590,7 +522,7 @@ WKDIsSplit(WKDNode *node)
 		 * from the bottom of its activity; an annotation is not laid out
 		 * by what it is joined to. */
 		WKDNode *source = connection.source.host ?: connection.source;
-		if (connection.isAssociation && connection.source.host == nil) {
+		if (connection.isMessageFlow || (connection.isAssociation && connection.source.host == nil)) {
 			continue;
 		}
 		if ([laidOut containsObject:source.elementId] && [laidOut containsObject:connection.target.elementId]) {
@@ -674,36 +606,87 @@ WKDIsSplit(WKDNode *node)
 	}
 }
 
+/* Each process laid out on its own, one under the other: its pool and
+ * lanes round it, the pools as wide as the widest, and the pools with no
+ * process under them all. Only what has no shape, under what is there,
+ * when `onlyMissing`. */
 - (void)layOutAll:(BOOL)onlyMissing
 {
 	/* Each node stays in its lane, which its new place would not say. */
 	NSDictionary *membership = [self laneMembership];
-	BOOL bandsMissing = _model.pool != nil && !_model.pool.hasBounds;
+	NSUInteger levels = 0;
 	for (WKDLane *lane in _model.lanes) {
-		bandsMissing = bandsMissing || !lane.hasBounds;
+		levels = MAX(levels, lane.depth + 1);
 	}
-	NSMutableDictionary *frames = [NSMutableDictionary dictionary];
-	[self layOut:nil into:frames];
-	NSPoint origin = NSMakePoint(WKDMargin, WKDMargin);
+	double y = WKDMargin, left = WKDMargin;
 	if (onlyMissing) {
 		/* Below what is there. */
 		NSRect content = _model.contentBounds;
 		if (!NSIsEmptyRect(content)) {
-			origin = NSMakePoint(NSMinX(content), NSMaxY(content) + WKDMargin);
+			left = NSMinX(content);
+			y = NSMaxY(content) + WKDMargin;
 		}
 	}
-	for (WKDNode *shape in _model.nodes) {
-		if (shape.host != nil || [frames objectForKey:shape.elementId] == nil) {
+	/* Laid out, then as wide as the widest. */
+	NSMutableArray<WKDProcess *> *stacked = [NSMutableArray array];
+	double right = 0;
+	for (WKDProcess *process in _model.processList) {
+		WKDLane *pool = [_model poolOfProcess:process];
+		NSArray<WKDLane *> *lanes = [_model lanesOfProcess:process];
+		BOOL bandsMissing = pool != nil && !pool.hasBounds;
+		for (WKDLane *lane in lanes) {
+			bandsMissing = bandsMissing || !lane.hasBounds;
+		}
+		NSMutableDictionary *frames = [NSMutableDictionary dictionary];
+		[self layOut:nil process:process into:frames];
+		BOOL placing = NO;
+		for (WKDNode *shape in _model.nodes) {
+			placing = placing || (shape.process == process && shape.host == nil && !(onlyMissing && shape.hasBounds)
+			                      && [frames objectForKey:shape.elementId] != nil);
+		}
+		if (!placing && !(bandsMissing || (!onlyMissing && pool != nil))) {
 			continue;
 		}
-		if (onlyMissing && shape.hasBounds) {
-			continue;
+		/* The pools' left edges in line: deeper lanes, further left. */
+		NSUInteger own = 0;
+		for (WKDLane *lane in lanes) {
+			own = MAX(own, lane.depth + 1);
 		}
-		[self setBounds:[self absolute:shape frames:frames origin:origin keep:onlyMissing] of:shape.elementId];
+		NSPoint origin = NSMakePoint(left + (pool != nil ? WKDLaneBandWidth * (levels - own) : 0),
+		                             y + ([stacked count] > 0 && pool != nil ? 40 : 0));
+		for (WKDNode *shape in _model.nodes) {
+			if (shape.process != process || shape.host != nil || [frames objectForKey:shape.elementId] == nil) {
+				continue;
+			}
+			if (onlyMissing && shape.hasBounds) {
+				continue;
+			}
+			[self setBounds:[self absolute:shape frames:frames origin:origin keep:onlyMissing] of:shape.elementId];
+		}
+		[self placeBoundaryEvents];
+		double bottom = NSMaxY([self contentOf:process]);
+		if (!onlyMissing || bandsMissing) {
+			bottom = [self stackLanes:membership of:process right:0];
+			[stacked addObject:process];
+			right = MAX(right, NSMaxX([_model poolOfProcess:process].bounds));
+		}
+		y = bottom + WKDMargin;
 	}
-	[self placeBoundaryEvents];
-	if (!onlyMissing || bandsMissing) {
-		[self stackLanes:membership];
+	/* The pools with no process, under the rest. */
+	for (WKDLane *pool in _model.pools) {
+		if (pool.process != nil || (onlyMissing && pool.hasBounds)) {
+			continue;
+		}
+		double x = left - WKDLaneBandWidth * (1 + levels) - 40;
+		[self setBounds:NSMakeRect(x, y, MAX(right - x, 600), 100) of:pool.elementId];
+		[self makeHorizontal:pool];
+		right = MAX(right, x + MAX(right - x, 600));
+		y += 100 + WKDMargin;
+	}
+	if ([stacked count] > 1) {
+		for (WKDProcess *process in stacked) {
+			[self stackLanes:membership of:process right:right];
+		}
 	}
 	for (WKDFlow *connection in _model.flows) {
 		[self reroute:connection];
@@ -732,7 +715,7 @@ WKDIsSplit(WKDNode *node)
 {
 	WKDNode *found = nil;
 	for (WKDNode *shape in _model.nodes) {
-		if (WKDIsContainerType(shape.type) && shape.hasBounds && NSPointInRect(point, shape.bounds)) {
+		if (shape.isContainer && shape.hasBounds && NSPointInRect(point, shape.bounds)) {
 			found = shape;
 		}
 	}
@@ -767,34 +750,12 @@ WKDOnEdge(NSRect host, NSPoint point)
 	return NSMakePoint(nearest == left ? NSMinX(host) : NSMaxX(host), y);
 }
 
-/* Where in the node a child of this BPMN name goes: incoming and outgoing
- * after its documentation and extension elements, in that order. */
-- (void)addReference:(NSString *)local to:(NSString *)flowId in:(NSXMLElement *)node
-{
-	NSXMLElement *reference = WKDNewElement(_document, WKDBpmnNamespace, local);
-	WKDLogText(self.model.journal, reference, flowId);
-	NSArray *before = [local isEqualToString:@"incoming"]
-		? @[ @"documentation", @"extensionElements", @"incoming" ]
-		: @[ @"documentation", @"extensionElements", @"incoming", @"outgoing" ];
-	NSUInteger index = 0;
-	NSArray *children = [node children];
-	for (NSUInteger i = 0; i < [children count]; i++) {
-		NSXMLNode *child = [children objectAtIndex:i];
-		if (WKDIs(child, WKDBpmnNamespace, nil) && [before containsObject:[child localName]]) {
-			index = i + 1;
-		}
-	}
-	WKDLogInsert(self.model.journal, node, reference, index);
-}
-
 - (NSString *)insertNodeOfType:(NSString *)type
                eventDefinition:(NSString *)eventDefinition
                             at:(NSPoint)point
                          error:(NSString **)reason
 {
-	BOOL flowNode = NO;
-	WKDKindOfType(type, &flowNode);
-	if (!flowNode || _model.process == nil) {
+	if (![WKDElementType named:type].isNode || _model.process == nil) {
 		if (reason != NULL) {
 			*reason = _model.process == nil ? @"The document has no process." : @"That is not a flow node.";
 		}
@@ -811,56 +772,108 @@ WKDOnEdge(NSRect host, NSPoint point)
 		}
 	}
 	WKDNode *container = host != nil ? host.parent : [self containerAt:point];
+	/* Into the process of the pool it is dropped in. */
+	WKDProcess *process = host.process ?: container.process;
+	for (WKDLane *pool in _model.pools) {
+		if (process == nil && pool.process != nil && pool.hasBounds && NSPointInRect(point, pool.bounds)) {
+			process = pool.process;
+		}
+	}
 	NSString *elementId = [self freshId:WKDIdPrefix(type)];
-	NSSize size = [WKDEditor sizeOfType:type];
+	NSString *dataObjectId = [type isEqualToString:@"dataObjectReference"] ? [self freshId:@"DataObject"] : nil;
+	NSSize size = [WKDElementType named:type].defaultSize;
 	NSPoint centre = host != nil ? WKDOnEdge(host.bounds, point) : point;
 	[self change:@"Add" with:^{
 		WKDModel *model = self->_model;
-		WKDNode *node = [model makeNodeOfType:type elementId:elementId in:[model nodeWithId:container.elementId]];
+		WKDNode *node = [model makeNodeOfType:type elementId:elementId in:[model nodeWithId:container.elementId]
+		                              process:process];
 		node.eventDefinition = eventDefinition;
+		node.eventMarker = eventDefinition;
 		if (host != nil) {
 			[model setHost:[model nodeWithId:host.elementId] ofNode:node];
 		}
 		node.bounds = NSMakeRect(centre.x - size.width / 2, centre.y - size.height / 2, size.width, size.height);
 		node.hasBounds = YES;
-		[model write];
+		if (dataObjectId != nil) {
+			/* What it refers to: a data object of its own, beside it. */
+			[node setSetting:@"dataObjectRef" to:dataObjectId];
+		}
 	}];
 	return elementId;
 }
 
 #pragma mark Connecting
 
-- (NSString *)refusalToConnect:(WKDNode *)source to:(WKDNode *)target except:(NSString *)flowId
-{
-	WKDNode *sourceScope = source.host != nil ? source.host.parent : source.parent;
-	if (source == nil || target == nil || source.kind == WKDShapeArtifact || target.kind == WKDShapeArtifact) {
-		return @"Sequence flows join flow nodes.";
-	}
-	if (source == target) {
-		return @"A flow cannot go back into the node it leaves.";
-	}
-	if ([source.type isEqualToString:@"endEvent"]) {
-		return @"Nothing flows out of an end event.";
-	}
-	if ([target.type isEqualToString:@"startEvent"] || [target.type isEqualToString:@"boundaryEvent"]) {
-		return @"Nothing flows into a start or boundary event.";
-	}
-	if (sourceScope != target.parent) {
-		return @"A flow stays within its process or subprocess.";
-	}
-	for (WKDFlow *connection in _model.flows) {
-		if (!connection.isAssociation && connection.source == source && connection.target == target
-		    && ![connection.elementId isEqualToString:flowId ?: @""]) {
-			return @"The two are joined already.";
-		}
-	}
-	return nil;
-}
-
 - (NSString *)connect:(NSString *)sourceId to:(NSString *)targetId error:(NSString **)reason
 {
 	WKDNode *source = [_model nodeWithId:sourceId], *target = [_model nodeWithId:targetId];
-	NSString *refusal = [self refusalToConnect:source to:target except:nil];
+	WKDLane *sourcePool = [_model laneWithId:sourceId], *targetPool = [_model laneWithId:targetId];
+	if ((sourcePool.isPool || targetPool.isPool || (source != nil && target != nil && source.process != target.process))
+	    && source.kind != WKDShapeArtifact && target.kind != WKDShapeArtifact) {
+		/* Between pools: a message flow. */
+		WKDModelElement *from = source ?: (WKDModelElement *)sourcePool, *to = target ?: (WKDModelElement *)targetPool;
+		NSString *refusal = [_model refusalOfMessageFlowFrom:from to:to except:nil];
+		if (refusal != nil) {
+			if (reason != NULL) {
+				*reason = refusal;
+			}
+			return nil;
+		}
+		NSString *flowId = [self freshId:@"MessageFlow"];
+		[self change:@"Connect" with:^{
+			WKDModel *model = self->_model;
+			WKDFlow *flow = [model makeMessageFlowFrom:[model nodeWithId:sourceId] pool:[model laneWithId:sourceId]
+			                                        to:[model nodeWithId:targetId] pool:[model laneWithId:targetId]
+			                                 elementId:flowId];
+			flow.waypoints = [self routeFor:flow];
+		}];
+		return flowId;
+	}
+	BOOL fromNote = [source.type isEqualToString:@"textAnnotation"];
+	if (fromNote || [target.type isEqualToString:@"textAnnotation"]) {
+		/* To or from a text annotation: an association, which says what
+		 * it is about. */
+		NSString *refusal = nil;
+		if (source == nil || target == nil) {
+			refusal = @"A text annotation is associated with a shape.";
+		} else if (source == target || (fromNote && [target.type isEqualToString:@"textAnnotation"])) {
+			refusal = @"A text annotation is associated with another shape, not a text annotation.";
+		}
+		if (refusal != nil) {
+			if (reason != NULL) {
+				*reason = refusal;
+			}
+			return nil;
+		}
+		NSString *associationId = [self freshId:@"Association"];
+		[self change:@"Connect" with:^{
+			WKDModel *model = self->_model;
+			WKDFlow *flow = [model makeFlowFrom:[model nodeWithId:sourceId] to:[model nodeWithId:targetId]
+			                          elementId:associationId association:YES];
+			flow.waypoints = [flow routeBetween:flow.source.bounds and:flow.target.bounds];
+		}];
+		return associationId;
+	}
+	if ([source.type hasPrefix:@"data"] || [target.type hasPrefix:@"data"]) {
+		/* To or from a data object or store: a data association. */
+		NSString *refusal = [_model refusalOfDataAssociationFrom:source to:target];
+		if (refusal != nil) {
+			if (reason != NULL) {
+				*reason = refusal;
+			}
+			return nil;
+		}
+		BOOL input = [source.type hasPrefix:@"data"];
+		NSString *associationId = [self freshId:input ? @"DataInputAssociation" : @"DataOutputAssociation"];
+		NSString *propertyId = [self freshId:@"Property"];
+		[self change:@"Connect" with:^{
+			WKDModel *model = self->_model;
+			[model makeDataAssociationFrom:[model nodeWithId:sourceId] to:[model nodeWithId:targetId]
+			                     elementId:associationId propertyId:propertyId];
+		}];
+		return associationId;
+	}
+	NSString *refusal = source != nil ? [source refusalToFlowTo:target except:nil] : @"Sequence flows join flow nodes.";
 	if (refusal != nil) {
 		if (reason != NULL) {
 			*reason = refusal;
@@ -873,24 +886,11 @@ WKDOnEdge(NSRect host, NSPoint point)
 		WKDFlow *flow = [model makeFlowFrom:[model nodeWithId:sourceId] to:[model nodeWithId:targetId] elementId:flowId
 		                        association:NO];
 		flow.waypoints = [self routeFor:flow];
-		[model write];
 	}];
 	return flowId;
 }
 
 #pragma mark Moving
-
-/* The shape, what it contains, and what is attached to any of them. */
-- (void)collect:(WKDNode *)shape into:(NSMutableSet *)ids
-{
-	if ([ids containsObject:shape.elementId]) {
-		return;
-	}
-	[ids addObject:shape.elementId];
-	for (WKDNode *other in [shape.children arrayByAddingObjectsFromArray:shape.attached]) {
-		[self collect:other into:ids];
-	}
-}
 
 - (void)moveElements:(NSArray<NSString *> *)elementIds by:(NSSize)offset
 {
@@ -909,18 +909,22 @@ WKDOnEdge(NSRect host, NSPoint point)
 	/* Each shape's offset goes to what it holds and what is attached to
 	 * it, a container's before its contents'; a boundary event moved
 	 * without its activity slides along the activity's edge. */
-	/* The pool takes what it holds and its lanes with it. */
-	WKDLane *pool = _model.pool;
-	NSValue *poolOffset = pool != nil ? [offsets objectForKey:pool.elementId] : nil;
-	if (poolOffset != nil) {
-		NSMutableDictionary *all = [offsets mutableCopy];
+	/* A pool takes what it holds and its lanes with it. */
+	NSMutableArray<WKDLane *> *poolsMoving = [NSMutableArray array];
+	NSMutableDictionary *all = [offsets mutableCopy];
+	for (WKDLane *pool in _model.pools) {
+		NSValue *poolOffset = [offsets objectForKey:pool.elementId];
+		if (poolOffset == nil || !pool.hasBounds) {
+			continue;
+		}
+		[poolsMoving addObject:pool];
 		for (WKDNode *shape in _model.nodes) {
-			if (shape.parent == nil && shape.host == nil) {
+			if (pool.process != nil && shape.process == pool.process && shape.parent == nil && shape.host == nil) {
 				[all setObject:poolOffset forKey:shape.elementId];
 			}
 		}
-		offsets = all;
 	}
+	offsets = all;
 	NSMutableDictionary<NSString *, NSValue *> *moving = [NSMutableDictionary dictionary];
 	NSMutableDictionary<NSString *, NSValue *> *sliding = [NSMutableDictionary dictionary];
 	for (WKDNode *shape in _model.nodes) {
@@ -933,45 +937,54 @@ WKDOnEdge(NSRect host, NSPoint point)
 			[sliding setObject:offset forKey:shape.elementId];
 			continue;
 		}
-		NSMutableSet *held = [NSMutableSet set];
-		[self collect:shape into:held];
-		for (NSString *heldId in held) {
+		for (NSString *heldId in shape.idsGoingWithIt) {
 			if ([moving objectForKey:heldId] == nil) {
 				[moving setObject:offset forKey:heldId];
 			}
 		}
 	}
-	if ([moving count] == 0 && [sliding count] == 0 && poolOffset == nil) {
+	if ([moving count] == 0 && [sliding count] == 0 && [poolsMoving count] == 0) {
 		return;
 	}
 	[self change:action coalescing:coalescing with:^{
-		if (poolOffset != nil) {
-			NSSize by = [poolOffset sizeValue];
-			NSMutableArray *bands = [NSMutableArray arrayWithArray:self->_model.lanes];
-			[bands addObject:pool];
+		/* How far each shape went, its label with it; a pool too. */
+		NSMutableDictionary<NSString *, NSValue *> *moved = [NSMutableDictionary dictionary];
+		NSMutableArray<WKDFlow *> *touching = [NSMutableArray array];
+		NSMapTable<WKDFlow *, NSArray *> *routes = [NSMapTable strongToStrongObjectsMapTable];
+		NSMapTable<WKDFlow *, NSValue *> *labels = [NSMapTable strongToStrongObjectsMapTable];
+		void (^touch)(WKDFlow *) = ^(WKDFlow *flow) {
+			if ([routes objectForKey:flow] == nil) {
+				[touching addObject:flow];
+				[routes setObject:flow.waypoints ?: @[] forKey:flow];
+				[labels setObject:[NSValue valueWithRect:flow.labelBounds] forKey:flow];
+			}
+		};
+		for (WKDLane *pool in poolsMoving) {
+			NSSize by = [[offsets objectForKey:pool.elementId] sizeValue];
+			NSMutableArray *bands = [NSMutableArray arrayWithObject:pool];
+			if (pool.process != nil) {
+				[bands addObjectsFromArray:[self->_model lanesOfProcess:pool.process]];
+			}
 			for (WKDLane *band in bands) {
 				if (band.hasBounds) {
 					[self setBounds:NSOffsetRect(band.bounds, by.width, by.height) of:band.elementId];
 				}
 			}
+			[moved setObject:[NSValue valueWithSize:by] forKey:pool.elementId];
+			for (WKDFlow *flow in self->_model.flows) {
+				if (flow.sourcePool == pool || flow.targetPool == pool) {
+					touch(flow);
+				}
+			}
 		}
 		/* The routes of the flows that touch what moves, as they were. */
-		NSMutableArray<WKDFlow *> *touching = [NSMutableArray array];
-		NSMapTable<WKDFlow *, NSArray *> *routes = [NSMapTable strongToStrongObjectsMapTable];
-		NSMapTable<WKDFlow *, NSValue *> *labels = [NSMapTable strongToStrongObjectsMapTable];
 		NSMutableArray *ends = [NSMutableArray arrayWithArray:[moving allKeys]];
 		[ends addObjectsFromArray:[sliding allKeys]];
 		for (NSString *endId in ends) {
 			for (WKDFlow *flow in [self->_model flowsOf:[self->_model nodeWithId:endId]]) {
-				if ([routes objectForKey:flow] == nil) {
-					[touching addObject:flow];
-					[routes setObject:flow.waypoints ?: @[] forKey:flow];
-					[labels setObject:[NSValue valueWithRect:flow.labelBounds] forKey:flow];
-				}
+				touch(flow);
 			}
 		}
-		/* How far each shape went, its label with it. */
-		NSMutableDictionary<NSString *, NSValue *> *moved = [NSMutableDictionary dictionary];
 		void (^place)(WKDNode *, NSRect) = ^(WKDNode *shape, NSRect bounds) {
 			NSSize by = NSMakeSize(NSMinX(bounds) - NSMinX(shape.bounds), NSMinY(bounds) - NSMinY(shape.bounds));
 			if (!NSIsEmptyRect(shape.labelBounds)) {
@@ -995,8 +1008,8 @@ WKDOnEdge(NSRect host, NSPoint point)
 			                        NSWidth(bounds), NSHeight(bounds)));
 		}
 		for (WKDFlow *flow in touching) {
-			NSValue *fromMove = [moved objectForKey:flow.source.elementId];
-			NSValue *toMove = [moved objectForKey:flow.target.elementId];
+			NSValue *fromMove = [moved objectForKey:flow.sourceId ?: @""];
+			NSValue *toMove = [moved objectForKey:flow.targetId ?: @""];
 			if (fromMove == nil && toMove == nil) {
 				continue;
 			}
@@ -1013,6 +1026,9 @@ WKDOnEdge(NSRect host, NSPoint point)
 					[shifted addObject:WKDPoint(point.x + from.width, point.y + from.height)];
 				}
 				points = shifted;
+			} else if (flow.isMessageFlow) {
+				/* Between pools: straight across the gap again. */
+				points = [self routeFor:flow];
 			} else {
 				/* One end went: its bends stay where they were, unless the
 				 * route cannot keep them. */
@@ -1060,70 +1076,78 @@ WKDOnEdge(NSRect host, NSPoint point)
 
 #pragma mark Properties
 
-- (NSXMLElement *)elementWithId:(NSString *)elementId
+- (WKDModelElement *)settingsHolder:(NSString *)elementId
 {
-	return [_model.journal elementWithId:elementId];
+	return [_model processWithId:elementId] ?: [self modelElement:elementId]
+		?: [_model definitionWithId:elementId] ?: (WKDModelElement *)[_model dataAssociationWithId:elementId];
 }
 
-- (BOOL)edit:(NSString *)elementId
-      action:(NSString *)action
-        with:(void (^)(NSXMLElement *element, NSXMLDocument *document))edit
+- (BOOL)setSetting:(NSString *)key to:(id)value of:(NSString *)elementId action:(NSString *)action
 {
-	if ([self elementWithId:elementId] == nil) {
+	WKDModelElement *element = [self settingsHolder:elementId];
+	if (element == nil) {
 		return NO;
 	}
 	[self change:action with:^{
-		NSXMLElement *element = [self elementWithId:elementId];
-		NSXMLElement *root = [self->_document rootElement];
-		WKDJournal *journal = self->_model.journal;
-		[journal willEditXML:element];
-		if (root != element) {
-			[journal willEditXML:root];
-		}
-		edit(element, self->_document);
-		[journal didEditXML:element];
-		if (root != element) {
-			[journal didEditXML:root];
-		}
-		/* Its values, where the model holds it: nothing else is its to edit. */
-		WKDModelElement *modelled = [self->_model nodeWithId:elementId] ?: [self->_model flowWithId:elementId]
-			?: (WKDModelElement *)[self->_model laneWithId:elementId];
-		if (modelled.element == element) {
-			[self->_model readValuesAgain:modelled];
-		}
+		[element setSetting:key to:value];
 	}];
 	return YES;
 }
 
-- (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value
+- (NSXMLElement *)elementWithId:(NSString *)elementId
 {
-	NSXMLElement *root = [_document rootElement];
-	for (NSXMLElement *definition in WKDChildren(root, WKDBpmnNamespace, local)) {
-		if ([WKDAttribute(definition, key) isEqualToString:value]) {
-			return WKDAttribute(definition, @"id");
+	return WKDElementWithId(self.document, elementId);
+}
+
+- (void)setEmbeddedForm:(NSString *)name of:(NSString *)elementId
+{
+	[self setSetting:@"formKey" to:[@"embedded:deployment:" stringByAppendingString:name] of:elementId action:@"Form key"];
+}
+
+- (void)setDecisionKey:(NSString *)key of:(NSString *)elementId
+{
+	[self setSetting:@"decisionRef" to:key of:elementId action:@"Decision"];
+}
+
+- (BOOL)setFlow:(NSString *)flowId isDefault:(BOOL)isDefault
+{
+	WKDFlow *flow = [_model flowWithId:flowId];
+	WKDNode *source = flow.source;
+	if (flow == nil || source == nil) {
+		return NO;
+	}
+	if ((source.defaultFlow == flow) == isDefault) {
+		return YES;
+	}
+	[self change:@"Default Flow" with:^{
+		[source willChange];
+		source.defaultFlow = isDefault ? flow : nil;
+	}];
+	return YES;
+}
+
+- (BOOL)setReference:(NSString *)key to:(NSString *)value of:(NSString *)elementId
+                kind:(NSString *)local by:(NSString *)by action:(NSString *)action
+{
+	WKDModelElement *element = [self settingsHolder:elementId];
+	if (element == nil) {
+		return NO;
+	}
+	NSString *trimmed = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	[self change:action with:^{
+		NSString *definitionId = nil;
+		if ([trimmed length] > 0) {
+			definitionId = [self.model definitionOf:local key:by value:trimmed];
+			if (definitionId == nil) {
+				NSString *prefix = [[[local substringToIndex:1] uppercaseString] stringByAppendingString:[local substringFromIndex:1]];
+				definitionId = [self freshId:prefix];
+				[self.model addDefinitionOf:local elementId:definitionId name:trimmed
+				                       code:[by isEqualToString:@"name"] ? nil : trimmed];
+			}
 		}
-	}
-	NSString *prefix = [[local substringToIndex:1] uppercaseString];
-	prefix = [prefix stringByAppendingString:[local substringFromIndex:1]];
-	NSXMLElement *definition = WKDNewElement(_document, WKDBpmnNamespace, local);
-	NSString *definitionId = [self freshId:prefix];
-	WKDLogAttribute(self.model.journal, definition, @"id", definitionId);
-	WKDLogAttribute(self.model.journal, definition, @"name", value);
-	if (![key isEqualToString:@"name"]) {
-		WKDLogAttribute(self.model.journal, definition, key, value);
-	}
-	/* Before the processes, as modellers put them. */
-	NSUInteger index = 0;
-	NSArray *children = [root children];
-	for (NSUInteger i = 0; i < [children count]; i++) {
-		if (WKDIs([children objectAtIndex:i], WKDBpmnNamespace, @"process")) {
-			index = i;
-			break;
-		}
-		index = i + 1;
-	}
-	WKDLogInsert(self.model.journal, root, definition, index);
-	return definitionId;
+		[element setSetting:key to:definitionId];
+	}];
+	return YES;
 }
 
 
@@ -1135,10 +1159,10 @@ WKDOnEdge(NSRect host, NSPoint point)
 	if (!WKDIsName(newId)) {
 		return @"An id is a letter or _, then letters, digits, -, _ and dots.";
 	}
-	if ([self elementWithId:newId] != nil) {
+	if ([_model takesId:newId]) {
 		return [NSString stringWithFormat:@"%@ is the id of another element.", newId];
 	}
-	return [self elementWithId:elementId] == nil ? @"There is no such element." : nil;
+	return [self settingsHolder:elementId] == nil ? @"There is no such element." : nil;
 }
 
 - (BOOL)renameElement:(NSString *)elementId to:(NSString *)newId error:(NSString **)reason
@@ -1156,36 +1180,7 @@ WKDOnEdge(NSRect host, NSPoint point)
 	[[NSNotificationCenter defaultCenter] postNotificationName:WKDEditorWillRenameNotification object:self
 	                                                  userInfo:@{ @"from": elementId, @"to": newId }];
 	[self change:@"Rename" with:^{
-		WKDModelElement *renamed = [self->_model nodeWithId:elementId] ?: [self->_model flowWithId:elementId]
-			?: (WKDModelElement *)[self->_model laneWithId:elementId];
-		if (renamed != nil) {
-			[self->_model renameElement:renamed to:newId];
-		}
-		NSArray *references = @[ @"sourceRef", @"targetRef", @"attachedToRef", @"default", @"bpmnElement",
-		                         @"processRef", @"activityRef" ];
-		NSMutableArray *pending = [NSMutableArray arrayWithObject:[self->_document rootElement]];
-		while ([pending count] > 0) {
-			NSXMLElement *element = [pending lastObject];
-			[pending removeLastObject];
-			if ([WKDAttribute(element, @"id") isEqualToString:elementId]) {
-				WKDLogAttribute(self.model.journal, element, @"id", newId);
-			}
-			for (NSString *reference in references) {
-				if ([WKDAttribute(element, reference) isEqualToString:elementId]) {
-					WKDLogAttribute(self.model.journal, element, reference, newId);
-				}
-			}
-			if ((WKDIs(element, WKDBpmnNamespace, @"incoming") || WKDIs(element, WKDBpmnNamespace, @"outgoing")
-			     || WKDIs(element, WKDBpmnNamespace, @"flowNodeRef"))
-			    && [[element stringValue] isEqualToString:elementId]) {
-				WKDLogText(self.model.journal, element, newId);
-			}
-			for (NSXMLNode *child in [element children]) {
-				if ([child kind] == NSXMLElementKind) {
-					[pending addObject:child];
-				}
-			}
-		}
+		[self->_model renameElement:[self settingsHolder:elementId] to:newId];
 	}];
 	return YES;
 }
@@ -1194,17 +1189,26 @@ WKDOnEdge(NSRect host, NSPoint point)
 
 - (void)deleteElements:(NSArray<NSString *> *)elementIds
 {
-	NSMutableSet *nodes = [NSMutableSet set], *flows = [NSMutableSet set];
+	NSMutableSet *nodes = [NSMutableSet set], *flows = [NSMutableSet set], *data = [NSMutableSet set];
 	NSMutableArray *bands = [NSMutableArray array];
 	for (NSString *elementId in elementIds) {
 		WKDNode *shape = [_model nodeWithId:elementId];
 		WKDLane *band = [_model laneWithId:elementId];
 		if (shape != nil) {
-			[self collect:shape into:nodes];
+			[nodes unionSet:shape.idsGoingWithIt];
 		} else if ([_model flowWithId:elementId] != nil) {
 			[flows addObject:elementId];
-		} else if (band != nil && (!band.isPool || band == _model.pool)) {
+		} else if (band != nil) {
 			[bands addObject:elementId];
+		} else if ([_model dataAssociationWithId:elementId] != nil) {
+			[data addObject:elementId];
+		}
+	}
+	/* What reads or writes a node that goes, goes with it. */
+	for (WKDDataAssociation *association in _model.dataAssociations) {
+		if (association.elementId != nil && ([nodes containsObject:association.source.elementId]
+		                                     || [nodes containsObject:association.target.elementId])) {
+			[data addObject:association.elementId];
 		}
 	}
 	for (WKDFlow *connection in _model.flows) {
@@ -1212,10 +1216,13 @@ WKDOnEdge(NSRect host, NSPoint point)
 			[flows addObject:connection.elementId];
 		}
 	}
-	if ([nodes count] == 0 && [flows count] == 0 && [bands count] == 0) {
+	if ([nodes count] == 0 && [flows count] == 0 && [bands count] == 0 && [data count] == 0) {
 		return;
 	}
 	[self change:@"Delete" with:^{
+		for (NSString *associationId in data) {
+			[self->_model removeDataAssociation:[self->_model dataAssociationWithId:associationId]];
+		}
 		if ([bands count] > 0) {
 			[self removeBands:bands];
 		}
@@ -1226,8 +1233,62 @@ WKDOnEdge(NSRect host, NSPoint point)
 		for (NSString *nodeId in nodes) {
 			[model removeNode:[model nodeWithId:nodeId]];
 		}
-		[model write];
 	}];
+}
+
+@end
+
+@implementation WKDFlow (WKDRouting)
+
+- (NSArray<NSValue *> *)routeBetween:(NSRect)source and:(NSRect)target
+{
+	if (self.isMessageFlow) {
+		return [self messageRouteBetween:source and:target];
+	}
+	if (self.isAssociation && ([self.source.type isEqualToString:@"textAnnotation"]
+	                           || [self.target.type isEqualToString:@"textAnnotation"])) {
+		/* A text annotation's: straight between the two. */
+		return @[ [NSValue valueWithPoint:WKDEdgeTowards(source, NSMakePoint(NSMidX(target), NSMidY(target)))],
+		          [NSValue valueWithPoint:WKDEdgeTowards(target, NSMakePoint(NSMidX(source), NSMidY(source)))] ];
+	}
+	return [WKDEditor routeFrom:source to:target fromBoundary:self.source.host != nil
+	                fromGateway:self.source.kind == WKDShapeGateway
+	                 toActivity:self.target.kind == WKDShapeActivity
+	                   intoSide:self.target.isSplit];
+}
+
+/* Up or down across the gap between the pools: a pool end meets the
+ * other end square on, two nodes turn half way across the gap. */
+- (NSArray<NSValue *> *)messageRouteBetween:(NSRect)s and:(NSRect)t
+{
+	BOOL fromPool = self.source == nil, toPool = self.target == nil;
+	double sx = NSMidX(s), tx = NSMidX(t);
+	if (fromPool && toPool) {
+		sx = tx = (MAX(NSMinX(s), NSMinX(t)) + MIN(NSMaxX(s), NSMaxX(t))) / 2;
+	} else if (fromPool) {
+		sx = MIN(MAX(tx, NSMinX(s) + 10), NSMaxX(s) - 10);
+	} else if (toPool) {
+		tx = MIN(MAX(sx, NSMinX(t) + 10), NSMaxX(t) - 10);
+	}
+	BOOL down = NSMidY(t) >= NSMidY(s);
+	NSPoint start = NSMakePoint(sx, down ? NSMaxY(s) : NSMinY(s));
+	NSPoint end = NSMakePoint(tx, down ? NSMinY(t) : NSMaxY(t));
+	if (fabs(start.x - end.x) < 1) {
+		return @[ [NSValue valueWithPoint:start], WKDPoint(start.x, end.y) ];
+	}
+	/* The turn in the gap between the two ends' pools, where they have them. */
+	WKDModel *model = self.model;
+	NSRect sp = fromPool ? s : [model poolOfProcess:self.source.process].bounds;
+	NSRect tp = toPool ? t : [model poolOfProcess:self.target.process].bounds;
+	double middle = (start.y + end.y) / 2;
+	if (!NSIsEmptyRect(sp) && !NSIsEmptyRect(tp)) {
+		double gapTop = down ? NSMaxY(sp) : NSMaxY(tp), gapBottom = down ? NSMinY(tp) : NSMinY(sp);
+		if (gapBottom > gapTop) {
+			middle = (gapTop + gapBottom) / 2;
+		}
+	}
+	return @[ [NSValue valueWithPoint:start], WKDPoint(start.x, middle), WKDPoint(end.x, middle),
+		[NSValue valueWithPoint:end] ];
 }
 
 @end

@@ -59,6 +59,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFLaunchMySQLTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingMySQLTests : WFMySQLTestCase
 @end
 
@@ -136,6 +143,41 @@
 #include "WFCompensationTests.inc"
 @end
 
+@interface WFAdHocMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFAdHocMySQLTests
+#include "WFAdHocTests.inc"
+@end
+
+@interface WFTenantMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFTenantMySQLTests
+#include "WFTenantTests.inc"
+@end
+
+@interface WFCaseMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFCaseMySQLTests
+#include "WFCaseTests.inc"
+@end
+
+@interface WFTransactionMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFTransactionMySQLTests
+#include "WFTransactionTests.inc"
+@end
+
+@interface WFMigrationMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFMigrationMySQLTests
+#include "WFMigrationTests.inc"
+@end
+
 @interface WFOperationsMySQLTests : WFMySQLTestCase
 @end
 
@@ -178,6 +220,13 @@
 #include "WFConditionalEventTests.inc"
 @end
 
+@interface WFCollaborationMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFCollaborationMySQLTests
+#include "WFCollaborationTests.inc"
+@end
+
 @interface WFDecisionMySQLTests : WFMySQLTestCase
 @end
 
@@ -192,11 +241,11 @@
 #include "WFModificationTests.inc"
 @end
 
-@interface WFMigrationMySQLTests : WFMySQLTestCase
+@interface WFStoreMigrationMySQLTests : WFMySQLTestCase
 @end
 
-@implementation WFMigrationMySQLTests
-#include "WFMigrationTests.inc"
+@implementation WFStoreMigrationMySQLTests
+#include "WFStoreMigrationTests.inc"
 @end
 
 @interface WFDelegationMySQLTests : WFMySQLTestCase

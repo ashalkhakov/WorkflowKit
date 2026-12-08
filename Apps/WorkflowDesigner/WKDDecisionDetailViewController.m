@@ -148,14 +148,8 @@
 	if (decision == nil || other == nil) {
 		return;
 	}
-	NSMutableArray *required = [decision.required mutableCopy];
-	if ([required containsObject:other]) {
-		[required removeObject:other];
-	} else {
-		[required addObject:other];
-	}
 	NSString *reason = nil;
-	if (![[self editor] setRequired:required of:decision.decisionId error:&reason]) {
+	if (![[self editor] toggleRequirement:other of:decision.decisionId error:&reason]) {
 		[self refuse:reason];
 		[self showRequirements:decision];
 	}

@@ -26,6 +26,9 @@ extern NSString * const WKDDmnEditorWillRenameNotification;
 
 /* A new DMN 1.3 file with one decision table: an input and an output. */
 + (NSXMLDocument *)newDecisionsDocument;
+/* One whose table is the decision, by key and name: for a business rule
+ * task naming one no file defines yet. */
++ (NSXMLDocument *)newDecisionsDocumentWithDecision:(NSString *)key named:(NSString *)name;
 
 - (instancetype)initWithDocument:(NSXMLDocument *)document undoManager:(NSUndoManager *)undoManager;
 
@@ -51,12 +54,14 @@ extern NSString * const WKDDmnEditorWillRenameNotification;
  * taken or not an XML name. */
 - (BOOL)renameDecision:(NSString *)decisionId to:(NSString *)newId error:(NSString **)reason;
 - (void)setName:(NSString *)name of:(NSString *)decisionId;
-/* UNIQUE, FIRST, ANY, RULE ORDER, COLLECT, and for COLLECT an aggregation
- * or nil. */
+/* UNIQUE, FIRST, ANY, RULE ORDER, COLLECT, PRIORITY or OUTPUT ORDER, and
+ * for COLLECT an aggregation or nil. */
 - (void)setHitPolicy:(NSString *)hitPolicy aggregation:(NSString *)aggregation of:(NSString *)decisionId;
 /* The decisions it requires, which are evaluated first. NO, with why, for
  * one the file does not define, or one that requires it in turn. */
 - (BOOL)setRequired:(NSArray<NSString *> *)required of:(NSString *)decisionId error:(NSString **)reason;
+/* The other decision required, or no longer required. */
+- (BOOL)toggleRequirement:(NSString *)requiredId of:(NSString *)decisionId error:(NSString **)reason;
 
 #pragma mark Tables
 
@@ -67,8 +72,8 @@ extern NSString * const WKDDmnEditorWillRenameNotification;
 - (void)deleteColumn:(NSUInteger)column of:(NSString *)decisionId;
 /* The column to the index among the columns, among its own kind. */
 - (void)moveColumn:(NSUInteger)column to:(NSUInteger)index of:(NSString *)decisionId;
-/* A column's label, expression, typeRef, inputVariable or name; nil or
- * empty for none. */
+/* A column's label, expression, typeRef, inputVariable, or an output's
+ * name or outputValues; nil or empty for none. */
 - (void)setColumn:(NSUInteger)column property:(NSString *)property to:(NSString *)value of:(NSString *)decisionId;
 
 /* A rule of empty entries -- any input, no output -- at the index. */

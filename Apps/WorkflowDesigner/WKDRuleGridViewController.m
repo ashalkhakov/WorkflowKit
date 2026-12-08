@@ -24,17 +24,6 @@ static const double WKDAnnotationWidth = 200;
 
 @end
 
-/* The letter DMN heads a table with for its hit policy. */
-static NSString *
-WKDHitPolicyLetter(WKDDmnDecision *decision)
-{
-	NSDictionary *letters = @{ @"UNIQUE": @"U", @"FIRST": @"F", @"ANY": @"A", @"RULE ORDER": @"R",
-	                           @"COLLECT": @"C", @"PRIORITY": @"P", @"OUTPUT ORDER": @"O" };
-	NSDictionary *aggregations = @{ @"SUM": @"+", @"MIN": @"<", @"MAX": @">", @"COUNT": @"#" };
-	NSString *letter = [letters objectForKey:decision.hitPolicy] ?: @"?";
-	return [letter stringByAppendingString:[aggregations objectForKey:decision.aggregation ?: @""] ?: @""];
-}
-
 @implementation WKDRuleGridViewController
 {
 	/* What the grid's columns were made for: rebuilt when it changes. */
@@ -163,7 +152,7 @@ WKDHitPolicyLetter(WKDDmnDecision *decision)
 		_gridColumns = shape;
 	}
 	NSArray *columns = [self.grid tableColumns];
-	[[[columns firstObject] headerCell] setStringValue:WKDHitPolicyLetter(decision)];
+	[[[columns firstObject] headerCell] setStringValue:decision.hitPolicyLetter];
 	for (NSUInteger i = 0; i < [decision.columns count]; i++) {
 		[[[columns objectAtIndex:i + 1] headerCell] setStringValue:[self titleOf:[decision.columns objectAtIndex:i]]];
 	}
@@ -185,11 +174,6 @@ WKDHitPolicyLetter(WKDDmnDecision *decision)
 	NSUInteger index = [[self.grid tableColumns] indexOfObjectIdenticalTo:tableColumn];
 	NSUInteger count = [[self decision].columns count];
 	return index != NSNotFound && index >= 1 && index <= count ? index - 1 : NSNotFound;
-}
-
-- (WFExpressionPlace)placeOfColumn:(NSUInteger)column
-{
-	return column < [[self decision].inputs count] ? WFExpressionPlaceUnaryTests : WFExpressionPlaceExpression;
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView
@@ -221,7 +205,7 @@ WKDHitPolicyLetter(WKDDmnDecision *decision)
 	if (edited || [text length] == 0) {
 		return text;
 	}
-	return WKDColouredExpression(text, [self placeOfColumn:column], [NSFont systemFontOfSize:11]);
+	return WKDColouredExpression(text, [[self decision] placeOfEntryAt:column], [NSFont systemFontOfSize:11]);
 }
 
 - (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn
@@ -286,7 +270,7 @@ WKDHitPolicyLetter(WKDDmnDecision *decision)
 		return nil;
 	}
 	NSString *text = [[decision.rules objectAtIndex:(NSUInteger)row].entries objectAtIndex:column];
-	return [[WFFeelExpression problemInText:text place:[self placeOfColumn:column]] localizedDescription];
+	return [decision problemWithEntry:text at:column];
 }
 
 /* An entry being typed: what the engine says of it. */
@@ -299,9 +283,9 @@ WKDHitPolicyLetter(WKDDmnDecision *decision)
 	if (column == NSNotFound || ![text isKindOfClass:[NSText class]] || self.explained == nil) {
 		return;
 	}
-	NSError *problem = [WFFeelExpression problemInText:[text string] place:[self placeOfColumn:column]];
+	NSString *problem = [[self decision] problemWithEntry:[text string] at:column];
 	self.explained(problem != nil ? [NSString stringWithFormat:@"%@: %@",
-		[[self decision].columns objectAtIndex:column].title, [problem localizedDescription]] : nil);
+		[[self decision].columns objectAtIndex:column].title, problem] : nil);
 }
 
 #pragma mark Rules

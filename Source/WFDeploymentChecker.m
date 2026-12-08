@@ -2,8 +2,13 @@
 #import "WFDeploymentChecker.h"
 #import "WFDeployment+Internal.h"
 #import "WFDecision.h"
+#import "WFCase.h"
+#import "WFCase+Repository.h"
 #import "WFFlowElements.h"
 #import "WFTimers.h"
+#import "WFStructureAdvisor.h"
+#import "WFSoundnessChecker.h"
+#import "WFExtensionAdvisor.h"
 
 BOOL
 WFIsBpmnResource(NSString *name)
@@ -15,6 +20,12 @@ BOOL
 WFIsDmnResource(NSString *name)
 {
 	return [name hasSuffix:@".dmn"] || [name hasSuffix:@".dmn11.xml"];
+}
+
+BOOL
+WFIsCmmnResource(NSString *name)
+{
+	return [name hasSuffix:@".cmmn"] || [name hasSuffix:@".cmmn11.xml"];
 }
 
 NSDictionary<NSString *, WFFormDefinition *> *
@@ -59,15 +70,39 @@ WFDeploymentRefusals(WFProcessDefinition *definition, NSDictionary<NSString *, N
 				activityId, resource, bytes == nil ? @"not in" : @"not an XML document in"])];
 		}
 	}
-	WFEvent *start = [definition startEvent];
-	if (start.trigger == WFEventTriggerTimer) {
-		/* Evaluated at deployment, where there are no variables. */
-		NSDate *due = nil;
-		NSString *repeat = nil;
-		NSError *timerError = nil;
-		if (!WFTimerSchedule(start.timer, @{}, [NSDate date], &due, &repeat, &timerError)) {
-			[refusals addObject:WFDeploymentError(start.elementId, [NSString stringWithFormat:@"%@: %@", start.elementId,
-				[timerError localizedDescription]])];
+	/* Each timer start event's timer, or each of a multiple one's. */
+	for (WFEvent *start in [definition startEvents]) {
+		for (WFEvent *part in start.trigger == WFEventTriggerMultiple ? start.parts : @[ start ]) {
+			if (part.trigger != WFEventTriggerTimer) {
+				continue;
+			}
+			/* Evaluated at deployment, where there are no variables. */
+			NSDate *due = nil;
+			NSString *repeat = nil;
+			NSError *timerError = nil;
+			if (!WFTimerSchedule(part.timer, @{}, [NSDate date], &due, &repeat, &timerError)) {
+				[refusals addObject:WFDeploymentError(start.elementId, [NSString stringWithFormat:@"%@: %@", start.elementId,
+					[timerError localizedDescription]])];
+			}
+		}
+	}
+	return refusals;
+}
+
+NSArray<NSError *> *
+WFCaseDeploymentRefusals(WFCaseDefinition *definition, NSDictionary<NSString *, NSData *> *resources)
+{
+	NSMutableArray *refusals = [NSMutableArray array];
+	for (WFCasePlanItem *item in [definition wf_planItems]) {
+		NSString *resource = item.work.form.deploymentResourceName;
+		if (resource == nil) {
+			continue;
+		}
+		NSData *bytes = [resources objectForKey:resource];
+		if ((bytes != nil ? [[NSXMLDocument alloc] initWithData:bytes options:0 error:NULL] : nil) == nil) {
+			[refusals addObject:WFDeploymentError(item.planItemId, [NSString stringWithFormat:
+				@"%@: form %@ is %@ the deployment", item.planItemId, resource,
+				bytes == nil ? @"not in" : @"not an XML document in"])];
 		}
 	}
 	return refusals;
@@ -106,6 +141,31 @@ WFErrorNamingElement(NSError *error)
 @property (nonatomic, readwrite, copy) NSString *message;
 @property (nonatomic, readwrite) NSUInteger line;
 @property (nonatomic, readwrite) NSUInteger column;
+@property (nonatomic, readwrite) BOOL isAdvice;
+@property (nonatomic, readwrite, copy) NSArray<WFTraceStep *> *trace;
+@end
+
+@interface WFTraceStep ()
+@property (nonatomic, readwrite, copy) NSString *elementId;
+@property (nonatomic, readwrite, copy) NSArray<NSString *> *tokens;
+@end
+
+@implementation WFTraceStep
+
++ (instancetype)stepWithElementId:(NSString *)elementId tokens:(NSArray<NSString *> *)tokens
+{
+	WFTraceStep *step = [[self alloc] init];
+	step.elementId = elementId;
+	step.tokens = tokens ?: @[];
+	return step;
+}
+
+- (NSString *)description
+{
+	return [NSString stringWithFormat:@"%@ -> [%@]", self.elementId ?: @"begin",
+		[self.tokens componentsJoinedByString:@", "]];
+}
+
 @end
 
 @implementation WFProblem
@@ -123,7 +183,7 @@ WFErrorNamingElement(NSError *error)
 	if (self.line > 0) {
 		[text appendFormat:@":%lu:%lu", (unsigned long)self.line, (unsigned long)self.column];
 	}
-	[text appendFormat:@": error: %@", self.message];
+	[text appendFormat:@": %@: %@", self.isAdvice ? @"warning" : @"error", self.message];
 	return text;
 }
 
@@ -180,24 +240,48 @@ WFByPlace(id a, id b, void *context)
 
 @implementation WFDeploymentChecker
 
-+ (void)add:(NSError *)error resource:(NSString *)name text:(NSString *)text to:(NSMutableArray *)problems
++ (WFProblem *)add:(NSError *)error resource:(NSString *)name text:(NSString *)text to:(NSMutableArray *)problems
 {
 	error = WFErrorNamingElement(error);
 	WFProblem *problem = [[WFProblem alloc] init];
 	problem.resourceName = name;
 	problem.elementId = [[error userInfo] objectForKey:WFErrorElementIdKey];
 	problem.message = [error localizedDescription] ?: @"cannot be deployed";
+	problem.trace = [[error userInfo] objectForKey:WFSoundnessTraceKey];
 	NSUInteger line = 0, column = 0;
 	WFLocate(text, problem.elementId, &line, &column);
 	problem.line = line;
 	problem.column = column;
 	[problems addObject:problem];
+	return problem;
 }
 
 + (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources
 {
+	return [self problemsInResources:resources advice:NO];
+}
+
++ (NSArray<WFTraceStep *> *)traceToTokens:(NSDictionary<NSString *, NSNumber *> *)tokens
+                               inResource:(NSData *)bpmn
+                                    error:(NSError **)error
+{
+	NSMutableArray *problems = [NSMutableArray array];
+	NSArray *definitions = [WFBpmnReader definitionsFromData:bpmn problems:problems];
+	if ([problems count] > 0) {
+		if (error != NULL) {
+			*error = [problems firstObject];
+		}
+		return nil;
+	}
+	return [WFSoundnessChecker traceToTokens:tokens inProcesses:definitions error:error];
+}
+
++ (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources advice:(BOOL)advice
+{
+	NSMutableArray *advised = [NSMutableArray array];
 	NSMutableArray *problems = [NSMutableArray array];
 	NSMutableSet *processKeys = [NSMutableSet set], *decisionKeys = [NSMutableSet set];
+	NSMutableSet *caseKeys = [NSMutableSet set];
 	for (NSString *name in [[resources allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
 		NSData *data = [resources objectForKey:name];
 		if (WFIsBpmnResource(name)) {
@@ -222,6 +306,21 @@ WFByPlace(id a, id b, void *context)
 			}
 			[located sortUsingFunction:WFByPlace context:NULL];
 			[problems addObjectsFromArray:located];
+			/* Advice on what would be taken as it is. */
+			if (advice && [located count] == 0) {
+				NSMutableArray *notes = [NSMutableArray array];
+				NSMutableArray *said = [NSMutableArray array];
+				for (WFProcessDefinition *definition in definitions) {
+					[said addObjectsFromArray:[WFStructureAdvisor adviceOn:definition]];
+				}
+				[said addObjectsFromArray:[WFSoundnessChecker findingsOnProcesses:definitions]];
+				[said addObjectsFromArray:[WFExtensionAdvisor adviceOnData:data]];
+				for (NSError *note in said) {
+					[self add:note resource:name text:text to:notes].isAdvice = YES;
+				}
+				[notes sortUsingFunction:WFByPlace context:NULL];
+				[advised addObjectsFromArray:notes];
+			}
 		} else if (WFIsDmnResource(name)) {
 			NSError *error = nil;
 			NSArray *decisions = [WFDmnReader decisionsFromData:data error:&error];
@@ -237,8 +336,27 @@ WFByPlace(id a, id b, void *context)
 				}
 				[decisionKeys addObject:decision.key];
 			}
+		} else if (WFIsCmmnResource(name)) {
+			NSError *error = nil;
+			NSArray *cases = [WFCmmnReader casesFromData:data error:&error];
+			if (cases == nil) {
+				[self add:error resource:name text:WFTextOf(data) to:problems];
+				continue;
+			}
+			for (WFCaseDefinition *definition in cases) {
+				for (NSError *refusal in WFCaseDeploymentRefusals(definition, resources)) {
+					[self add:refusal resource:name text:WFTextOf(data) to:problems];
+				}
+				if ([caseKeys containsObject:definition.key]) {
+					[self add:WFDeploymentError(definition.key, [NSString stringWithFormat:
+						@"case %@ is defined twice in one deployment", definition.key])
+					 resource:name text:WFTextOf(data) to:problems];
+				}
+				[caseKeys addObject:definition.key];
+			}
 		}
 	}
+	[problems addObjectsFromArray:advised];
 	return problems;
 }
 

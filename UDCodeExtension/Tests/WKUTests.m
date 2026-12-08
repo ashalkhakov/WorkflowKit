@@ -15,6 +15,8 @@
 #import <UDPieceTable/UDTextModel.h>
 #import "WKUExtension.h"
 #import "WKUProcessEditorViewController.h"
+#import "WKDReplayViewController.h"
+#import "WKDReplay.h"
 #import "WKUDecisionEditorViewController.h"
 #import "WKUTextEdits.h"
 #import "WKDProcessEditor.h"
@@ -26,6 +28,11 @@
 #import "WKDDecisionListViewController.h"
 #import "WKDRuleGridViewController.h"
 #import "WKDFixtures.h"
+#if __has_include(<WorkflowKit/WorkflowKit.h>)
+#import <WorkflowKit/WorkflowKit.h>
+#else
+#import "WorkflowKit.h"
+#endif
 
 /* The window's side of what a tab asks of it: what it was asked to show,
  * and a DMN file's tab made for a URL shown, as UDCode's would be. */
@@ -93,9 +100,16 @@
 	_edits++;
 }
 
-- (void)spin:(NSTimeInterval)seconds
+/* The run loop run until what a test waits for has happened -- a tab's
+ * write or read, done on a later turn -- or five seconds have gone: a
+ * fixed time is used up on a busy machine by timers before it. */
+- (void)spinUntil:(BOOL (^)(void))condition
 {
-	[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while (!condition() && [deadline timeIntervalSinceNow] > 0) {
+		[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+		                         beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+	}
 }
 
 - (UDCodeDocument *)documentOfText:(NSString *)text at:(NSURL *)url
@@ -246,16 +260,20 @@
 	tab.processEditor.selection.selectedIds = @[ @"review" ];
 	XCTAssertEqualObjects([_workbench.inspectorsShown lastObject], tab.inspectorController, @"its inspector in front");
 	[tab.processEditor.editor setName:@"Check" of:@"review"];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return self->_edits > 0; }];
 	XCTAssertTrue([[_document.textModel getValue] containsString:@"name=\"Check\""]);
 	XCTAssertEqual(_edits, (NSUInteger)1, @"one change, one edit of the text");
 	[tab undo:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL {
+		return [[tab.processEditor.editor.model nodeWithId:@"review"].name isEqualToString:@"Review"];
+	}];
 	XCTAssertFalse([[_document.textModel getValue] containsString:@"name=\"Check\""]);
 	XCTAssertEqualObjects([tab.processEditor.editor.model nodeWithId:@"review"].name, @"Review", @"read again after the undo");
 	XCTAssertEqualObjects(tab.processEditor.selection.selectedIds, @[ @"review" ], @"still selected");
 	[tab redo:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL {
+		return [[tab.processEditor.editor.model nodeWithId:@"review"].name isEqualToString:@"Check"];
+	}];
 	XCTAssertEqualObjects([tab.processEditor.editor.model nodeWithId:@"review"].name, @"Check");
 }
 
@@ -265,17 +283,19 @@
 	NSString *text = [_document.textModel getValue];
 	WKUWriteText(_document.textModel, [text stringByReplacingOccurrencesOfString:@"name=\"Review\""
 	                                                                  withString:@"name=\"Typed\""]);
-	[self spin:0.5];
+	[self spinUntil:^BOOL {
+		return [[tab.processEditor.editor.model nodeWithId:@"review"].name isEqualToString:@"Typed"];
+	}];
 	XCTAssertEqualObjects([tab.processEditor.editor.model nodeWithId:@"review"].name, @"Typed");
 	WKUWriteText(_document.textModel, @"<bpmn:definitions");
-	[self spin:0.5];
+	[self spinUntil:^BOOL { return tab.problem != nil; }];
 	XCTAssertTrue([tab.problem hasPrefix:@"This is not a BPMN process"], @"%@", tab.problem);
 	XCTAssertEqual([[tab inspectorViewControllers] count], (NSUInteger)0);
 	XCTAssertNil([tab libraryViewController]);
 	[tab showAsText:nil];
 	XCTAssertEqual([_workbench.shownAsText firstObject], _document);
 	WKUWriteText(_document.textModel, text);
-	[self spin:0.5];
+	[self spinUntil:^BOOL { return tab.problem == nil; }];
 	XCTAssertNil(tab.problem, @"a process again");
 	XCTAssertEqual([[tab inspectorViewControllers] count], (NSUInteger)2);
 }
@@ -315,6 +335,81 @@
 	tab.processEditor.selection.selectedIds = @[];
 	[tab revealDiagnostic:issue];
 	XCTAssertEqualObjects(tab.processEditor.selection.selectedIds, @[ @"review" ]);
+}
+
+/* A soundness warning chosen among the issues: the instance that shows
+ * it replayed on the canvas, the replay bar over the status line until
+ * Done. */
+- (void)testASoundnessWarningIsReplayed
+{
+	/* A decision closed by a parallel join, which waits for ever. */
+	NSString *stuck =
+		@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">\n"
+		@"  <bpmn:process id=\"order\" isExecutable=\"true\">\n"
+		@"    <bpmn:startEvent id=\"s\"/>\n"
+		@"    <bpmn:exclusiveGateway id=\"x\"/>\n"
+		@"    <bpmn:userTask id=\"a\"/>\n"
+		@"    <bpmn:userTask id=\"b\"/>\n"
+		@"    <bpmn:parallelGateway id=\"join\"/>\n"
+		@"    <bpmn:endEvent id=\"e\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"x\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f2\" sourceRef=\"x\" targetRef=\"a\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f3\" sourceRef=\"x\" targetRef=\"b\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f4\" sourceRef=\"a\" targetRef=\"join\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f5\" sourceRef=\"b\" targetRef=\"join\"/>\n"
+		@"    <bpmn:sequenceFlow id=\"f6\" sourceRef=\"join\" targetRef=\"e\"/>\n"
+		@"  </bpmn:process>\n"
+		@"</bpmn:definitions>\n";
+	WKUProcessEditorViewController *tab = [self openProcess:stuck at:nil];
+	[tab view];
+	[tab.processEditor checkNow];
+	WFProblem *traced = nil;
+	for (WFProblem *problem in tab.processEditor.problems) {
+		traced = traced ?: ([problem.trace count] > 0 ? problem : nil);
+	}
+	XCTAssertNotNil(traced, @"%@", tab.processEditor.problems);
+	UDDiagnosticItem *chosen = nil;
+	for (UDDiagnosticItem *issue in _document.diagnosticStore.allDiagnostics) {
+		if ([issue.message isEqualToString:traced.message]) {
+			chosen = issue;
+		}
+	}
+	XCTAssertNotNil(chosen);
+	XCTAssertNil(tab.processEditor.replay);
+	[tab revealDiagnostic:chosen];
+	XCTAssertNotNil(tab.processEditor.replay);
+	XCTAssertEqualObjects(tab.processEditor.selection.selectedIds, @[ traced.elementId ]);
+	NSView *host = [tab.replayController.view superview];
+	XCTAssertNotNil(host);
+	XCTAssertFalse([host isHidden]);
+	XCTAssertGreaterThan([tab.canvasController.canvas.replayTokens count], (NSUInteger)0);
+	[tab.replayController done:nil];
+	XCTAssertNil(tab.processEditor.replay);
+	XCTAssertTrue([host isHidden]);
+}
+
+/* Advice on the structure: warnings among the issues, and a note in the
+ * status line of a process the engine runs. */
+- (void)testAdviceIsAWarning
+{
+	/* The fixture ends at three end events. */
+	WKUProcessEditorViewController *tab = [self openProcess:WKDModellerFile at:nil];
+	[tab.processEditor checkNow];
+	NSArray<WFProblem *> *problems = tab.processEditor.problems;
+	NSUInteger advice = 0;
+	for (WFProblem *problem in problems) {
+		advice += problem.isAdvice ? 1 : 0;
+	}
+	XCTAssertNil(tab.processEditor.problem, @"%@", problems);
+	XCTAssertGreaterThan(advice, (NSUInteger)0, @"the fixture is not well-formed: %@", problems);
+	NSArray<UDDiagnosticItem *> *issues = _document.diagnosticStore.allDiagnostics;
+	XCTAssertEqual([issues count], [problems count]);
+	for (UDDiagnosticItem *issue in issues) {
+		XCTAssertEqual(issue.severity, UDDiagnosticSeverityWarning, @"%@", issue.message);
+	}
+	XCTAssertTrue([tab.status containsString:@"The engine runs this process."], @"%@", tab.status);
+	XCTAssertTrue([tab.status containsString:@"on its structure"], @"%@", tab.status);
 }
 
 /* The forms beside the file are checked with it, as deploying it would. */
@@ -376,15 +471,15 @@
 	WKUDecisionEditorViewController *tab = [self openDecisions:WKDDecisionsFile];
 	NSUInteger rules = [tab.decisionEditor.decision.rules count];
 	[tab.gridController addRule:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return self->_edits > 0; }];
 	XCTAssertEqual(_edits, (NSUInteger)1);
 	XCTAssertEqual([tab.decisionEditor.decision.rules count], rules + 1);
 	[tab undo:nil];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return [tab.decisionEditor.decision.rules count] == rules; }];
 	XCTAssertEqual([tab.decisionEditor.decision.rules count], rules, @"read again after the undo");
 	XCTAssertEqualObjects(tab.decisionEditor.decisionId, @"dish");
 	[tab showDecision:@"extra"];
-	[self spin:0.1];
+	[self spinUntil:^BOOL { return [[self->_document.textModel getValue] containsString:@"id=\"extra\""]; }];
 	XCTAssertEqualObjects(tab.decisionEditor.decisionId, @"extra", @"made, and chosen");
 	XCTAssertTrue([[_document.textModel getValue] containsString:@"id=\"extra\""]);
 }
