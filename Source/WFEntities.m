@@ -11,6 +11,7 @@ NSString * const WFJobTypeTimerName = @"timer";
 NSString * const WFJobTypeTimerStartName = @"timer-start";
 NSString * const WFJobTypeAsyncBeforeName = @"async-before";
 NSString * const WFJobTypeAsyncAfterName = @"async-after";
+NSString * const WFJobTypeCaseTimerName = @"case-timer";
 NSString * const WFIncidentTypeFailedJobName = @"failedJob";
 NSString * const WFIncidentTypeFailedExternalTaskName = @"failedExternalTask";
 NSString * const WFHistoricStateActive = @"ACTIVE";

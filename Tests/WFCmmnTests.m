@@ -16,6 +16,16 @@ WFCmmnDocument(NSString *outside, NSString *body)
 		 @"</cmmn:casePlanModel></cmmn:case></cmmn:definitions>", outside, body];
 }
 
+/* The same, with a case file model of the items given. */
+static NSString *
+WFCmmnDocumentWithFile(NSString *file, NSString *body)
+{
+	return [NSString stringWithFormat:
+		@"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" id=\"d\" targetNamespace=\"t\">"
+		 @"<cmmn:case id=\"claim\"><cmmn:caseFileModel>%@</cmmn:caseFileModel>"
+		 @"<cmmn:casePlanModel id=\"plan\">%@</cmmn:casePlanModel></cmmn:case></cmmn:definitions>", file, body];
+}
+
 @implementation WFCmmnTests
 
 - (WFCaseDefinition *)read:(NSString *)outside body:(NSString *)body
@@ -129,14 +139,107 @@ WFCmmnDocument(NSString *outside, NSString *body)
 	XCTAssertEqualObjects(note.repetitionRule.repeatOnStandardEvent, @"exit");
 }
 
+/* Event listeners, a stage's and a human task's planning tables with
+ * their rules, and the case file's items as the variables of their
+ * names. */
+- (void)testReadsListenersPlanningTablesAndTheCaseFile
+{
+	NSError *error = nil;
+	NSArray *cases = [WFCmmnReader casesFromXMLString:WFCmmnDocumentWithFile(
+		@"<cmmn:caseFileItem id=\"CFI_claim\" name=\"claim\"><cmmn:children>"
+		 @"<cmmn:caseFileItem id=\"CFI_photo\" name=\"photo\"/></cmmn:children></cmmn:caseFileItem>",
+		@"<cmmn:planItem id=\"PI_go\" definitionRef=\"go\"/>"
+		 @"<cmmn:planItem id=\"PI_late\" definitionRef=\"late\"/>"
+		 @"<cmmn:planItem id=\"PI_review\" definitionRef=\"review\"><cmmn:entryCriterion sentryRef=\"s\"/></cmmn:planItem>"
+		 @"<cmmn:sentry id=\"s\"><cmmn:caseFileItemOnPart sourceRef=\"CFI_photo\">"
+		 @"<cmmn:standardEvent>replace</cmmn:standardEvent></cmmn:caseFileItemOnPart></cmmn:sentry>"
+		 @"<cmmn:userEventListener id=\"go\"/>"
+		 @"<cmmn:timerEventListener id=\"late\"><cmmn:timerExpression>P2D</cmmn:timerExpression>"
+		 @"<cmmn:planItemStartTrigger sourceRef=\"PI_review\"><cmmn:standardEvent>start</cmmn:standardEvent>"
+		 @"</cmmn:planItemStartTrigger></cmmn:timerEventListener>"
+		 @"<cmmn:humanTask id=\"review\"><cmmn:planningTable id=\"reviewTable\">"
+		 @"<cmmn:discretionaryItem id=\"DI_expert\" definitionRef=\"expert\" applicabilityRuleRefs=\"big\"/>"
+		 @"<cmmn:applicabilityRule id=\"big\" name=\"Big\"><cmmn:condition>${amount &gt; 1000}</cmmn:condition>"
+		 @"</cmmn:applicabilityRule></cmmn:planningTable></cmmn:humanTask>"
+		 @"<cmmn:humanTask id=\"expert\"/><cmmn:task id=\"note\"/>"
+		 @"<cmmn:planningTable id=\"top\" applicabilityRuleRefs=\"open\">"
+		 @"<cmmn:planningTable id=\"inner\"><cmmn:discretionaryItem id=\"DI_note\" definitionRef=\"note\">"
+		 @"<cmmn:entryCriterion sentryRef=\"afterReview\"/></cmmn:discretionaryItem></cmmn:planningTable>"
+		 @"<cmmn:applicabilityRule id=\"open\"/></cmmn:planningTable>"
+		 @"<cmmn:sentry id=\"afterReview\"><cmmn:planItemOnPart sourceRef=\"PI_review\">"
+		 @"<cmmn:standardEvent>complete</cmmn:standardEvent></cmmn:planItemOnPart></cmmn:sentry>")
+		                                            error:&error];
+	XCTAssertEqual([cases count], (NSUInteger)1, @"%@", error);
+	WFCaseDefinition *definition = [cases firstObject];
+	XCTAssertEqualObjects(definition.caseFileItems, (@{ @"CFI_claim": @"claim", @"CFI_photo": @"photo" }));
+
+	WFCasePlanItem *go = [definition planItemWithId:@"PI_go"];
+	XCTAssertEqual(go.kind, WFCasePlanItemKindEventListener);
+	XCTAssertEqualObjects(go.activityType, @"userEventListener");
+	XCTAssertNil(go.timer);
+	WFCasePlanItem *late = [definition planItemWithId:@"PI_late"];
+	XCTAssertEqualObjects(late.activityType, @"timerEventListener");
+	XCTAssertEqual(late.timer.kind, WFTimerKindDuration);
+	XCTAssertEqualObjects(late.timerStart.sourceRef, @"PI_review");
+	XCTAssertEqualObjects(late.timerStart.standardEvent, @"start");
+
+	WFCaseOnPart *photo = [[[[definition planItemWithId:@"PI_review"] entryCriteria] firstObject] onParts].firstObject;
+	XCTAssertTrue(photo.isCaseFileItemPart);
+	XCTAssertEqualObjects(photo.sourceRef, @"CFI_photo");
+	XCTAssertEqualObjects(photo.standardEvent, @"replace");
+	XCTAssertEqualObjects(photo.variableName, @"photo");
+	XCTAssertEqualObjects(photo.variableEvent, @"update");
+
+	XCTAssertEqualObjects([definition.planModel.children valueForKey:@"planItemId"],
+		(@[ @"PI_go", @"PI_late", @"PI_review" ]), @"discretionary items are no stage's children");
+	WFCasePlanItem *note = [definition planItemWithId:@"DI_note"];
+	XCTAssertEqualObjects(definition.planModel.discretionaryItems, @[ note ]);
+	XCTAssertTrue(note.isDiscretionary);
+	XCTAssertEqual(note.parent, definition.planModel);
+	XCTAssertEqualObjects([note.applicabilityRules valueForKey:@"ruleId"], @[ @"open" ], @"its table's rules");
+	XCTAssertNil([[note.applicabilityRules firstObject] condition], @"without a condition, it holds");
+	XCTAssertEqual([note.entryCriteria count], (NSUInteger)1);
+
+	WFCasePlanItem *expert = [definition planItemWithId:@"DI_expert"];
+	XCTAssertEqualObjects([[definition planItemWithId:@"PI_review"] discretionaryItems], @[ expert ]);
+	XCTAssertEqual(expert.parent, definition.planModel, @"planned into the human task's stage");
+	XCTAssertEqual(expert.kind, WFCasePlanItemKindHumanTask);
+	XCTAssertNotNil(expert.work, @"a human task does its work as a user task");
+	WFCaseRule *big = [expert.applicabilityRules firstObject];
+	XCTAssertEqualObjects(big.ruleId, @"big");
+	XCTAssertEqualObjects(big.name, @"Big");
+	XCTAssertNotNil(big.condition);
+}
+
 /* What the engine does not run is refused as the document is read, with
  * a message that says what. */
 - (void)testRefusesWhatTheEngineDoesNotRun
 {
 	NSString *task = @"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"/>";
 	NSArray *cases = @[
-		@[ @"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:userEventListener id=\"l\"/>", @"event listener" ],
-		@[ @"<cmmn:planningTable id=\"pt\"/>", @"discretionary items" ],
+		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"><cmmn:itemControl><cmmn:requiredRule/></cmmn:itemControl>"
+		      @"</cmmn:planItem><cmmn:userEventListener id=\"l\"/>"), @"an event listener has no item control" ],
+		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"><cmmn:entryCriterion sentryRef=\"s\"/></cmmn:planItem>"
+		      @"<cmmn:sentry id=\"s\"><cmmn:ifPart><cmmn:condition>${true}</cmmn:condition></cmmn:ifPart></cmmn:sentry>"
+		      @"<cmmn:eventListener id=\"l\"/>"), @"an event listener has no entry or exit criteria" ],
+		@[ @"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:userEventListener id=\"l\" authorizedRoleRefs=\"r\"/>",
+		   @"no case roles" ],
+		@[ @"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\"/>",
+		   @"needs a timerExpression" ],
+		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\">"
+		      @"<cmmn:timerExpression>R3/PT1H</cmmn:timerExpression></cmmn:timerEventListener>"), @"it has no cycle" ],
+		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\">"
+		      @"<cmmn:timerExpression>soon</cmmn:timerExpression></cmmn:timerEventListener>"), @"not an ISO-8601 duration" ],
+		@[ (@"<cmmn:planItem id=\"PI_l\" definitionRef=\"l\"/><cmmn:timerEventListener id=\"l\">"
+		      @"<cmmn:timerExpression>PT1H</cmmn:timerExpression><cmmn:planItemStartTrigger sourceRef=\"nobody\">"
+		      @"<cmmn:standardEvent>start</cmmn:standardEvent></cmmn:planItemStartTrigger></cmmn:timerEventListener>"),
+		   @"PI_l: sourceRef nobody is no plan item" ],
+		@[ (@"<cmmn:planningTable id=\"pt\"><cmmn:discretionaryItem id=\"DI_m\" definitionRef=\"m\"/></cmmn:planningTable>"
+		      @"<cmmn:milestone id=\"m\"/>"), @"a discretionary item is a task or a stage" ],
+		@[ (@"<cmmn:planningTable id=\"pt\"><cmmn:discretionaryItem id=\"DI_t\" definitionRef=\"t\" "
+		      @"applicabilityRuleRefs=\"nothing\"/></cmmn:planningTable><cmmn:task id=\"t\"/>"),
+		   @"names no applicability rule" ],
+		@[ (@"<cmmn:planningTable id=\"pt\" authorizedRoleRefs=\"r\"/>"), @"no case roles" ],
 		@[ @"<cmmn:planItem id=\"PI_x\" definitionRef=\"nothing\"/>", @"names no plan item definition" ],
 		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" performerRef=\"r\"/>"], @"performerRef" ],
 		@[ [task stringByAppendingString:@"<cmmn:humanTask id=\"t\" camunda:formKey=\"f\"/>"], @"formKey" ],
@@ -161,7 +264,7 @@ WFCmmnDocument(NSString *outside, NSString *body)
 		      @"<cmmn:milestone id=\"m\"/><cmmn:task id=\"t\"/>"), @"a milestone has no standard event complete" ],
 		@[ (@"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"><cmmn:entryCriterion sentryRef=\"s\"/></cmmn:planItem>"
 		      @"<cmmn:sentry id=\"s\"><cmmn:caseFileItemOnPart sourceRef=\"f\"/></cmmn:sentry><cmmn:task id=\"t\"/>"),
-		   @"case file items" ],
+		   @"no case file item of the case" ],
 		@[ (@"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"><cmmn:entryCriterion sentryRef=\"s\"/></cmmn:planItem>"
 		      @"<cmmn:sentry id=\"s\"/><cmmn:task id=\"t\"/>"), @"needs an on part or an if part" ],
 		@[ (@"<cmmn:planItem id=\"PI_m\" definitionRef=\"m\"><cmmn:exitCriterion sentryRef=\"s\"/></cmmn:planItem>"
@@ -200,6 +303,20 @@ WFCmmnDocument(NSString *outside, NSString *body)
 		 @"<cmmn:case id=\"c\"><cmmn:input id=\"i\"/><cmmn:casePlanModel id=\"p\"/></cmmn:case></cmmn:definitions>"
 		                                        error:&error]);
 	XCTAssertTrue([[error localizedDescription] rangeOfString:@"case parameters"].location != NSNotFound, @"%@", error);
+
+	/* A case file item's children and references are no variable's. */
+	NSString *onFile = @"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"><cmmn:entryCriterion sentryRef=\"s\"/></cmmn:planItem>"
+		@"<cmmn:sentry id=\"s\"><cmmn:caseFileItemOnPart sourceRef=\"CFI_a\"><cmmn:standardEvent>addChild"
+		@"</cmmn:standardEvent></cmmn:caseFileItemOnPart></cmmn:sentry><cmmn:task id=\"t\"/>";
+	XCTAssertNil([WFCmmnReader casesFromXMLString:WFCmmnDocumentWithFile(@"<cmmn:caseFileItem id=\"CFI_a\" name=\"a\"/>",
+	                                                                      onFile) error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"addChild is not supported"].location != NSNotFound,
+		@"%@", error);
+	XCTAssertNil([WFCmmnReader casesFromXMLString:WFCmmnDocumentWithFile(
+		@"<cmmn:caseFileItem id=\"CFI_a\" name=\"a\"/><cmmn:caseFileItem id=\"CFI_b\" name=\"a\"/>",
+		@"<cmmn:planItem id=\"PI_t\" definitionRef=\"t\"/><cmmn:task id=\"t\"/>") error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"another case file item is named a"].location != NSNotFound,
+		@"%@", error);
 }
 
 @end

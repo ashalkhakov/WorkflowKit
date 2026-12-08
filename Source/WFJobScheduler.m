@@ -7,6 +7,8 @@
 #import "WFTimers.h"
 #import "WFDuration.h"
 #import "WFEntities.h"
+#import "WFCaseRuntime.h"
+#import "WFFeelInternal.h"
 
 static NSError *
 WFJobError(WFErrorCode code, NSString *message)
@@ -38,13 +40,25 @@ WFJobError(WFErrorCode code, NSString *message)
       processInstanceId:(NSString *)processInstanceId
                tenantId:(NSString *)tenantId
 {
+	return [self newJob:type activityId:node.elementId retryCycle:node.retryTimeCycle due:due exclusive:exclusive
+	  processInstanceId:processInstanceId tenantId:tenantId];
+}
+
+- (WFJobEntity *)newJob:(NSString *)type
+             activityId:(NSString *)activityId
+             retryCycle:(NSString *)retryCycle
+                    due:(NSDate *)due
+              exclusive:(BOOL)exclusive
+      processInstanceId:(NSString *)processInstanceId
+               tenantId:(NSString *)tenantId
+{
 	NSInteger attempts = WF_DEFAULT_ATTEMPTS;
 	NSArray *delays = nil;
-	WFParseRetryCycle(node.retryTimeCycle, &attempts, &delays);
+	WFParseRetryCycle(retryCycle, &attempts, &delays);
 	WFJobEntity *job = [_command insert:@"WFJob"];
 	job.jobId = [WFCommandContext newId];
 	job.jobType = type;
-	job.activityId = node.elementId;
+	job.activityId = activityId;
 	job.processInstanceId = processInstanceId;
 	job.tenantId = tenantId;
 	job.dueDate = due;
@@ -94,6 +108,31 @@ WFJobError(WFErrorCode code, NSString *message)
 	job.repeat = repeat;
 }
 
+- (void)caseTimer:(WFTimer *)timer
+              for:(WFCaseExecutionEntity *)execution
+        variables:(NSDictionary *)variables
+{
+	NSDate *due = nil;
+	NSString *repeat = nil;
+	NSError *error = nil;
+	BOOL scheduled = WFTimerSchedule(timer, variables, [NSDate date], &due, &repeat, &error);
+	if (!scheduled && timer.kind == WFTimerKindDuration && [timer.expression root].kind != WFFeelNodeLiteral) {
+		/* A computed timer that is not a duration may be a date. */
+		WFTimer *date = [[WFTimer alloc] initWithKind:WFTimerKindDate expression:timer.expression];
+		NSError *dateError = nil;
+		scheduled = WFTimerSchedule(date, variables, [NSDate date], &due, &repeat, &dateError);
+	}
+	if (!scheduled) {
+		[_command fail:WFJobError(WFErrorInvalidState, [NSString stringWithFormat:@"%@: %@",
+			execution.activityId, [[error localizedDescription] stringByReplacingOccurrencesOfString:@"not a duration"
+			                                                                       withString:@"not a duration or a date"]])];
+		return;
+	}
+	WFJobEntity *job = [self newJob:WFJobTypeCaseTimer activityId:execution.activityId retryCycle:nil due:due
+	                      exclusive:YES processInstanceId:nil tenantId:execution.tenantId];
+	job.caseExecutionId = execution.caseExecutionId;
+}
+
 /* A timer start event's cycle: the next job that starts an instance. */
 - (void)nextTimerStart:(WFFlowNode *)start
             definition:(WFProcessDefinition *)definition
@@ -121,6 +160,12 @@ WFJobError(WFErrorCode code, NSString *message)
 	[_command.history job:job loggedAs:WFJobLogStateSuccessful];
 	if ([job.jobType isEqualToString:WFJobTypeTimerStart]) {
 		[self runTimerStart:job];
+		return;
+	}
+	if ([job.jobType isEqualToString:WFJobTypeCaseTimer]) {
+		NSString *caseExecutionId = job.caseExecutionId;
+		[_command remove:job];
+		[_command.cases timerFiredFor:caseExecutionId];
 		return;
 	}
 	NSString *type = job.jobType;

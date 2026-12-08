@@ -107,12 +107,12 @@ WFIds(NSArray<WFProblem *> *problems)
 	XCTAssertEqualObjects(WFIds(problems), @[ @"claim" ], @"%@", problems);
 	XCTAssertTrue([[[problems firstObject] message] rangeOfString:@"defined twice"].location != NSNotFound);
 
-	NSString *listener = [cmmn stringByReplacingOccurrencesOfString:@"<cmmn:task id=\"t\"/>"
-	                                                     withString:@"<cmmn:userEventListener id=\"t\"/>"];
-	problems = [WFDeploymentChecker problemsInResources:@{ @"claim.cmmn": WFBytes(listener) }];
+	NSString *roles = [cmmn stringByReplacingOccurrencesOfString:@"<cmmn:task id=\"t\"/>"
+	                                                  withString:@"<cmmn:userEventListener id=\"t\" authorizedRoleRefs=\"r\"/>"];
+	problems = [WFDeploymentChecker problemsInResources:@{ @"claim.cmmn": WFBytes(roles) }];
 	XCTAssertEqual([problems count], (NSUInteger)1, @"%@", problems);
 	XCTAssertEqualObjects([[problems firstObject] resourceName], @"claim.cmmn");
-	XCTAssertTrue([[[problems firstObject] message] rangeOfString:@"event listener"].location != NSNotFound,
+	XCTAssertTrue([[[problems firstObject] message] rangeOfString:@"no case roles"].location != NSNotFound,
 		@"%@", problems);
 }
 

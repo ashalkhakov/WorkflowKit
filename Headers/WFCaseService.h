@@ -18,7 +18,8 @@
 @property (nonatomic, readonly, copy) NSString *activityId;
 @property (nonatomic, readonly, copy) NSString *activityName;
 /* casePlanModel, stage, humanTask, processTask, caseTask, decisionTask,
- * task or milestone. */
+ * task, milestone, eventListener, userEventListener or
+ * timerEventListener. */
 @property (nonatomic, readonly, copy) NSString *activityType;
 /* The stage's execution it is in; nil for the case instance. */
 @property (nonatomic, readonly, copy) NSString *parentId;
@@ -94,6 +95,23 @@
 /* A completed or terminated case instance closed: it goes, its history
  * stays. */
 - (BOOL)closeCaseInstance:(NSString *)caseInstanceId error:(NSError **)error;
+
+/* An available user event listener (or plain one) occurs: its on parts'
+ * sentries see it. A timer event listener occurs by its job. */
+- (BOOL)occurCaseExecution:(NSString *)caseExecutionId error:(NSError **)error;
+
+/* What a case worker can plan now in an active stage or case instance,
+ * or through an active human task: the discretionary items of its
+ * planning table whose applicability rules hold. */
+- (NSArray<WFCasePlanItem *> *)discretionaryItemsOfCaseExecution:(NSString *)caseExecutionId
+                                                           error:(NSError **)error;
+/* One of them planned into its stage (a human task's: the task's stage),
+ * variables set on the case instance first: its execution, as it is once
+ * its criteria have had their say. */
+- (WFCaseExecution *)planDiscretionaryItem:(NSString *)planItemId
+                           inCaseExecution:(NSString *)caseExecutionId
+                                 variables:(NSDictionary *)variables
+                                     error:(NSError **)error;
 
 /* The case instance's variables, given it or any of its executions. */
 - (NSDictionary *)variablesOfCaseExecution:(NSString *)caseExecutionId error:(NSError **)error;

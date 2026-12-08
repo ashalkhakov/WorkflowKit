@@ -90,6 +90,7 @@ extern NSString * const WFEventTypeCompensating;
 #define WFJobTypeTimerStart WFJobTypeTimerStartName
 #define WFJobTypeAsyncBefore WFJobTypeAsyncBeforeName
 #define WFJobTypeAsyncAfter WFJobTypeAsyncAfterName
+#define WFJobTypeCaseTimer WFJobTypeCaseTimerName
 
 #define WFIncidentTypeFailedJob WFIncidentTypeFailedJobName
 #define WFIncidentTypeFailedExternalTask WFIncidentTypeFailedExternalTaskName

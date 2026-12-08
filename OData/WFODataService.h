@@ -67,7 +67,9 @@
  *   CreateCaseInstance(Key, BusinessKey, Variables, TenantId)
  *   CaseExecutions(id)/WorkflowKit.ManualStart(Variables), .Disable,
  *       .Reenable, .Complete(Variables), .Terminate, .Close,
- *       .SetVariables(Variables), .RemoveVariables(Names)
+ *       .SetVariables(Variables), .RemoveVariables(Names), .Occur (a
+ *       user event listener), .PlanItem(PlanItemId, Variables) (one of
+ *       its DiscretionaryItems())
  *
  * A case's human tasks are Tasks, worked as a process's are.
  *

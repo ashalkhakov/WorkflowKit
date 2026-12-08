@@ -5,6 +5,8 @@
 @class WFFlowNode;
 @class WFExecutionEntity;
 @class WFJobEntity;
+@class WFTimer;
+@class WFCaseExecutionEntity;
 
 /*
  * The command's jobs: it makes them -- async continuations, timers, a
@@ -31,10 +33,15 @@
 /* The event's timer on the execution: its expression is evaluated now,
  * over the variables visible there. */
 - (void)timerFor:(WFEvent *)event on:(WFExecutionEntity *)execution;
+/* A case timer event listener's timer on its execution, over the case's
+ * variables: a duration from now, or a date. */
+- (void)caseTimer:(WFTimer *)timer
+              for:(WFCaseExecutionEntity *)execution
+        variables:(NSDictionary *)variables;
 
 /* Deletes the job and does what it was for: triggers its timer event,
- * starts an instance for a timer start event, or continues an async
- * continuation. */
+ * starts an instance for a timer start event, continues an async
+ * continuation, or has a case's timer event listener occur. */
 - (void)run:(WFJobEntity *)job;
 
 @end

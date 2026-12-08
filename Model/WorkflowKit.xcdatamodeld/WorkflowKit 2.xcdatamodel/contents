@@ -410,6 +410,11 @@
     </entity>
     <entity name="WFJob" representedClassName="WFJobEntity" codeGenerationType="class" syncable="YES">
         <attribute name="activityId" attributeType="String"/>
+        <attribute name="caseExecutionId" optional="YES" attributeType="String">
+            <userInfo>
+                <entry key="OData.property" value="CaseExecutionId"/>
+            </userInfo>
+        </attribute>
         <attribute name="createdAt" attributeType="Date" usesScalarValueType="NO"/>
         <attribute name="definitionId" optional="YES" attributeType="String">
             <userInfo>

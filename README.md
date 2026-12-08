@@ -125,11 +125,13 @@ Issues navigator shows, as you edit, everything the engine would refuse
 - **Expressions**: FEEL, DMN's expression language, parsed into a tree.
   The engine also takes Camunda 8's `=` and a subset of Camunda 7's
   `${…}`.
-- **Decisions**: DMN 1.1–1.3 decision tables with every common hit
-  policy, literal expressions and required decisions, evaluated by
-  business rule tasks or on their own.
-- **Cases**: CMMN 1.1 stages, human, process, case and decision tasks
-  and milestones, with sentries, manual activation, required and
+- **Decisions**: DMN 1.1–1.5 decision tables with every hit policy,
+  literal and boxed expressions, required decisions, business knowledge
+  models and decision services, evaluated by business rule tasks or on
+  their own.
+- **Cases**: CMMN 1.1 stages, human, process, case and decision tasks,
+  milestones, event listeners (user and timer), discretionary items and
+  the case file, with sentries, manual activation, required and
   repetition rules, worked through a case service, the OData API, or a
   call activity's `camunda:caseRef`.
 - **Forms**: `camunda:formData` fields checked by the engine, and XForms
@@ -152,14 +154,10 @@ The full list, construct by construct, is the
   reads its extensions, but it is a separate engine. It has no Java
   delegates, no scripts (JavaScript, Groovy), no JUEL beyond the
   compatibility subset, and no REST API compatible with Camunda's.
-- **Refused on import**: message flows between pools (each pool's
-  process is read on its own), and CMMN's event listeners,
-  discretionary items and case files. The reader names what it refuses
-  rather than dropping it. The designer has no CMMN canvas.
-- **DMN**: no `PRIORITY` or `OUTPUT ORDER`, business knowledge models or
-  boxed expressions other than tables and literals.
-- **FEEL**: no times without a date, time zones by name, names with
-  spaces or user-defined functions.
+- **Refused on import**: what the engine does not run -- CMMN's roles
+  and plan fragments, DMN's Java and PMML functions, among others ([the
+  subset](WorkflowKit-BPMN-Subset.md) lists them). The reader names what it
+  refuses rather than dropping it. The designer has no CMMN canvas.
 - **GNUstep** needs the patched stack from
   [gnustep-patches](https://github.com/ashalkhakov/gnustep-patches) and
   [FreeCoreData](https://github.com/ashalkhakov/FreeCoreData).

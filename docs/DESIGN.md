@@ -324,29 +324,61 @@ or a cardinality, parallel or sequential) and a standard loop.
 
 ### WFDecisionDefinition — information holder, service provider
 
-- **Knows:** its table or literal expression, the decisions it requires.
-- **Does:** evaluates itself over variables. Its result maps itself as a
-  business rule task asks (`WFDecisionResult (WFMapping)`).
+- **Knows:** its table, literal or boxed expression (or, deployed for a
+  decision service, the service), the decisions and knowledge it
+  requires, the variable its value goes under.
+- **Decides:** which matching rules its hit policy keeps, in what order
+  (`PRIORITY`, `OUTPUT ORDER` by its outputs' values).
+- **Does:** evaluates itself over variables, its required decisions
+  first. Its result maps itself as a business rule task asks
+  (`WFDecisionResult (WFMapping)`).
 
-### WFCaseDefinition — information holder
+### WFDmnBoxed and its kinds — service providers
 
-- **Knows:** its case plan model, plan items and sentries.
+`WFDmnLiteral`, `WFDmnTableExpression`, `WFDmnContext`, `WFDmnInvocation`,
+`WFDmnList`, `WFDmnRelation`, `WFDmnFunctionDefinition`,
+`WFDmnConditional`, `WFDmnFilter`, `WFDmnIteration`.
+
+- **Know:** their parts, as the reader found them.
+- **Do:** evaluate themselves over a scope to a FEEL value.
+
+### WFDmnKnowledge — information holder, service provider
+
+- **Knows:** a business knowledge model's parameters and body, or a
+  decision service's input data and input and output decisions; the
+  knowledge it requires.
+- **Does:** is a FEEL function (`-function`) in the scope of what requires
+  it; a service evaluates its output decisions over its arguments.
+
+### WFCaseDefinition, WFCasePlanItem — information holders
+
+- **Know:** the case plan model, plan items and sentries; a stage's or
+  human task's discretionary items and their applicability rules; an
+  event listener's timer and what starts it; the case file's items, each
+  the case variable of its name.
 
 ### WFCaseRuntime — controller
 
 - **Knows:** its command; how often each plan item has repeated in it.
 - **Decides:** when sentries are satisfied, and so when plan items become
-  enabled, active, completed or terminated; when a stage or case completes.
+  enabled, active, completed or terminated; when a stage or case completes;
+  which discretionary items apply now; when an event listener occurs.
 - **Does:** makes case instances and plan item executions, moves them
   through their lifecycle, does their work (human tasks, called processes
-  and cases, decisions), and keeps the case variables.
+  and cases, decisions), arms timer listeners, plans discretionary items,
+  and keeps the case variables.
 - **Collaborates with:** `WFCommandContext` (rows, processes it starts),
-  `WFHistoryRecorder`, `WFCallActivityBehaviour`, the case services.
+  `WFJobScheduler` (timer listeners' jobs), `WFHistoryRecorder`,
+  `WFCallActivityBehaviour`, the case services.
 
 ### FEEL — service providers
 
 `WFFeelLexer`, the parser, `WFFeelNode`, `WFFeelExpression`: a lexer,
-a parser to an AST, and the AST's evaluation.
+a parser to an AST, and the AST's evaluation. `WFFeelFunctionValue` is a
+function as a value -- a closure over the scope it was made in, a
+business knowledge model, a decision service -- and applies itself to
+arguments; `WFFeelTimeValue` and `WFFeelZonedDateTime` are the times
+without a date and the dates and times with an offset or a zone.
 
 ### WFODataService, WFServerApplication — interfacers
 

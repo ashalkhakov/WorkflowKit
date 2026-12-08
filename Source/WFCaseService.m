@@ -303,6 +303,41 @@
 	} error:error];
 }
 
+- (BOOL)occurCaseExecution:(NSString *)caseExecutionId error:(NSError **)error
+{
+	return [self on:caseExecutionId variables:nil method:_cmd
+	           step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
+		return [command.cases occurCaseExecution:execution];
+	} error:error];
+}
+
+- (NSArray<WFCasePlanItem *> *)discretionaryItemsOfCaseExecution:(NSString *)caseExecutionId
+                                                           error:(NSError **)error
+{
+	__block NSArray *items = nil;
+	BOOL ok = [self on:caseExecutionId variables:nil method:_cmd
+	              step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
+		items = [command.cases discretionaryItemsOf:execution];
+		return items != nil;
+	} error:error];
+	return ok ? items : nil;
+}
+
+- (WFCaseExecution *)planDiscretionaryItem:(NSString *)planItemId
+                           inCaseExecution:(NSString *)caseExecutionId
+                                 variables:(NSDictionary *)variables
+                                     error:(NSError **)error
+{
+	__block WFCaseExecution *planned = nil;
+	BOOL ok = [self on:caseExecutionId variables:variables method:_cmd
+	              step:^BOOL(WFCommandContext *command, WFCaseExecutionEntity *execution) {
+		WFCaseExecutionEntity *row = [command.cases planDiscretionaryItem:planItemId in:execution];
+		planned = row != nil ? [WFCaseExecution wf_executionWithEntity:row] : nil;
+		return row != nil;
+	} error:error];
+	return ok ? planned : nil;
+}
+
 - (NSDictionary *)variablesOfCaseExecution:(NSString *)caseExecutionId error:(NSError **)error
 {
 	__block NSDictionary *variables = nil;

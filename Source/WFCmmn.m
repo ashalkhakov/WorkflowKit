@@ -3,6 +3,7 @@
 #import "WFFeel.h"
 #import "WFFlowElements.h"
 #import "WFProcessDefinition.h"
+#import "WFTimers.h"
 
 NSString * const WFCaseStateAvailable = @"available";
 NSString * const WFCaseStateEnabled = @"enabled";
@@ -33,6 +34,7 @@ WFCmmnError(NSString *format, ...)
 @interface WFCaseOnPart ()
 @property (nonatomic, readwrite, copy) NSString *sourceRef;
 @property (nonatomic, readwrite, copy) NSString *standardEvent;
+@property (nonatomic, readwrite, getter=isCaseFileItemPart) BOOL caseFileItemPart;
 @property (nonatomic, readwrite, copy) NSString *variableName;
 @property (nonatomic, readwrite, copy) NSString *variableEvent;
 @end
@@ -50,6 +52,8 @@ WFCmmnError(NSString *format, ...)
 @end
 
 @interface WFCaseRule ()
+@property (nonatomic, readwrite, copy) NSString *ruleId;
+@property (nonatomic, readwrite, copy) NSString *name;
 @property (nonatomic, readwrite, strong) WFFeelExpression *condition;
 @property (nonatomic, readwrite, copy) NSString *repeatOnStandardEvent;
 @end
@@ -73,6 +77,11 @@ WFCmmnError(NSString *format, ...)
 @property (nonatomic, readwrite, strong) WFCaseRule *requiredRule;
 @property (nonatomic, readwrite, strong) WFCaseRule *repetitionRule;
 @property (nonatomic, readwrite, strong) WFFlowNode *work;
+@property (nonatomic, readwrite, getter=isDiscretionary) BOOL discretionary;
+@property (nonatomic, readwrite, copy) NSArray<WFCasePlanItem *> *discretionaryItems;
+@property (nonatomic, readwrite, copy) NSArray<WFCaseRule *> *applicabilityRules;
+@property (nonatomic, readwrite, strong) WFTimer *timer;
+@property (nonatomic, readwrite, strong) WFCaseOnPart *timerStart;
 @end
 
 @implementation WFCasePlanItem
@@ -93,6 +102,7 @@ WFCmmnError(NSString *format, ...)
 @property (nonatomic, readwrite, copy) NSString *resourceName;
 @property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, strong) WFCasePlanItem *planModel;
+@property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSString *> *caseFileItems;
 @property (nonatomic, copy) NSDictionary<NSString *, WFCasePlanItem *> *planItems;
 @property (nonatomic, copy) NSArray<WFCasePlanItem *> *orderedPlanItems;
 - (instancetype)initEmpty;
@@ -126,6 +136,7 @@ WFCmmnError(NSString *format, ...)
 	copy.key = self.key;
 	copy.name = self.name;
 	copy.planModel = self.planModel;
+	copy.caseFileItems = self.caseFileItems;
 	copy.planItems = self.planItems;
 	copy.orderedPlanItems = self.orderedPlanItems;
 	copy.version = version;
@@ -158,6 +169,10 @@ WFCmmnError(NSString *format, ...)
 @property (nonatomic, strong) NSMutableDictionary<NSString *, WFCasePlanItem *> *planItems;
 @property (nonatomic, strong) NSMutableArray<WFCasePlanItem *> *orderedPlanItems;
 @property (nonatomic, strong) NSMutableSet<NSString *> *usedStages;
+/* The case file's items: id to name; and the planning tables'
+ * applicability rules by id. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *caseFileItems;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSXMLElement *> *applicabilityRules;
 /* The tasks' work, as BPMN elements of an ad-hoc process. */
 @property (nonatomic, strong) WFDefinitionBuilder *work;
 @end
@@ -343,8 +358,46 @@ WFIsCmmnExpressionText(NSString *text)
 		}
 		if ([name isEqualToString:@"stage"] || [name isEqualToString:@"planFragment"]) {
 			[self collect:child context:context];
+		} else if ([name isEqualToString:@"humanTask"]) {
+			for (NSXMLElement *table in [self children:child named:@"planningTable"]) {
+				[self collect:table context:context];
+			}
+		} else if ([name isEqualToString:@"planningTable"]) {
+			[self collect:child context:context];
+		} else if ([name isEqualToString:@"applicabilityRule"] && childId != nil) {
+			[context.applicabilityRules setObject:child forKey:childId];
 		}
 	}
+}
+
+/* The case file's items, and their children's, by id: each a case
+ * variable of its name. */
++ (BOOL)readCaseFileItems:(NSXMLElement *)parent context:(WFCmmnReadContext *)context
+{
+	for (NSXMLElement *element in [self children:parent named:@"caseFileItem"]) {
+		NSString *itemId = [self attr:@"id" of:element];
+		NSString *name = [self attr:@"name" of:element];
+		if ([itemId length] == 0 || [name length] == 0) {
+			[self fail:context message:@"a case file item needs an id and a name, the case variable it is"];
+			return NO;
+		}
+		if ([context.caseFileItems objectForKey:itemId] != nil) {
+			[self fail:context message:@"%@: the id is used twice", itemId];
+			return NO;
+		}
+		if ([[context.caseFileItems allValues] containsObject:name]) {
+			[self fail:context message:@"%@: another case file item is named %@: each is the case variable of its name",
+				itemId, name];
+			return NO;
+		}
+		[context.caseFileItems setObject:name forKey:itemId];
+		for (NSXMLElement *children in [self children:element named:@"children"]) {
+			if (![self readCaseFileItems:children context:context]) {
+				return NO;
+			}
+		}
+	}
+	return YES;
 }
 
 + (WFCaseDefinition *)caseFrom:(NSXMLElement *)element context:(WFCmmnReadContext *)context
@@ -368,9 +421,16 @@ WFIsCmmnExpressionText(NSString *text)
 	context.planItems = [NSMutableDictionary dictionary];
 	context.orderedPlanItems = [NSMutableArray array];
 	context.usedStages = [NSMutableSet set];
+	context.caseFileItems = [NSMutableDictionary dictionary];
+	context.applicabilityRules = [NSMutableDictionary dictionary];
 	context.work = [WFDefinitionBuilder process:key name:[self attr:@"name" of:element] ?: key];
 	context.work.adHoc = YES;
 	[self collect:model context:context];
+	for (NSXMLElement *file in [self children:element named:@"caseFileModel"]) {
+		if (![self readCaseFileItems:file context:context]) {
+			return nil;
+		}
+	}
 
 	NSString *modelId = [self attr:@"id" of:model];
 	if ([modelId length] == 0) {
@@ -396,22 +456,34 @@ WFIsCmmnExpressionText(NSString *text)
 	if (planModel.exitCriteria == nil) {
 		return nil;
 	}
-	/* Every sentry's on parts name plan items of the case. */
+	/* Every sentry's plan item on parts, and every timer's start, name
+	 * plan items of the case. */
 	for (WFCasePlanItem *item in context.orderedPlanItems) {
+		NSMutableArray *parts = [NSMutableArray array];
+		NSMutableArray *owners = [NSMutableArray array];
 		for (WFCaseSentry *sentry in [item.entryCriteria arrayByAddingObjectsFromArray:item.exitCriteria]) {
-			for (WFCaseOnPart *part in sentry.onParts) {
-				if (part.sourceRef == nil) {
-					continue;
-				}
-				WFCasePlanItem *source = [context.planItems objectForKey:part.sourceRef];
-				if (source == nil) {
-					return [self fail:context message:@"%@: sourceRef %@ is no plan item of the case",
-						sentry.sentryId, part.sourceRef];
-				}
-				if (![self event:part.standardEvent isOf:source]) {
-					return [self fail:context message:@"%@: a %@ has no standard event %@",
-						sentry.sentryId, source.activityType, part.standardEvent];
-				}
+			[parts addObjectsFromArray:sentry.onParts];
+			for (NSUInteger i = 0; i < [sentry.onParts count]; i++) {
+				[owners addObject:sentry.sentryId];
+			}
+		}
+		if (item.timerStart != nil) {
+			[parts addObject:item.timerStart];
+			[owners addObject:item.planItemId];
+		}
+		for (NSUInteger i = 0; i < [parts count]; i++) {
+			WFCaseOnPart *part = [parts objectAtIndex:i];
+			if (part.sourceRef == nil || part.isCaseFileItemPart) {
+				continue;
+			}
+			WFCasePlanItem *source = [context.planItems objectForKey:part.sourceRef];
+			if (source == nil) {
+				return [self fail:context message:@"%@: sourceRef %@ is no plan item of the case",
+					[owners objectAtIndex:i], part.sourceRef];
+			}
+			if (![self event:part.standardEvent isOf:source]) {
+				return [self fail:context message:@"%@: a %@ has no standard event %@",
+					[owners objectAtIndex:i], source.activityType, part.standardEvent];
 			}
 		}
 	}
@@ -435,6 +507,7 @@ WFIsCmmnExpressionText(NSString *text)
 	definition.key = key;
 	definition.name = [self attr:@"name" of:element];
 	definition.planModel = planModel;
+	definition.caseFileItems = context.caseFileItems;
 	definition.planItems = context.planItems;
 	definition.orderedPlanItems = context.orderedPlanItems;
 	return definition;
@@ -444,7 +517,7 @@ WFIsCmmnExpressionText(NSString *text)
  * milestone's, that an on part can wait for. */
 + (BOOL)event:(NSString *)event isOf:(WFCasePlanItem *)item
 {
-	if (item.kind == WFCasePlanItemKindMilestone) {
+	if (item.kind == WFCasePlanItemKindMilestone || item.kind == WFCasePlanItemKindEventListener) {
 		return [@[ @"create", @"occur", @"terminate", @"parentTerminate" ] containsObject:event];
 	}
 	return [@[ @"create", @"enable", @"disable", @"reenable", @"start", @"manualStart", @"complete",
@@ -454,14 +527,6 @@ WFIsCmmnExpressionText(NSString *text)
 /* A stage's plan items, read into it. */
 + (BOOL)readStage:(NSXMLElement *)stage into:(WFCasePlanItem *)item context:(WFCmmnReadContext *)context
 {
-	for (NSXMLElement *child in [self children:stage of:WFCmmnNamespace]) {
-		NSString *name = [child localName];
-		if ([name isEqualToString:@"planningTable"] || [name isEqualToString:@"discretionaryItem"]) {
-			[self fail:context message:@"%@: discretionary items and planning tables are not supported",
-				item.planItemId];
-			return NO;
-		}
-	}
 	for (NSXMLElement *extension in [self children:[self child:stage named:@"extensionElements"]
 	                                           of:WFCamundaCmmnNamespace]) {
 		[self fail:context message:@"%@: camunda:%@ is not supported", item.planItemId, [extension localName]];
@@ -476,6 +541,95 @@ WFIsCmmnExpressionText(NSString *text)
 		[children addObject:child];
 	}
 	item.children = children;
+	NSMutableArray *discretionary = [NSMutableArray array];
+	for (NSXMLElement *table in [self children:stage named:@"planningTable"]) {
+		if (![self readTable:table into:discretionary stage:item rules:@[] context:context]) {
+			return NO;
+		}
+	}
+	item.discretionaryItems = discretionary;
+	return YES;
+}
+
+/* The applicability rules a table item names (applicabilityRuleRefs). */
++ (NSArray<WFCaseRule *> *)applicabilityRulesOf:(NSXMLElement *)element
+                                           what:(NSString *)what
+                                        context:(WFCmmnReadContext *)context
+{
+	NSMutableArray *rules = [NSMutableArray array];
+	for (NSString *ref in [[self attr:@"applicabilityRuleRefs" of:element] ?: @""
+	                        componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]) {
+		if ([ref length] == 0) {
+			continue;
+		}
+		NSXMLElement *ruleElement = [context.applicabilityRules objectForKey:ref];
+		if (ruleElement == nil) {
+			return [self fail:context message:@"%@: applicabilityRuleRefs %@ names no applicability rule of the case",
+				what, ref];
+		}
+		WFCaseRule *rule = [[WFCaseRule alloc] init];
+		rule.ruleId = ref;
+		rule.name = [self attr:@"name" of:ruleElement];
+		if ([self child:ruleElement named:@"condition"] != nil) {
+			rule.condition = [self conditionOf:ruleElement what:[NSString stringWithFormat:@"%@: applicability rule %@",
+			                                                     what, ref]
+			                           context:context];
+			if (rule.condition == nil) {
+				return nil;
+			}
+		}
+		[rules addObject:rule];
+	}
+	return rules;
+}
+
+/* A planning table's discretionary items, its nested tables' too, planned
+ * into the stage; each applicable while its own rules and its tables'
+ * hold. */
++ (BOOL)readTable:(NSXMLElement *)table
+             into:(NSMutableArray<WFCasePlanItem *> *)items
+            stage:(WFCasePlanItem *)stage
+            rules:(NSArray<WFCaseRule *> *)outer
+          context:(WFCmmnReadContext *)context
+{
+	NSString *tableId = [self attr:@"id" of:table] ?: stage.planItemId;
+	if ([self attr:@"authorizedRoleRefs" of:table] != nil) {
+		[self fail:context message:@"%@: authorizedRoleRefs is not supported: the engine has no case roles", tableId];
+		return NO;
+	}
+	NSArray *own = [self applicabilityRulesOf:table what:tableId context:context];
+	if (own == nil) {
+		return NO;
+	}
+	NSArray *rules = [outer arrayByAddingObjectsFromArray:own];
+	for (NSXMLElement *child in [self children:table of:WFCmmnNamespace]) {
+		NSString *name = [child localName];
+		if ([name isEqualToString:@"planningTable"]) {
+			if (![self readTable:child into:items stage:stage rules:rules context:context]) {
+				return NO;
+			}
+		} else if ([name isEqualToString:@"discretionaryItem"]) {
+			NSString *itemId = [self attr:@"id" of:child] ?: tableId;
+			if ([self attr:@"authorizedRoleRefs" of:child] != nil) {
+				[self fail:context message:@"%@: authorizedRoleRefs is not supported: the engine has no case roles",
+					itemId];
+				return NO;
+			}
+			NSArray *itemRules = [self applicabilityRulesOf:child what:itemId context:context];
+			WFCasePlanItem *item = itemRules != nil ? [self planItem:child parent:stage context:context] : nil;
+			if (item == nil) {
+				return NO;
+			}
+			if (item.kind == WFCasePlanItemKindMilestone || item.kind == WFCasePlanItemKindEventListener) {
+				[self fail:context message:@"%@: a discretionary item is a task or a stage, not a %@", itemId,
+					item.activityType];
+				return NO;
+			}
+			item.discretionary = YES;
+			item.applicabilityRules = [rules arrayByAddingObjectsFromArray:itemRules];
+			[items addObject:item];
+		}
+	}
 	return YES;
 }
 
@@ -510,8 +664,12 @@ WFIsCmmnExpressionText(NSString *text)
 {
 	NSString *sentryId = [self attr:@"id" of:element];
 	NSMutableArray *parts = [NSMutableArray array];
-	if ([[self children:element named:@"caseFileItemOnPart"] count] > 0) {
-		return [self fail:context message:@"%@: case file items are not supported", sentryId];
+	for (NSXMLElement *onPart in [self children:element named:@"caseFileItemOnPart"]) {
+		WFCaseOnPart *part = [self caseFileItemPart:onPart what:sentryId context:context];
+		if (part == nil) {
+			return nil;
+		}
+		[parts addObject:part];
 	}
 	for (NSXMLElement *onPart in [self children:element named:@"planItemOnPart"]) {
 		if ([self attr:@"sentryRef" of:onPart] != nil || [self child:onPart named:@"exitCriterionRef"] != nil
@@ -574,6 +732,34 @@ WFIsCmmnExpressionText(NSString *text)
 	return sentry;
 }
 
+/* A case file item's on part, or start trigger: the case variable of
+ * its name, created, updated (replace too) or deleted. */
++ (WFCaseOnPart *)caseFileItemPart:(NSXMLElement *)element what:(NSString *)what context:(WFCmmnReadContext *)context
+{
+	NSString *source = [self attr:@"sourceRef" of:element];
+	NSString *event = [[[self child:element named:@"standardEvent"] stringValue]
+		stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	NSString *name = source != nil ? [context.caseFileItems objectForKey:source] : nil;
+	if (name == nil) {
+		return [self fail:context message:@"%@: sourceRef %@ is no case file item of the case", what,
+			source ?: @"(none)"];
+	}
+	NSDictionary *events = @{ @"create": @"create", @"update": @"update", @"replace": @"update", @"delete": @"delete" };
+	NSString *variableEvent = event != nil ? [events objectForKey:event] : nil;
+	if (variableEvent == nil) {
+		return [self fail:context message:
+			@"%@: a case file item's %@ is not supported: the item is a case variable, created, updated, replaced or deleted",
+			what, [event length] > 0 ? event : @"(missing) event"];
+	}
+	WFCaseOnPart *part = [[WFCaseOnPart alloc] init];
+	part.sourceRef = source;
+	part.standardEvent = event;
+	part.caseFileItemPart = YES;
+	part.variableName = name;
+	part.variableEvent = variableEvent;
+	return part;
+}
+
 /* A rule of an item control: present with no condition, it holds. */
 + (WFCaseRule *)rule:(NSString *)name
                   in:(NSXMLElement *)control
@@ -623,11 +809,12 @@ WFIsCmmnExpressionText(NSString *text)
 	NSDictionary *kinds = @{ @"stage": @(WFCasePlanItemKindStage), @"humanTask": @(WFCasePlanItemKindHumanTask),
 		@"processTask": @(WFCasePlanItemKindProcessTask), @"caseTask": @(WFCasePlanItemKindCaseTask),
 		@"decisionTask": @(WFCasePlanItemKindDecisionTask), @"task": @(WFCasePlanItemKindTask),
-		@"milestone": @(WFCasePlanItemKindMilestone) };
+		@"milestone": @(WFCasePlanItemKindMilestone), @"eventListener": @(WFCasePlanItemKindEventListener),
+		@"userEventListener": @(WFCasePlanItemKindEventListener),
+		@"timerEventListener": @(WFCasePlanItemKindEventListener) };
 	NSNumber *kind = [kinds objectForKey:type];
 	if (kind == nil) {
-		return [self fail:context message:@"%@: %@ is not supported", itemId,
-			[type hasSuffix:@"Listener"] ? @"an event listener" : type];
+		return [self fail:context message:@"%@: %@ is not supported", itemId, type];
 	}
 	WFCasePlanItem *item = [[WFCasePlanItem alloc] init];
 	item.planItemId = itemId;
@@ -641,6 +828,9 @@ WFIsCmmnExpressionText(NSString *text)
 	[context.orderedPlanItems addObject:item];
 
 	NSXMLElement *control = [self child:element named:@"itemControl"] ?: [self child:definition named:@"defaultControl"];
+	if (item.kind == WFCasePlanItemKindEventListener) {
+		return [self readListener:definition element:element control:control item:item context:context] ? item : nil;
+	}
 	BOOL found = NO;
 	item.manualActivationRule = [self rule:@"manualActivationRule" in:control item:itemId context:context found:&found];
 	if (found && item.kind == WFCasePlanItemKindMilestone) {
@@ -694,6 +884,82 @@ WFIsCmmnExpressionText(NSString *text)
 	}
 }
 
+/* An event listener: waits, available, until it occurs. It has no
+ * criteria or item control (CMMN 1.1, 5.4.7). */
++ (BOOL)readListener:(NSXMLElement *)definition
+             element:(NSXMLElement *)element
+             control:(NSXMLElement *)control
+                item:(WFCasePlanItem *)item
+             context:(WFCmmnReadContext *)context
+{
+	NSString *itemId = item.planItemId;
+	if ([[self children:element named:@"entryCriterion"] count] > 0
+	    || [[self children:element named:@"exitCriterion"] count] > 0) {
+		[self fail:context message:@"%@: an event listener has no entry or exit criteria", itemId];
+		return NO;
+	}
+	if ([[self children:control of:WFCmmnNamespace] count] > 0) {
+		[self fail:context message:@"%@: an event listener has no item control", itemId];
+		return NO;
+	}
+	item.entryCriteria = @[];
+	item.exitCriteria = @[];
+	if ([self attr:@"authorizedRoleRefs" of:definition] != nil) {
+		[self fail:context message:@"%@: authorizedRoleRefs is not supported: the engine has no case roles", itemId];
+		return NO;
+	}
+	if (![item.activityType isEqualToString:@"timerEventListener"]) {
+		return YES;
+	}
+	NSXMLElement *expression = [self child:definition named:@"timerExpression"];
+	NSXMLElement *body = [self child:expression named:@"body"];
+	NSString *text = [[(body ?: expression) stringValue]
+		stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if ([text length] == 0) {
+		[self fail:context message:@"%@: a timer event listener needs a timerExpression", itemId];
+		return NO;
+	}
+	if (WFIsCmmnExpressionText(text)) {
+		WFFeelExpression *computed = [self expression:text language:[self attr:@"language" of:expression]
+		                                         what:[NSString stringWithFormat:@"%@: timerExpression", itemId]
+		                                      context:context];
+		if (computed == nil) {
+			return NO;
+		}
+		/* A duration, or else a date, as the value turns out. */
+		item.timer = [[WFTimer alloc] initWithKind:WFTimerKindDuration expression:computed];
+	} else {
+		item.timer = [WFTimer timerWithKind:WFTimerKindDuration text:text]
+			?: [WFTimer timerWithKind:WFTimerKindDate text:text];
+		if (item.timer == nil) {
+			[self fail:context message:@"%@: timerExpression %@ is not an ISO-8601 duration or date%@", itemId, text,
+				WFTimerLiteral(WFTimerKindCycle, text) != nil ? @": a listener occurs once, so it has no cycle" : @""];
+			return NO;
+		}
+	}
+	NSXMLElement *start = [self child:definition named:@"planItemStartTrigger"];
+	NSXMLElement *fileStart = [self child:definition named:@"caseFileItemStartTrigger"];
+	if (start != nil) {
+		NSString *source = [self attr:@"sourceRef" of:start];
+		NSString *event = [[[self child:start named:@"standardEvent"] stringValue]
+			stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		if ([source length] == 0 || [event length] == 0) {
+			[self fail:context message:@"%@: a planItemStartTrigger needs a sourceRef and a standardEvent", itemId];
+			return NO;
+		}
+		WFCaseOnPart *part = [[WFCaseOnPart alloc] init];
+		part.sourceRef = source;
+		part.standardEvent = event;
+		item.timerStart = part;
+	} else if (fileStart != nil) {
+		item.timerStart = [self caseFileItemPart:fileStart what:itemId context:context];
+		if (item.timerStart == nil) {
+			return NO;
+		}
+	}
+	return YES;
+}
+
 + (BOOL)readHumanTask:(NSXMLElement *)definition item:(WFCasePlanItem *)item context:(WFCmmnReadContext *)context
 {
 	if ([self attr:@"performerRef" of:definition] != nil) {
@@ -701,10 +967,13 @@ WFIsCmmnExpressionText(NSString *text)
 			item.planItemId];
 		return NO;
 	}
-	if ([self child:definition named:@"planningTable"] != nil) {
-		[self fail:context message:@"%@: discretionary items and planning tables are not supported", item.planItemId];
-		return NO;
+	NSMutableArray *discretionary = [NSMutableArray array];
+	for (NSXMLElement *table in [self children:definition named:@"planningTable"]) {
+		if (![self readTable:table into:discretionary stage:item.parent rules:@[] context:context]) {
+			return NO;
+		}
 	}
+	item.discretionaryItems = discretionary;
 	for (NSString *unsupported in @[ @"formKey", @"formRef" ]) {
 		if ([self camunda:unsupported of:definition] != nil) {
 			[self fail:context message:@"%@: camunda:%@ is not supported on a case's human task", item.planItemId,

@@ -74,12 +74,12 @@
 	for (NSString *action in @[ @"StartProcessInstance", @"CorrelateMessage", @"Complete", @"Claim", @"Unclaim",
 	                            @"Assign", @"Suspend", @"Activate", @"Cancel", @"SetVariables", @"RemoveVariables",
 	                            @"SubmitForm", @"SubmitStartForm", @"Deploy", @"Execute", @"SetRetries",
-	                            @"StartActivity", @"CompleteAdHocSubProcess" ]) {
+	                            @"StartActivity", @"CompleteAdHocSubProcess", @"Occur", @"PlanItem" ]) {
 		NSString *declared = [NSString stringWithFormat:@"<Action Name=\"%@\"", action];
 		XCTAssertTrue([xml rangeOfString:declared].location != NSNotFound, @"%@", action);
 	}
 	for (NSString *function in @[ @"FormInstance", @"StartFormInstance", @"ActiveActivities", @"Bpmn",
-	                              @"EnabledActivities" ]) {
+	                              @"EnabledActivities", @"DiscretionaryItems" ]) {
 		NSString *declared = [NSString stringWithFormat:@"<Function Name=\"%@\"", function];
 		XCTAssertTrue([xml rangeOfString:declared].location != NSNotFound, @"%@", function);
 	}
@@ -689,6 +689,58 @@
 		(NSInteger)2);
 }
 
+
+/* A case worker has a user event listener occur, and plans what the
+ * case's planning table offers. */
+- (void)testODataOccursAndPlans
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	ODataService *service = [self serviceFor:engine];
+	NSString *cmmn = @"<cmmn:definitions xmlns:cmmn=\"http://www.omg.org/spec/CMMN/20151109/MODEL\" id=\"d\">"
+		@"<cmmn:case id=\"claim\"><cmmn:casePlanModel id=\"plan\">"
+		@"<cmmn:planItem id=\"go\" definitionRef=\"goDef\"/>"
+		@"<cmmn:planItem id=\"work\" definitionRef=\"workDef\"><cmmn:entryCriterion sentryRef=\"s\"/></cmmn:planItem>"
+		@"<cmmn:sentry id=\"s\"><cmmn:planItemOnPart sourceRef=\"go\"><cmmn:standardEvent>occur</cmmn:standardEvent>"
+		@"</cmmn:planItemOnPart></cmmn:sentry>"
+		@"<cmmn:userEventListener id=\"goDef\"/><cmmn:task id=\"workDef\"/><cmmn:task id=\"noteDef\"/>"
+		@"<cmmn:planningTable id=\"t\"><cmmn:discretionaryItem id=\"note\" definitionRef=\"noteDef\"/>"
+		@"</cmmn:planningTable></cmmn:casePlanModel></cmmn:case></cmmn:definitions>";
+	XCTAssertNotNil([engine.repositoryService deployResources:@{ @"claim.cmmn": [cmmn dataUsingEncoding:NSUTF8StringEncoding] }
+	                                                     name:@"claim" filterDuplicates:NO error:&error], @"%@", error);
+	NSString *cid = [engine.caseService createCaseInstanceByKey:@"claim" businessKey:nil variables:nil
+	                                                      error:&error].caseInstanceId;
+	XCTAssertNotNil(cid, @"%@", error);
+	NSDictionary *worker = @{ @"X-User": @"ann", @"X-Scopes": @"Cases.Work" };
+	NSString *root = [NSString stringWithFormat:@"CaseExecutions('%@')", cid];
+	NSDictionary *items = [self send:@"GET" path:[root stringByAppendingString:@"/WorkflowKit.DiscretionaryItems()"]
+	                            body:nil headers:worker service:service];
+	XCTAssertEqual([self statusOf:items], (NSInteger)200, @"%@", [items objectForKey:@"text"]);
+	XCTAssertEqualObjects([[self jsonOf:items] objectForKey:@"value"], @[ @"note" ]);
+	NSDictionary *planned = [self send:@"POST" path:[root stringByAppendingString:@"/WorkflowKit.PlanItem"]
+	                              body:@{ @"PlanItemId": @"note", @"Variables": @{ @"why": @"later" } }
+	                           headers:worker service:service];
+	XCTAssertEqual([self statusOf:planned], (NSInteger)204, @"%@", [planned objectForKey:@"text"]);
+	XCTAssertEqual(([self statusOf:[self send:@"POST" path:[root stringByAppendingString:@"/WorkflowKit.PlanItem"]
+	                                     body:@{ @"PlanItemId": @"work" } headers:worker service:service]]),
+		(NSInteger)404, @"no discretionary item");
+
+	NSString *go = nil;
+	for (WFCaseExecution *execution in [engine.caseService caseExecutionsOfCaseInstance:cid]) {
+		if ([execution.activityId isEqualToString:@"go"]) {
+			go = [NSString stringWithFormat:@"CaseExecutions('%@')", execution.caseExecutionId];
+		}
+	}
+	NSDictionary *occurred = [self send:@"POST" path:[go stringByAppendingString:@"/WorkflowKit.Occur"] body:nil
+	                            headers:worker service:service];
+	XCTAssertEqual([self statusOf:occurred], (NSInteger)204, @"%@", [occurred objectForKey:@"text"]);
+	NSMutableDictionary *states = [NSMutableDictionary dictionary];
+	for (WFCaseExecution *execution in [engine.caseService caseExecutionsOfCaseInstance:cid]) {
+		[states setObject:execution.state forKey:execution.activityId];
+	}
+	XCTAssertEqualObjects(states, (@{ @"plan": @"active", @"work": @"active", @"note": @"active" }));
+	XCTAssertEqualObjects([[engine.caseService variablesOfCaseExecution:cid error:&error] objectForKey:@"why"], @"later");
+}
 
 /* Cases through the API: created, their executions and variables read,
  * worked by case workers with their scope, each tenant's apart. */

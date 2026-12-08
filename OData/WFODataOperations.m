@@ -84,6 +84,15 @@
 /* The case instance's. */
 - (void)setVariablesWithVariables:(NSDictionary *)variables reply:(ODataReply *)reply;
 - (void)removeVariablesWithNames:(NSArray *)names reply:(ODataReply *)reply;
+/* A user event listener's. */
+- (void)occur:(ODataReply *)reply;
+/* In a stage, or through a human task: one of DiscretionaryItems(). */
+- (void)planItemWithPlanItemId:(NSString *)planItemId variables:(NSDictionary *)variables reply:(ODataReply *)reply;
+@end
+
+@protocol WFODataCaseExecutionFunctions <ODataFunctions>
+/* The discretionary items that can be planned now, by plan item id. */
+- (NSArray *)discretionaryItems:(ODataReply *)reply;
 @end
 
 @protocol WFODataDefinitionActions <ODataActions>
@@ -883,14 +892,15 @@ WFODataJSONValue(id value)
 
 @end
 
-@interface WFCaseExecutionEntity (WFOData) <WFODataCaseExecutionActions>
+@interface WFCaseExecutionEntity (WFOData) <WFODataCaseExecutionActions, WFODataCaseExecutionFunctions>
 @end
 
 @implementation WFCaseExecutionEntity (WFOData)
 
 + (NSDictionary *)ODataOperationTypes
 {
-	return @{ @"removeVariablesWithNames:reply:.names": @"Collection(Edm.String)" };
+	return @{ @"removeVariablesWithNames:reply:.names": @"Collection(Edm.String)",
+	          @"discretionaryItems:": @"Collection(Edm.String)" };
 }
 
 + (NSDictionary *)ODataOperationScopes
@@ -898,7 +908,9 @@ WFODataJSONValue(id value)
 	NSArray *work = @[ WFODataScopeCaseWork, WFODataScopeOperationsManage ];
 	return @{ @"manualStartWithVariables:reply:": work, @"disable:": work, @"reenable:": work,
 	          @"completeWithVariables:reply:": work, @"terminate:": work, @"close:": work,
-	          @"setVariablesWithVariables:reply:": work, @"removeVariablesWithNames:reply:": work };
+	          @"setVariablesWithVariables:reply:": work, @"removeVariablesWithNames:reply:": work,
+	          @"occur:": work, @"planItemWithPlanItemId:variables:reply:": work,
+	          @"discretionaryItems:": @[ WFODataScopeCaseWork, WFODataScopeOperationsRead ] };
 }
 
 - (WFCaseService *)wf_caseServiceFor:(ODataReply *)reply
@@ -964,6 +976,35 @@ WFODataJSONValue(id value)
 	BOOL done = [[self wf_caseServiceFor:reply] removeVariables:WFODataValue(names) ?: @[]
 	                                            ofCaseExecution:self.caseExecutionId error:&error];
 	WFODataFinish(reply, done, error);
+}
+
+- (void)occur:(ODataReply *)reply
+{
+	NSError *error = nil;
+	BOOL done = [[self wf_caseServiceFor:reply] occurCaseExecution:self.caseExecutionId error:&error];
+	WFODataFinish(reply, done, error);
+}
+
+- (void)planItemWithPlanItemId:(NSString *)planItemId variables:(NSDictionary *)variables reply:(ODataReply *)reply
+{
+	NSError *error = nil;
+	WFCaseExecution *planned = [[self wf_caseServiceFor:reply] planDiscretionaryItem:WFODataValue(planItemId)
+	                                                                 inCaseExecution:self.caseExecutionId
+	                                                                       variables:WFODataValue(variables)
+	                                                                           error:&error];
+	WFODataFinish(reply, planned != nil, error);
+}
+
+- (NSArray *)discretionaryItems:(ODataReply *)reply
+{
+	NSError *error = nil;
+	NSArray *items = [[self wf_caseServiceFor:reply] discretionaryItemsOfCaseExecution:self.caseExecutionId
+	                                                                             error:&error];
+	if (items == nil) {
+		[reply failWithError:WFODataError(error)];
+		return nil;
+	}
+	return [items valueForKey:@"planItemId"];
 }
 
 @end

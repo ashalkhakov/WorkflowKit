@@ -23,6 +23,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite, copy) NSString *jobType;
 @property (nonatomic, readwrite, copy) NSString *activityId;
 @property (nonatomic, readwrite, copy) NSString *processInstanceId;
+@property (nonatomic, readwrite, copy) NSString *caseExecutionId;
 @property (nonatomic, readwrite, copy) NSString *definitionId;
 @property (nonatomic, readwrite, copy) NSDate *dueDate;
 @property (nonatomic, readwrite) NSInteger retries;
@@ -40,6 +41,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	job.jobType = entity.jobType;
 	job.activityId = entity.activityId;
 	job.processInstanceId = entity.processInstanceId;
+	job.caseExecutionId = entity.caseExecutionId;
 	job.definitionId = entity.definitionId ?: entity.execution.definitionId;
 	job.dueDate = entity.dueDate;
 	job.retries = entity.retries;
@@ -125,6 +127,12 @@ WFServiceError(WFErrorCode code, NSString *message)
 {
 	return [self jobsMatching:[NSPredicate predicateWithFormat:@"definitionId == %@",
 		definitionId]];
+}
+
+- (NSArray<WFJob *> *)jobsForCaseExecution:(NSString *)caseExecutionId
+{
+	return [self jobsMatching:[NSPredicate predicateWithFormat:@"caseExecutionId == %@",
+		caseExecutionId ?: @""]];
 }
 
 - (WFJob *)jobWithId:(NSString *)jobId
