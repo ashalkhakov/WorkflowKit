@@ -9,6 +9,8 @@
 
 @implementation WFSoundnessTests
 
+static NSString *WFCollaboration(NSString *buyer, NSString *supplier, NSString *messages);
+
 static NSString *
 WFProcess(NSString *body)
 {
@@ -38,7 +40,7 @@ static NSArray<NSString *> *
 WFSoundnessPhrases(void)
 {
 	return @[@"can never run", @"two tokens can be on it", @"waits for ever", @"a token stops here",
-		@"never received",
+		@"never received", @"messages can be waiting",
 		@"for ever without ending", @"is reached twice", @"states to explore"];
 }
 
@@ -267,8 +269,105 @@ WFSoundnessPhrases(void)
 		@"      <sequenceFlow id=\"i6\" sourceRef=\"ijoin\" targetRef=\"ie\"/>\n"
 		@"    </subProcess><endEvent id=\"e\"/>\n"
 		stringByAppendingString:WFFlows(@"s>inner inner>e")]);
-	[self assertFindingsOn:xml contain:@"ijoin" saying:@"waits for ever"];
-	XCTAssertEqual([[self findingsOn:xml] count], 2u, @"%@", [self findingsOn:xml]);
+	[self assertFindingsOn:xml contain:@"ijoin" saying:@"waits for ever for a flow no token comes down (after s, inner, is, ix, "];
+	[self assertFindingsOn:xml contain:@"ie" saying:@"can never run"];
+	[self assertFindingsOn:xml contain:@"e" saying:@"can never run"];
+	XCTAssertEqual([[self findingsOn:xml] count], 3u, @"its inside holds the process up: %@", [self findingsOn:xml]);
+}
+
+/* A subprocess's inside with its boundary events: an error end caught by
+ * an error boundary event; a timer that interrupts what runs inside. */
+- (void)testSubprocessesBoundaryEventsAreSound
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><subProcess id=\"inner\">\n"
+		@"      <startEvent id=\"is\"/><userTask id=\"check\"/><exclusiveGateway id=\"ok\"/>\n"
+		@"      <endEvent id=\"fine\"/><endEvent id=\"bad\"><errorEventDefinition/></endEvent>\n"
+		@"      <sequenceFlow id=\"i1\" sourceRef=\"is\" targetRef=\"check\"/>\n"
+		@"      <sequenceFlow id=\"i2\" sourceRef=\"check\" targetRef=\"ok\"/>\n"
+		@"      <sequenceFlow id=\"i3\" sourceRef=\"ok\" targetRef=\"fine\"/>\n"
+		@"      <sequenceFlow id=\"i4\" sourceRef=\"ok\" targetRef=\"bad\"/>\n"
+		@"    </subProcess>\n"
+		@"    <boundaryEvent id=\"failed\" attachedToRef=\"inner\"><errorEventDefinition/></boundaryEvent>\n"
+		@"    <boundaryEvent id=\"late\" attachedToRef=\"inner\"><timerEventDefinition><timeDuration>P1D</timeDuration>"
+		@"</timerEventDefinition></boundaryEvent>\n"
+		@"    <userTask id=\"repair\"/><exclusiveGateway id=\"m\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>inner inner>m failed>repair repair>m late>m m>e")]);
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+/* An error boundary event on a subprocess nothing inside can throw from:
+ * it never fires. */
+- (void)testAnErrorNothingThrowsNeverComes
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><subProcess id=\"inner\">\n"
+		@"      <startEvent id=\"is\"/><userTask id=\"check\"/><endEvent id=\"ie\"/>\n"
+		@"      <sequenceFlow id=\"i1\" sourceRef=\"is\" targetRef=\"check\"/>\n"
+		@"      <sequenceFlow id=\"i2\" sourceRef=\"check\" targetRef=\"ie\"/>\n"
+		@"    </subProcess>\n"
+		@"    <boundaryEvent id=\"failed\" attachedToRef=\"inner\"><errorEventDefinition/></boundaryEvent>\n"
+		@"    <userTask id=\"repair\"/><exclusiveGateway id=\"m\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>inner inner>m failed>repair repair>m m>e")]);
+	[self assertFindingsOn:xml contain:@"failed" saying:@"can never run"];
+	NSString *throwing = [xml stringByReplacingOccurrencesOfString:@"<userTask id=\"check\"/>"
+	                                                    withString:@"<serviceTask id=\"check\" camunda:type=\"external\" camunda:topic=\"t\"/>"];
+	XCTAssertEqualObjects([self findingsOn:throwing], @[], @"a service task may throw one");
+}
+
+/* Event subprocesses run inside their scope: a non-interrupting one
+ * beside it, an interrupting one instead of what runs there; an error
+ * event subprocess catches an error end event. */
+- (void)testEventSubprocessesAreSound
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><userTask id=\"work\"/><exclusiveGateway id=\"ok\"/>\n"
+		@"    <endEvent id=\"e\"/><endEvent id=\"bad\"><errorEventDefinition/></endEvent>\n"
+		@"    <subProcess id=\"remind\" triggeredByEvent=\"true\">\n"
+		@"      <startEvent id=\"rs\" isInterrupting=\"false\"><timerEventDefinition><timeDuration>PT1H</timeDuration>"
+		@"</timerEventDefinition></startEvent><userTask id=\"nudge\"/><endEvent id=\"re\"/>\n"
+		@"      <sequenceFlow id=\"r1\" sourceRef=\"rs\" targetRef=\"nudge\"/>\n"
+		@"      <sequenceFlow id=\"r2\" sourceRef=\"nudge\" targetRef=\"re\"/>\n"
+		@"    </subProcess>\n"
+		@"    <subProcess id=\"recover\" triggeredByEvent=\"true\">\n"
+		@"      <startEvent id=\"es\"><errorEventDefinition/></startEvent><userTask id=\"fix\"/><endEvent id=\"ee\"/>\n"
+		@"      <sequenceFlow id=\"e1\" sourceRef=\"es\" targetRef=\"fix\"/>\n"
+		@"      <sequenceFlow id=\"e2\" sourceRef=\"fix\" targetRef=\"ee\"/>\n"
+		@"    </subProcess>\n"
+		stringByAppendingString:WFFlows(@"s>work work>ok ok>e ok>bad")]);
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+/* More messages waiting on one flow than are counted: said, not passed
+ * over. */
+- (void)testTooManyMessagesWaitingIsSaid
+{
+	NSString *xml = WFCollaboration(
+		[@"    <startEvent id=\"s\"/><exclusiveGateway id=\"again\"/><sendTask id=\"order\" messageRef=\"Order\"/>"
+			@"<exclusiveGateway id=\"more\"/><endEvent id=\"e\"/>\n"
+			stringByAppendingString:WFFlows(@"s>again again>order order>more more>again more>e")],
+		[@"    <startEvent id=\"t\"/><userTask id=\"slow\"/><receiveTask id=\"get\" messageRef=\"Order\"/>"
+			@"<endEvent id=\"done\"/>\n"
+			stringByAppendingString:[WFFlows(@"t>slow slow>get get>done")
+				stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]],
+		@"order>get");
+	[self assertFindingsOn:xml contain:@"message1" saying:@"more than two of its messages can be waiting at once"];
+}
+
+/* A message received inside a subprocess: the other pool's send is
+ * followed in. */
+- (void)testMessagesReachInsideSubprocesses
+{
+	NSString *xml = WFCollaboration(
+		[@"    <startEvent id=\"s\"/><sendTask id=\"order\" messageRef=\"Order\"/><subProcess id=\"await\">"
+			@"<startEvent id=\"as\"/><receiveTask id=\"wait\" messageRef=\"Answer\"/><endEvent id=\"ae\"/>"
+			@"<sequenceFlow id=\"a1\" sourceRef=\"as\" targetRef=\"wait\"/>"
+			@"<sequenceFlow id=\"a2\" sourceRef=\"wait\" targetRef=\"ae\"/></subProcess><endEvent id=\"e\"/>\n"
+			stringByAppendingString:WFFlows(@"s>order order>await await>e")],
+		[@"    <startEvent id=\"got\"><messageEventDefinition messageRef=\"Order\"/></startEvent>"
+			@"<exclusiveGateway id=\"x\"/><sendTask id=\"answer\" messageRef=\"Answer\"/>"
+			@"<exclusiveGateway id=\"m\"/><endEvent id=\"done\"/>\n"
+			stringByAppendingString:[WFFlows(@"got>x x>answer x>m answer>m m>done")
+				stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]],
+		@"order>got answer>wait");
+	[self assertFindingsOn:xml contain:@"wait" saying:@"waits for ever for a message that is not sent"];
 }
 
 /* Two pools, a buyer and a supplier, joined by the message flows given:
