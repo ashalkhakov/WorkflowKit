@@ -703,7 +703,9 @@ WFIsConflict(NSError *error)
 		                              predicate:[NSPredicate predicateWithFormat:
 		                                  @"dueDate <= %@ AND retries > 0 AND (lockExpiration == nil OR lockExpiration < %@)",
 		                                  now, now]
-		                                   sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"dueDate"
+		                                   sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"priority"
+		                                                                           ascending:NO],
+		                                           [NSSortDescriptor sortDescriptorWithKey:@"dueDate"
 		                                                                           ascending:YES] ]
 		                                  limit:WF_BATCH]) {
 			[jobs addObject:@[ job.jobId, job.processInstanceId ?: [NSNull null],

@@ -25,8 +25,9 @@ only, and it has two windows:
   - controls to suspend and resume a definition or a running instance,
     cancel a running instance, retry a failed job, retry what an open
     incident is about (a failed job or external task, given an attempt
-    again, which resolves the incident), and deploy BPMN, DMN and form
-    files.
+    again, which resolves the incident). It deploys nothing: processes
+    are deployed as the server launches, from what wf-build built
+    (`../../docs/deployments.md`).
 
 Forms are the engine's XForms documents, rendered by XFormsKit. The
 server holds the instance a form opens with; the app puts it into the
@@ -47,9 +48,9 @@ XForms form; the form is sent with its button, or ⌘Return.
 ## Running it
 
 Start a server, for example `make -C Server run` at the top of this
-repository on GNUstep, or the `wf-serve` scheme in Xcode: either deploys
-the purchase request and every example process (`Examples/Processes`),
-with the example plugin they call. Then open the
+repository on GNUstep, or the `wf-serve` scheme in Xcode: either builds
+the purchase request and every example process (`Examples/Processes`)
+with wf-build and deploys them, with the example plugin they call. Then open the
 app and connect to the service root the server prints, such as
 `http://127.0.0.1:8080/api/`. To connect at launch, give the address on
 the command line:

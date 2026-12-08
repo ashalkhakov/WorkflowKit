@@ -59,6 +59,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchSQLiteTests : WFSQLiteTestCase
+@end
+
+@implementation WFLaunchSQLiteTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingSQLiteTests : WFSQLiteTestCase
 @end
 

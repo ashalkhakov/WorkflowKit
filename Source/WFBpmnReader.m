@@ -107,6 +107,19 @@ WFIgnoredElements(void)
 	return [[element attributeForLocalName:name URI:namespace] stringValue];
 }
 
+/* The camunda: extension element of the name in the element's
+ * extensionElements; nil for none. */
++ (NSXMLElement *)camundaExtension:(NSString *)name of:(NSXMLElement *)element
+{
+	for (NSXMLElement *extension in [self children:[self child:element named:@"extensionElements"]
+	                                             of:WFCamundaNamespace]) {
+		if ([[extension localName] isEqualToString:name]) {
+			return extension;
+		}
+	}
+	return nil;
+}
+
 + (NSString *)trimmed:(NSString *)text
 {
 	return [text stringByTrimmingCharactersInSet:
@@ -303,6 +316,16 @@ WFIgnoredElements(void)
 					processId, priority)];
 			}
 			[builder setDefaultTaskPriority:(NSInteger)value];
+		}
+		NSString *jobPriority = [self attr:@"jobPriority" namespace:WFCamundaNamespace of:process];
+		if (jobPriority != nil) {
+			long long value = 0;
+			if (!WFParseWhole(jobPriority, &value)) {
+				[self fail:context error:WFBpmnError(
+					@"%@: camunda:jobPriority \"%@\" is not a whole number; expressions are not supported yet",
+					processId, jobPriority)];
+			}
+			[builder setDefaultJobPriority:(NSInteger)value];
 		}
 		NSString *ttl = [self attr:@"historyTimeToLive" namespace:WFCamundaNamespace of:process];
 		if ([ttl length] > 0) {
@@ -825,6 +848,17 @@ WFIgnoredElements(void)
 			[self fail:context error:WFBpmnError(
 				@"%@: camunda:taskPriority \"%@\" is not a whole number; expressions are not supported yet",
 				elementId, priority)];
+		}
+	}
+	NSString *jobPriority = [self attr:@"jobPriority" namespace:WFCamundaNamespace of:element];
+	if (jobPriority != nil) {
+		long long value = 0;
+		if (WFParseWhole(jobPriority, &value)) {
+			[builder setJobPriority:(NSInteger)value forElement:elementId];
+		} else {
+			[self fail:context error:WFBpmnError(
+				@"%@: camunda:jobPriority \"%@\" is not a whole number; expressions are not supported yet",
+				elementId, jobPriority)];
 		}
 	}
 	NSXMLElement *extensions = [self child:element named:@"extensionElements"];
@@ -1767,6 +1801,15 @@ WFIsExpressionText(NSString *text)
 		} else {
 			[builder addStart:elementId];
 		}
+		NSString *initiator = [self trimmed:[self attr:@"initiator" namespace:WFCamundaNamespace of:element]];
+		if ([initiator length] > 0) {
+			if (context.inEventSubProcess || context.inEmbeddedSubProcess) {
+				[self fail:context error:WFBpmnError(
+					@"%@: camunda:initiator is for a process's own start event", elementId)];
+				return NO;
+			}
+			[builder setInitiatorVariable:initiator forElement:elementId];
+		}
 		if ([[self attr:@"isInterrupting" of:element] isEqualToString:@"false"]) {
 			[builder setInterrupting:NO forElement:elementId];
 		}
@@ -1886,6 +1929,12 @@ WFIsExpressionText(NSString *text)
 		if ([assignment count] > 0) {
 			[builder setAssignment:assignment forElement:elementId];
 		}
+	} else if ([@[ @"serviceTask", @"sendTask", @"businessRuleTask" ] containsObject:name]
+	           && [self camundaExtension:@"connector" of:element] != nil) {
+		[self fail:context error:WFBpmnError(
+			@"%@: camunda:connector is not supported: the engine has no connectors; make it an external task or give it a delegate",
+			elementId)];
+		return NO;
 	} else if (([name isEqualToString:@"serviceTask"] || [name isEqualToString:@"sendTask"]
 	            || [name isEqualToString:@"businessRuleTask"])
 	           && ([self attr:@"class" namespace:WFCamundaNamespace of:element] != nil

@@ -48,13 +48,13 @@ WKDPlaceIndex(NSXMLElement *parent, NSString *local, NSArray *order)
 }
 
 static void
-WKDWrite(WKDJournal *journal, NSXMLElement *element, NSString *name, NSString *value)
+WKDWrite(NSXMLElement *element, NSString *name, NSString *value)
 {
 	NSString *now = WKDAttribute(element, name);
 	if (value == now || [value isEqualToString:now]) {
 		return;
 	}
-	WKDLogAttribute(journal, element, name, value);
+	WKDSetAttribute(element, name, value);
 }
 
 static NSString *
@@ -67,7 +67,7 @@ WKDNonEmpty(NSString *text)
  * after them left where they are: each out of place moved, each new one
  * put in. */
 static void
-WKDArrange(WKDJournal *journal, NSXMLElement *parent, NSArray<NSXMLElement *> *desired, NSString *uri, NSString *local,
+WKDArrange(NSXMLElement *parent, NSArray<NSXMLElement *> *desired, NSString *uri, NSString *local,
            NSArray *order)
 {
 	NSArray *actual = WKDChildren(parent, uri, local);
@@ -77,7 +77,7 @@ WKDArrange(WKDJournal *journal, NSXMLElement *parent, NSArray<NSXMLElement *> *d
 			continue;
 		}
 		if ([wanted parent] != nil) {
-			WKDLogDetach(journal, wanted);
+			WKDDetach(wanted);
 			actual = WKDChildren(parent, uri, local);
 		}
 		NSUInteger index;
@@ -88,7 +88,7 @@ WKDArrange(WKDJournal *journal, NSXMLElement *parent, NSArray<NSXMLElement *> *d
 		} else {
 			index = WKDPlaceIndex(parent, local, order);
 		}
-		WKDLogInsert(journal, parent, wanted, index);
+		WKDInsertChild(parent, wanted, index);
 		actual = WKDChildren(parent, uri, local);
 	}
 }
@@ -132,7 +132,7 @@ WKDOwner(WKDDmnElement *element)
 
 - (void)writeChanges
 {
-	WKDJournal *journal = self.journal;
+	[self writeRenames];
 	NSHashTable *leaving = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
 	for (WKDDmnElement *element in self.deletedElements) {
 		if (![self containsElement:element]) {
@@ -144,13 +144,19 @@ WKDOwner(WKDDmnElement *element)
 		for (WKDDmnElement *owner = WKDOwner(element); owner != nil; owner = WKDOwner(owner)) {
 			carried = carried || [leaving containsObject:owner];
 		}
+		if ([element isKindOfClass:[WKDDmnDecision class]]) {
+			/* Where it was, for undo to put it back there. */
+			WKDDmnDecision *decision = (WKDDmnDecision *)element;
+			decision.carrierIndex = [decision.element parent] != nil ? [decision.element index] : NSNotFound;
+			decision.shapeIndex = [decision.shapeElement parent] != nil ? [decision.shapeElement index] : NSNotFound;
+		}
 		if (!carried) {
-			WKDLogDetach(journal, element.element);
+			WKDDetach(element.element);
 		}
 		if ([element isKindOfClass:[WKDDmnDecision class]]) {
-			WKDLogDetach(journal, ((WKDDmnDecision *)element).shapeElement);
+			WKDDetach(((WKDDmnDecision *)element).shapeElement);
 		} else if ([element isKindOfClass:[WKDDmnRequirement class]]) {
-			WKDLogDetach(journal, ((WKDDmnRequirement *)element).edgeElement);
+			WKDDetach(((WKDDmnRequirement *)element).edgeElement);
 		}
 	}
 	NSMutableArray *present = [NSMutableArray array];
@@ -162,6 +168,7 @@ WKDOwner(WKDDmnElement *element)
 	[present sortUsingFunction:WKDByDepth context:NULL];
 	NSHashTable *tables = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
 	NSHashTable *rules = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+	NSHashTable *requiring = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
 	for (WKDDmnElement *element in present) {
 		if ([element isKindOfClass:[WKDDmnDecision class]]) {
 			[self writeDecision:(WKDDmnDecision *)element];
@@ -181,6 +188,7 @@ WKDOwner(WKDDmnElement *element)
 			[self writeEntry:entry];
 		} else if ([element isKindOfClass:[WKDDmnRequirement class]]) {
 			[self writeRequirement:(WKDDmnRequirement *)element];
+			[requiring addObject:((WKDDmnRequirement *)element).decision];
 		}
 	}
 	/* What is in a table where the model has it, every entry of a rule
@@ -189,18 +197,62 @@ WKDOwner(WKDDmnElement *element)
 	for (WKDDmnRule *rule in rules) {
 		[self arrangeRule:rule];
 	}
+	for (WKDDmnDecision *decision in requiring) {
+		if (decision.element != nil) {
+			WKDArrange(decision.element, [decision.requirementList valueForKey:@"element"], self.dmn,
+			           @"informationRequirement", WKDDecisionOrder());
+		}
+	}
 	for (WKDDmnDecision *decision in tables) {
 		if (decision.tableElement == nil) {
 			continue;
 		}
 		NSString *dmn = self.dmn;
-		WKDArrange(journal, decision.tableElement, [decision.inputList valueForKey:@"element"], dmn, @"input", WKDTableOrder());
-		WKDArrange(journal, decision.tableElement, [decision.outputList valueForKey:@"element"], dmn, @"output",
+		WKDArrange(decision.tableElement, [decision.inputList valueForKey:@"element"], dmn, @"input", WKDTableOrder());
+		WKDArrange(decision.tableElement, [decision.outputList valueForKey:@"element"], dmn, @"output",
 		           WKDTableOrder());
-		WKDArrange(journal, decision.tableElement, [decision.ruleList valueForKey:@"element"], dmn, @"rule", WKDTableOrder());
+		WKDArrange(decision.tableElement, [decision.ruleList valueForKey:@"element"], dmn, @"rule", WKDTableOrder());
 	}
 	[self.changedElements removeAllObjects];
 	[self.deletedElements removeAllObjects];
+}
+
+/* A decision the model gives another id renamed, and what names it --
+ * requirements' hrefs, the diagram's references -- naming the new one. */
+- (void)writeRenames
+{
+	NSMutableDictionary<NSString *, NSString *> *renamed = [NSMutableDictionary dictionary];
+	for (WKDDmnElement *element in self.changedElements) {
+		if (![element isKindOfClass:[WKDDmnDecision class]] || ![self containsElement:element]) {
+			continue;
+		}
+		NSString *written = WKDAttribute(element.element, @"id"), *now = ((WKDDmnDecision *)element).decisionId;
+		if (written != nil && now != nil && ![written isEqualToString:now]) {
+			[renamed setObject:now forKey:written];
+			WKDSetAttribute(element.element, @"id", now);
+		}
+	}
+	if ([renamed count] == 0) {
+		return;
+	}
+	NSMutableArray *pending = [NSMutableArray arrayWithObject:[self.document rootElement]];
+	while ([pending count] > 0) {
+		NSXMLElement *element = [pending lastObject];
+		[pending removeLastObject];
+		NSString *href = WKDAttribute(element, @"href");
+		if ([href hasPrefix:@"#"] && [renamed objectForKey:[href substringFromIndex:1]] != nil) {
+			WKDSetAttribute(element, @"href", [@"#" stringByAppendingString:[renamed objectForKey:[href substringFromIndex:1]]]);
+		}
+		NSString *now = [renamed objectForKey:WKDAttribute(element, @"dmnElementRef") ?: @""];
+		if (now != nil) {
+			WKDSetAttribute(element, @"dmnElementRef", now);
+		}
+		for (NSXMLNode *child in [element children]) {
+			if ([child kind] == NSXMLElementKind) {
+				[pending addObject:child];
+			}
+		}
+	}
 }
 
 - (NSXMLElement *)newElement:(NSString *)local withId:(NSString *)elementId
@@ -209,7 +261,6 @@ WKDOwner(WKDDmnElement *element)
 	if (elementId != nil) {
 		WKDSetAttribute(element, @"id", elementId);
 	}
-	[self carry:element];
 	return element;
 }
 
@@ -223,22 +274,21 @@ WKDOwner(WKDDmnElement *element)
 	if (child == nil) {
 		child = [self newElement:@"text" withId:nil];
 		[child setStringValue:text ?: @""];
-		WKDLogAdd(self.journal, element, child);
+		WKDAddChild(element, child);
 		return;
 	}
-	WKDLogText(self.journal, child, text ?: @"");
+	WKDSetText(child, text ?: @"");
 }
 
 - (void)place:(NSXMLElement *)child in:(NSXMLElement *)parent order:(NSArray *)order
 {
-	WKDLogInsert(self.journal, parent, child, WKDPlaceIndex(parent, [child localName], order));
+	WKDInsertChild(parent, child, WKDPlaceIndex(parent, [child localName], order));
 }
 
 #pragma mark Decisions
 
 - (void)writeDecision:(WKDDmnDecision *)decision
 {
-	WKDJournal *journal = self.journal;
 	BOOL made = decision.element == nil;
 	if (made) {
 		NSXMLElement *root = [self.document rootElement];
@@ -249,11 +299,18 @@ WKDOwner(WKDDmnElement *element)
 		NSXMLElement *last = [WKDChildren(root, self.dmn, @"decision") lastObject];
 		NSXMLElement *dmndi = WKDChild(root, [self.diagram URI] ?: @"", @"DMNDI");
 		NSUInteger index = last != nil ? [last index] + 1 : dmndi != nil ? [dmndi index] : [root childCount];
-		WKDLogInsert(journal, root, element, index);
+		WKDInsertChild(root, element, index);
+	} else if ([decision.element parent] == nil) {
+		/* Back where it was. */
+		NSXMLElement *root = [self.document rootElement];
+		WKDInsertChild(root, decision.element, decision.carrierIndex);
+		if (decision.shapeElement != nil && [decision.shapeElement parent] == nil && self.diagram != nil) {
+			WKDInsertChild(self.diagram, decision.shapeElement, decision.shapeIndex);
+		}
 	}
 	NSXMLElement *element = decision.element;
-	WKDWrite(journal, element, @"id", decision.decisionId);
-	WKDWrite(journal, element, @"name", WKDNonEmpty(decision.name));
+	WKDWrite(element, @"id", decision.decisionId);
+	WKDWrite(element, @"name", WKDNonEmpty(decision.name));
 	if (decision.table) {
 		if (decision.tableElement == nil) {
 			decision.tableElement = [self newElement:@"decisionTable" withId:decision.tableId];
@@ -262,11 +319,11 @@ WKDOwner(WKDDmnElement *element)
 		NSXMLElement *table = decision.tableElement;
 		NSString *policy = WKDAttribute(table, @"hitPolicy") ?: @"UNIQUE";
 		if (![policy isEqualToString:decision.hitPolicy ?: @"UNIQUE"]) {
-			WKDLogAttribute(journal, table, @"hitPolicy",
+			WKDSetAttribute(table, @"hitPolicy",
 			                [decision.hitPolicy length] == 0 || [decision.hitPolicy isEqualToString:@"UNIQUE"]
 			                    ? nil : decision.hitPolicy);
 		}
-		WKDWrite(journal, table, @"aggregation", WKDNonEmpty(decision.aggregation));
+		WKDWrite(table, @"aggregation", WKDNonEmpty(decision.aggregation));
 	} else {
 		if (decision.variableElement == nil && (made || decision.variableName != nil || decision.variableType != nil)) {
 			decision.variableElement = [self newElement:@"variable" withId:decision.variableId];
@@ -278,10 +335,10 @@ WKDOwner(WKDDmnElement *element)
 		}
 		NSXMLElement *variable = decision.variableElement, *literal = decision.literalElement;
 		if (variable != nil) {
-			WKDWrite(journal, variable, @"name", WKDNonEmpty(decision.variableName));
+			WKDWrite(variable, @"name", WKDNonEmpty(decision.variableName));
 			NSString *type = WKDAttribute(variable, @"typeRef") ?: WKDAttribute(literal, @"typeRef");
 			if (!(type == decision.variableType || [type isEqualToString:decision.variableType])) {
-				WKDWrite(journal, variable, @"typeRef", WKDNonEmpty(decision.variableType));
+				WKDWrite(variable, @"typeRef", WKDNonEmpty(decision.variableType));
 			}
 		}
 		if (literal != nil) {
@@ -341,9 +398,8 @@ WKDOwner(WKDDmnElement *element)
 	WKDSetAttribute(bounds, @"width", WKDFormat(WKDShapeWidth));
 	WKDSetAttribute(bounds, @"x", WKDFormat(any ? right + WKDShapeGap : 160));
 	WKDSetAttribute(bounds, @"y", WKDFormat(top));
-	[self carry:shape];
 	decision.shapeElement = shape;
-	WKDLogAdd(self.journal, diagram, shape);
+	WKDAddChild(diagram, shape);
 }
 
 #pragma mark Requirements
@@ -357,8 +413,13 @@ WKDOwner(WKDDmnElement *element)
 		[element addChild:[self newElement:@"requiredDecision" withId:nil]];
 		requirement.element = element;
 		[self place:element in:requirement.decision.element order:WKDDecisionOrder()];
+	} else if ([requirement.element parent] == nil) {
+		[self place:requirement.element in:requirement.decision.element order:WKDDecisionOrder()];
+		if (requirement.edgeElement != nil && [requirement.edgeElement parent] == nil && self.diagram != nil) {
+			WKDAddChild(self.diagram, requirement.edgeElement);
+		}
 	}
-	WKDWrite(self.journal, WKDChild(requirement.element, dmn, @"requiredDecision"), @"href",
+	WKDWrite(WKDChild(requirement.element, dmn, @"requiredDecision"), @"href",
 	         [@"#" stringByAppendingString:requirement.requiredId]);
 	if (made && self.diagram != nil && requirement.edgeElement == nil) {
 		[self addEdgeFor:requirement];
@@ -388,33 +449,31 @@ WKDOwner(WKDDmnElement *element)
 		WKDSetAttribute(waypoint, @"y", WKDFormat(points[i].y));
 		[edge addChild:waypoint];
 	}
-	[self carry:edge];
 	requirement.edgeElement = edge;
-	WKDLogAdd(self.journal, diagram, edge);
+	WKDAddChild(diagram, edge);
 }
 
 #pragma mark Tables
 
 - (void)writeColumn:(WKDDmnColumn *)column
 {
-	WKDJournal *journal = self.journal;
 	if (column.element == nil) {
 		column.element = [self newElement:column.output ? @"output" : @"input" withId:column.columnId];
 	}
 	NSXMLElement *clause = column.element;
-	WKDWrite(journal, clause, @"label", WKDNonEmpty(column.label));
+	WKDWrite(clause, @"label", WKDNonEmpty(column.label));
 	if (column.output) {
-		WKDWrite(journal, clause, @"name", WKDNonEmpty(column.name));
-		WKDWrite(journal, clause, @"typeRef", WKDNonEmpty(column.typeRef));
+		WKDWrite(clause, @"name", WKDNonEmpty(column.name));
+		WKDWrite(clause, @"typeRef", WKDNonEmpty(column.typeRef));
 		NSXMLElement *values = WKDChild(clause, self.dmn, @"outputValues");
 		if ([column.outputValues length] == 0) {
 			if (values != nil) {
-				WKDLogDetach(journal, values);
+				WKDDetach(values);
 			}
 		} else {
 			if (values == nil) {
 				values = [self newElement:@"outputValues" withId:nil];
-				WKDLogInsert(journal, clause, values, 0);
+				WKDInsertChild(clause, values, 0);
 			}
 			[self writeText:column.outputValues of:values];
 		}
@@ -422,11 +481,11 @@ WKDOwner(WKDDmnElement *element)
 	}
 	if (column.expressionElement == nil) {
 		column.expressionElement = [self newElement:@"inputExpression" withId:column.expressionId];
-		WKDLogInsert(journal, clause, column.expressionElement, 0);
+		WKDInsertChild(clause, column.expressionElement, 0);
 	}
-	WKDWrite(journal, column.expressionElement, @"typeRef", WKDNonEmpty(column.typeRef));
+	WKDWrite(column.expressionElement, @"typeRef", WKDNonEmpty(column.typeRef));
 	[self writeText:column.expression of:column.expressionElement];
-	WKDLogQualifiedAttribute(journal, self.document, clause, WKDCamundaDmnNamespace, @"inputVariable",
+	WKDSetQualifiedAttribute(self.document, clause, WKDCamundaDmnNamespace, @"inputVariable",
 	                         WKDNonEmpty(column.inputVariable));
 }
 
@@ -440,23 +499,19 @@ WKDOwner(WKDDmnElement *element)
 	NSString *now = [[description stringValue]
 		stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
 	if ([rule.annotation length] == 0) {
-		WKDLogDetach(self.journal, description);
+		WKDDetach(description);
 	} else if (description == nil) {
 		description = [self newElement:@"description" withId:nil];
 		[description setStringValue:rule.annotation];
 		[self place:description in:element order:WKDRuleOrder()];
 	} else if (![now isEqualToString:rule.annotation]) {
-		WKDLogText(self.journal, description, rule.annotation);
+		WKDSetText(description, rule.annotation);
 	}
 }
 
 - (void)writeEntry:(WKDDmnEntry *)entry
 {
 	if (entry.element == nil) {
-		[self.journal willChange:entry];
-		if (entry.entryId == nil) {
-			entry.entryId = [self freshId:entry.output ? @"LiteralExpression" : @"UnaryTests"];
-		}
 		entry.element = [self newElement:entry.output ? @"outputEntry" : @"inputEntry" withId:entry.entryId];
 	}
 	[self writeText:entry.text of:entry.element];
@@ -472,8 +527,8 @@ WKDOwner(WKDDmnElement *element)
 		}
 		[entry.output ? outputs : inputs addObject:entry.element];
 	}
-	WKDArrange(self.journal, rule.element, inputs, self.dmn, @"inputEntry", WKDRuleOrder());
-	WKDArrange(self.journal, rule.element, outputs, self.dmn, @"outputEntry", WKDRuleOrder());
+	WKDArrange(rule.element, inputs, self.dmn, @"inputEntry", WKDRuleOrder());
+	WKDArrange(rule.element, outputs, self.dmn, @"outputEntry", WKDRuleOrder());
 }
 
 @end

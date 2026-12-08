@@ -94,7 +94,7 @@ check` runs all their tests.
 
 The engine's server is `WFServerApplication` (`OData/WFODataServer.h`, in
 WorkflowKitOData): an application of ODataKit's HTTPServerKit that opens a
-store, deploys a directory, loads plugins, runs the job executor and serves
+store, deploys what wf-build built (nothing else: the API has no deploy), loads plugins, runs the job executor and serves
 the OData API as its module. HTTPServerKit adds what every server has --
 who is asking, health and readiness, metrics, the access log, CORS, and
 OpenTelemetry traces (OTelKit) -- from settings its header lists; the

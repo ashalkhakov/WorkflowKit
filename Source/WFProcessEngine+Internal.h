@@ -1,6 +1,8 @@
 #import "WFProcessEngine.h"
 
 @class WFCommandContext;
+@class WFStore;
+@class WFIdentity;
 @class WFProcessDefinition;
 @class WFExecutionEntity;
 @class WFTaskEntity;
@@ -55,11 +57,13 @@
 
 @interface WFRuntimeService (WFTenants)
 /* Among the tenants, as -[WFRepositoryService wf_definitionForKey:...]
- * picks; nil, any. */
+ * picks; nil, any. The identity, whose user is the initiator, is not
+ * checked: the caller has done that. */
 - (WFProcessInstance *)wf_startProcessInstanceByKey:(NSString *)key
                                             tenants:(NSArray *)tenants
                                         businessKey:(NSString *)businessKey
                                           variables:(NSDictionary *)variables
+                                           identity:(WFIdentity *)identity
                                               error:(NSError **)error;
 /* To exactly one recipient among the tenants' (WFTenantPredicate's). */
 - (BOOL)wf_correlateMessage:(NSString *)messageName
@@ -90,6 +94,16 @@
 @property (nonatomic, copy) void (^didStoreDeployment)(void);
 /* The engine whose commands suspend and activate definitions. */
 - (void)wf_setEngine:(WFProcessEngine *)engine;
+- (WFProcessEngine *)wf_engine;
+- (WFStore *)wf_store;
+/* -deployResources:..., marked built: as an application deploys what it
+ * ships. */
+- (WFDeployment *)wf_deployResources:(NSDictionary<NSString *, NSData *> *)resources
+                                name:(NSString *)name
+                            tenantId:(NSString *)tenantId
+                    filterDuplicates:(BOOL)filterDuplicates
+                               built:(BOOL)built
+                               error:(NSError **)error;
 /*
  * The latest version of the key -- version 0 any, else that one; a nil
  * versionTag any, else carrying it -- among the tenants: tenant ids, NSNull
@@ -157,6 +171,7 @@ NSArray *WFTenantSelection(NSString *tenantId);
                                         tenants:(NSArray *)tenants
                                     businessKey:(NSString *)businessKey
                                        instance:(NSXMLDocument *)instance
+                                       identity:(WFIdentity *)identity
                                           error:(NSError **)error;
 @end
 

@@ -38,6 +38,7 @@
         </userInfo>
     </entity>
     <entity name="WFDeployment" representedClassName="WFDeploymentEntity" codeGenerationType="class" syncable="YES">
+        <attribute name="built" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
         <attribute name="deployedAt" attributeType="Date" usesScalarValueType="NO"/>
         <attribute name="deploymentId" attributeType="String">
             <userInfo>
@@ -46,6 +47,7 @@
         </attribute>
         <attribute name="name" attributeType="String"/>
         <attribute name="tenantId" optional="YES" attributeType="String"/>
+        <attribute name="withdrawn" attributeType="Boolean" defaultValueString="NO" usesScalarValueType="YES"/>
         <relationship name="definitions" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="WFDefinitionRecord" inverseName="deployment" inverseEntity="WFDefinitionRecord">
             <userInfo>
                 <entry key="OData.property" value="ProcessDefinitions"/>

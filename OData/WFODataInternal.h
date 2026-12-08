@@ -16,11 +16,6 @@
                        variables:(NSDictionary *)variables
                         tenantId:(NSString *)tenantId
                            reply:(ODataReply *)reply;
-/* The deployment's id. */
-- (NSString *)deployWithName:(NSString *)name
-                   resources:(NSDictionary *)resources
-                    tenantId:(NSString *)tenantId
-                       reply:(ODataReply *)reply;
 - (WFExecutionEntity *)submitStartFormWithKey:(NSString *)key
                                   businessKey:(NSString *)businessKey
                                      instance:(NSString *)instance

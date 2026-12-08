@@ -59,6 +59,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchMySQLTests : WFMySQLTestCase
+@end
+
+@implementation WFLaunchMySQLTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingMySQLTests : WFMySQLTestCase
 @end
 

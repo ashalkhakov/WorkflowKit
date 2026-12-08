@@ -58,7 +58,7 @@ own, and its instance comes and goes as XML through the form's handler
 Who may use the API is twofold. What a caller may do at all is the OAuth
 scopes its identity provider grants, named for what they allow
 (`Tasks.Work`, `Operations.Read`, `Operations.Manage`,
-`Deployments.Create`, `ExternalTasks.Work` for workers, and `Cases.Work` for case workers), declared on the sets and operations and checked by
+`ExternalTasks.Work` for workers, and `Cases.Work` for case workers), declared on the sets and operations and checked by
 ODataKit before anything runs. Which rows it sees is the processes': a
 person's tasks and those offered to them, and the definitions they may
 start, matched by user, group or claim; a few scopes lift those limits for
@@ -72,6 +72,13 @@ parses each process into an immutable `WFProcessDefinition` graph. The engine
 deployment whose content differs is the next version. Content that is
 identical to the latest version is not deployed again (duplicate filtering).
 New instances start on the latest version. Running instances stay on theirs.
+
+An application deploys only what wf-build built, as it launches
+(`docs/deployments.md`). A launch stores its deployments in one
+transaction or none. A built deployment it no longer ships is withdrawn:
+its definitions are suspended, and it is activated if a later launch ships
+it again. A migration plan shipped beside a process moves the instances of
+its older versions.
 
 A definition is loaded from its stored BPMN when it is first needed and then
 cached, so an engine that restarts needs nothing re-deployed. This needs the
@@ -442,7 +449,7 @@ relationships, so a command faults in only the executions it touches.
 
 | Group | Entities |
 |---|---|
-| Repository | `WFDeployment`, `WFResource` (BPMN bytes), `WFDefinitionRecord` (key, version, deployment, resource, suspended), `WFCaseRecord` |
+| Repository | `WFDeployment` (built by wf-build, withdrawn), `WFResource` (BPMN bytes), `WFDefinitionRecord` (key, version, deployment, resource, suspended), `WFCaseRecord`; `WFProperty` `deployments`, the row every launch's batch writes |
 | Runtime | `WFExecution` (parent/children, process instance, activity id, activity instance id, active, concurrent, scope, business key, suspended, super execution and called instance), `WFVariable`, `WFTask`, `WFIdentityLink`, `WFEventSubscription`, `WFJob`, `WFExternalTask`, `WFIncident`, `WFCaseExecution` |
 | History | `WFHistoricProcessInstance`, `WFHistoricActivityInstance`, `WFHistoricTaskInstance`, `WFHistoricVariable`, `WFHistoricVariableUpdate`, `WFHistoricIncident`, `WFHistoricJobLog`, `WFHistoricCaseInstance`, `WFHistoricCaseActivityInstance` |
 

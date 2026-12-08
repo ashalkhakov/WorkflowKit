@@ -29,6 +29,8 @@ WorkflowDesk_OBJC_FILES = \
 	../Shared/WKDBpmnReader.m \
 	../Shared/WKDBpmnWriter.m \
 	../Shared/WKDModelCheck.m \
+	../Shared/WKDSettings.m \
+	../Shared/WKDTables.m \
 	../Shared/WKDJournal.m \
 	../Shared/WKDRenderer.m \
 	../Shared/WKDEditor.m \

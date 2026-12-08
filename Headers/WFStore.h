@@ -19,6 +19,10 @@ WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *te
 @property (nonatomic, copy) NSString *tenantId;
 /* Resource name to bytes. */
 @property (nonatomic, copy) NSDictionary<NSString *, NSData *> *resources;
+/* Built by wf-build and deployed as an application launched; and, since,
+ * no longer shipped. */
+@property (nonatomic) BOOL built;
+@property (nonatomic) BOOL withdrawn;
 @end
 
 /* A process definition as deployed: one version of one process key. */
@@ -55,7 +59,8 @@ WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *te
 @property (nonatomic, copy) NSArray<NSString *> *dataStoreNames;
 /* Each timer's first firing, a dictionary of @"due" (an NSDate),
  * @"repeat" (what of its cycle repeats, if any), @"activityId" (its start
- * event's id) and @"attempts" (an NSNumber: what its jobs get): one for
+ * event's id), @"attempts" (an NSNumber: what its jobs get) and, when
+ * camunda:jobPriority sets one, @"priority" (an NSNumber): one for
  * each timer start event, one per timer of a multiple one. */
 @property (nonatomic, copy) NSArray<NSDictionary *> *timerStarts;
 @end
@@ -132,6 +137,19 @@ WORKFLOWKIT_EXPORT NSPredicate *WFTenantPredicate(NSString *keyPath, NSArray *te
                                           decisions:(NSArray<WFDecisionRecord *> *)decisions
                                               cases:(NSArray<WFCaseRecord *> *)cases
                                               error:(NSError **)error;
+/* What the body deploys (-insertDeployment:...) is stored in one save,
+ * once it answers YES: all of it, or, with an error, none. A launch's
+ * batch and another's, of this process or another on the same store, are
+ * one after the other: the second to save, having read what the first
+ * stored as it began, fails with WFErrorConflict, and is run again. */
+- (BOOL)inDeploymentBatch:(BOOL (^)(NSError **error))body error:(NSError **)error;
+/* The latest deployment of each name that was built, resources included. */
+- (NSArray<WFDeploymentRecord *> *)latestBuiltDeployments;
+- (BOOL)setWithdrawn:(BOOL)withdrawn ofDeployment:(NSString *)deploymentId error:(NSError **)error;
+/* The running instances of each version of the key but the latest, by
+ * definition id; the tenant's (nil: none). */
+- (NSDictionary<NSString *, NSArray<NSString *> *> *)runningInstancesOfOlderVersionsOf:(NSString *)key
+                                                                               tenantId:(NSString *)tenantId;
 /* The most recent deployment of that name for the tenant (nil: for none),
  * resources included. */
 - (WFDeploymentRecord *)latestDeploymentNamed:(NSString *)name tenantId:(NSString *)tenantId;

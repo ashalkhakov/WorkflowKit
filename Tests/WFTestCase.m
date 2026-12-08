@@ -309,7 +309,7 @@ WFRefuses(WFDelegateExecution *execution, NSError **error)
 	NSString *user = [request valueForHeader:@"X-User"];
 	if (user == nil) {
 		NSString *every = [@[ WFODataScopeWork, WFODataScopeOperationsRead, WFODataScopeOperationsManage,
-		                      WFODataScopeDeploy, WFODataScopeExternalWork, WFODataScopeReadAllTasks,
+		                      WFODataScopeExternalWork, WFODataScopeReadAllTasks,
 		                      WFODataScopeAssignTasks, WFODataScopeReadAllDefinitions,
 		                      WFODataScopeStartAny ] componentsJoinedByString:@" "];
 		[reply finishWithPrincipal:[[HSPrincipal alloc] initWithSubject:@"tester" claims:@{ @"scope": every }]];

@@ -322,7 +322,7 @@
                                        error:(NSError **)error
 {
 	return [self wf_submitStartFormForKey:definitionKey tenants:nil businessKey:businessKey instance:instance
-	                                error:error];
+	                             identity:nil error:error];
 }
 
 - (WFProcessInstance *)submitStartFormForKey:(NSString *)definitionKey
@@ -332,13 +332,14 @@
                                        error:(NSError **)error
 {
 	return [self wf_submitStartFormForKey:definitionKey tenants:WFTenantSelection(tenantId) businessKey:businessKey
-	                             instance:instance error:error];
+	                             instance:instance identity:nil error:error];
 }
 
 - (WFProcessInstance *)wf_submitStartFormForKey:(NSString *)definitionKey
                                         tenants:(NSArray *)tenants
                                     businessKey:(NSString *)businessKey
                                        instance:(NSXMLDocument *)instance
+                                       identity:(WFIdentity *)identity
                                           error:(NSError **)error
 {
 	WFFormContext *context = [self contextOfStartForm:definitionKey tenants:tenants error:error];
@@ -354,6 +355,7 @@
 		                                               tenants:WFTenantSelection(definition.tenantId)
 		                                           businessKey:context.businessKey
 		                                             variables:variables
+		                                              identity:identity
 		                                                 error:error];
 }
 

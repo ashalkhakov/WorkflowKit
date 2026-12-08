@@ -79,11 +79,6 @@ typedef NS_ENUM(NSInteger, WDInstancesShown) {
 + (void)allIn:(WDSession *)session completion:(WDRows)completion;
 /* Of the definitions, the latest version of each key: what a key starts. */
 + (NSArray<WDDefinition *> *)latestOf:(NSArray<WDDefinition *> *)definitions;
-/* Deploys the resources, by file name, together. */
-+ (void)deploy:(NSDictionary<NSString *, NSString *> *)resources
-         named:(NSString *)name
-            in:(WDSession *)session
-    completion:(void (^)(id deployment, NSError *error))completion;
 /* Its instances: running ones are executions, finished ones and all of
  * them come from the history. */
 - (void)instancesIn:(WDSession *)session shown:(WDInstancesShown)shown completion:(WDRows)completion;

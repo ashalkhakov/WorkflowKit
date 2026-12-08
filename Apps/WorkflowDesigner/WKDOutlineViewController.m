@@ -46,7 +46,7 @@
 
 - (void)outline:(WKDOutline *)outline didSelect:(NSString *)elementId
 {
-	if ([elementId isEqualToString:WKDAttribute(_processEditor.editor.model.process, @"id")]) {
+	if ([elementId isEqualToString:_processEditor.editor.model.processId]) {
 		_processEditor.selection.selectedIds = @[];
 		if (self.processChosen != nil) {
 			self.processChosen();

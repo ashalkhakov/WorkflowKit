@@ -19,6 +19,9 @@
 /* camunda:taskPriority on the process: the external tasks' priority where
  * a task sets none. nil when not set; 0 then. */
 @property (nonatomic, readonly, strong) NSNumber *defaultTaskPriority;
+/* camunda:jobPriority on the process: its jobs' priority where an
+ * activity sets none. nil when not set; 0 then. */
+@property (nonatomic, readonly, strong) NSNumber *defaultJobPriority;
 /* camunda:historyTimeToLive, in days: how long history of an ended
  * instance is kept. nil keeps it. */
 @property (nonatomic, readonly, strong) NSNumber *historyTimeToLive;
@@ -326,6 +329,8 @@
 - (instancetype)addCompensationEnd:(NSString *)elementId activity:(NSString *)activityId;
 /* camunda:errorCodeVariable or escalationCodeVariable on a catch. */
 - (instancetype)setCodeVariable:(NSString *)name forElement:(NSString *)elementId;
+/* camunda:initiator on a process's start event. */
+- (instancetype)setInitiatorVariable:(NSString *)name forElement:(NSString *)elementId;
 /* waitForCompletion="false" on a compensation throw or end event: it goes
  * on as the handlers run. */
 - (instancetype)setWaitForCompletion:(BOOL)waits forElement:(NSString *)elementId;
@@ -347,6 +352,7 @@
                     forElement:(NSString *)elementId;
 - (instancetype)setRetryTimeCycle:(NSString *)cycle forElement:(NSString *)elementId;
 - (instancetype)setTaskPriority:(NSInteger)priority forElement:(NSString *)elementId;
+- (instancetype)setJobPriority:(NSInteger)priority forElement:(NSString *)elementId;
 /* A user task's or a start event's form. One that is not whole -- see
  * -[WFFormDefinition problem] -- fails -build:. */
 - (instancetype)setForm:(WFFormDefinition *)form forElement:(NSString *)elementId;
@@ -375,6 +381,7 @@
                                 forElement:(NSString *)elementId;
 /* Process-level settings. */
 - (instancetype)setDefaultTaskPriority:(NSInteger)priority;
+- (instancetype)setDefaultJobPriority:(NSInteger)priority;
 - (instancetype)setHistoryTimeToLive:(NSInteger)days;
 /* camunda:versionTag on the process. */
 - (instancetype)setProcessVersionTag:(NSString *)versionTag;

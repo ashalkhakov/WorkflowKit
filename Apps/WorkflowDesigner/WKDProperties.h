@@ -8,11 +8,11 @@
 @class WKDEditor;
 
 /*
- * What the inspector shows of an element, declared once per property: where
- * its value lives in the BPMN XML -- an attribute, camunda:assignee; a
- * child's text, a flow's condition; an extension element, the retry cycle; a
- * reference, a message by its name -- how to read it, and how to write it as
- * one undoable change. The inspector builds its rows from these and nothing
+ * What the inspector shows of an element, declared once per property:
+ * which of the model's settings it is (WKDSetting, which knows where the XML
+ * keeps it: an attribute, camunda:assignee; a child's text, a flow's
+ * condition; an extension element, the retry cycle; a reference, a message
+ * by its name), how to read it, and how to set it as one undoable change. The inspector builds its rows from these and nothing
  * else, so a property added here is a row there; and they are tested without
  * a window.
  *

@@ -294,6 +294,33 @@
 	XCTAssertEqual([WKDChildren([editor.document rootElement], WKDBpmnNamespace, @"message") count], (NSUInteger)1);
 }
 
+- (void)testAReferenceAndItsDefinitionAreOneUndoStep
+{
+	NSUndoManager *undo = [[NSUndoManager alloc] init];
+	[undo setGroupsByEvent:NO];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(WKDModellerFile) undoManager:undo];
+	[undo beginUndoGrouping];
+	NSString *catch = [editor insertNodeOfType:@"intermediateCatchEvent" eventDefinition:@"errorEventDefinition"
+	                                        at:NSMakePoint(900, 300) error:NULL];
+	[undo endUndoGrouping];
+	NSString *before = [editor.document XMLString];
+	[undo beginUndoGrouping];
+	[self set:@"Error code" of:catch to:@"E42" in:editor];
+	[undo endUndoGrouping];
+	WKDDefinition *error = [editor.model.definitionList lastObject];
+	XCTAssertEqualObjects(error.kind, @"error");
+	XCTAssertEqualObjects(error.code, @"E42");
+	XCTAssertEqualObjects([[editor.model nodeWithId:catch] errorRef], error.elementId);
+	NSString *after = [editor.document XMLString];
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], before);
+	XCTAssertEqual([editor.model.definitionList count], (NSUInteger)0);
+	XCTAssertNil([[editor.model nodeWithId:catch] errorRef]);
+	[undo redo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertEqualObjects([self get:@"Error code" of:catch in:editor], @"E42");
+}
+
 - (void)testMultiInstanceAndContinuations
 {
 	WKDEditor *editor = [self editorOf:WKDModellerFile];
@@ -470,6 +497,123 @@
 	XCTAssertNotNil(definition);
 	[self set:@"Model form" of:@"review" to:@"" in:editor];
 	XCTAssertEqualObjects([self get:@"Form key" of:@"review" in:editor], @"", @"none: the key gone");
+}
+
+/* The settings are the model's: set on its elements, written where they
+ * differ, and put back by undo -- the model's values and the document's
+ * bytes -- and again by redo. What the file says explicitly, though it is
+ * the default, stays as it was when something else of the element changes. */
+- (void)testSettingsAreTheModels
+{
+	NSUndoManager *undo = [[NSUndoManager alloc] init];
+	[undo setGroupsByEvent:NO];
+	NSString *file = [WKDModellerFile stringByReplacingOccurrencesOfString:@"<bpmn:userTask id=\"review\""
+		withString:@"<bpmn:userTask id=\"review\" camunda:exclusive=\"true\""];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(file) undoManager:undo];
+	NSString *before = [editor.document XMLString];
+	[undo beginUndoGrouping];
+	[self set:@"Assignee" of:@"review" to:@"ann" in:editor];
+	[self set:@"Asynchronous before" of:@"review" to:@"true" in:editor];
+	[self set:@"Retry cycle" of:@"review" to:@"R3/PT10M" in:editor];
+	[self set:@"Documentation" of:@"review" to:@"Look it over." in:editor];
+	[self set:@"Version tag" of:@"order" to:@"2" in:editor];
+	[undo endUndoGrouping];
+	WKDModelElement *review = [editor settingsHolder:@"review"];
+	XCTAssertEqualObjects([review setting:@"assignee"], @"ann");
+	XCTAssertEqualObjects([review setting:@"asyncBefore"], @YES);
+	XCTAssertEqualObjects([review setting:@"retryTimeCycle"], @"R3/PT10M");
+	XCTAssertEqualObjects([[editor settingsHolder:@"order"] setting:@"versionTag"], @"2");
+	NSString *after = [editor.document XMLString];
+	XCTAssertTrue([after rangeOfString:@"camunda:exclusive=\"true\""].location != NSNotFound, @"%@", after);
+	WFProcessDefinition *definition = [self engineRead:editor];
+	WFFlowNode *task = [definition.nodes objectForKey:@"review"];
+	XCTAssertTrue(task.asyncBefore);
+	XCTAssertEqualObjects(definition.versionTag, @"2");
+
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], before);
+	XCTAssertNil([review setting:@"assignee"]);
+	XCTAssertEqualObjects([review setting:@"asyncBefore"], @NO);
+	XCTAssertNil([[editor settingsHolder:@"order"] setting:@"versionTag"]);
+	[undo redo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertEqualObjects([review setting:@"documentation"], @"Look it over.");
+}
+
+- (void)testTablesAreTheModels
+{
+	NSUndoManager *undo = [[NSUndoManager alloc] init];
+	[undo setGroupsByEvent:NO];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(WKDModellerFile) undoManager:undo];
+	NSString *before = [editor.document XMLString];
+	WKDProperty *listeners = [self property:@"Execution listeners" of:@"review" in:editor];
+	WKDProperty *fields = [listeners.details firstObject];
+	NSString *reason = nil;
+	[undo beginUndoGrouping];
+	NSArray *added = @[ [WKDRow rowWithValues:@[ @"start", @"class", @"org.example.Audit" ]],
+	                    [WKDRow rowWithValues:@[ @"end", @"delegateExpression", @"${notifier}" ]] ];
+	XCTAssertTrue([listeners setRows:added in:editor of:@"review" master:NSNotFound error:&reason], @"%@", reason);
+	NSArray *field = @[ [WKDRow rowWithValues:@[ @"level", @"string", @"high" ]] ];
+	XCTAssertTrue([fields setRows:field in:editor of:@"review" master:0 error:&reason], @"%@", reason);
+	/* The two swapped: the first keeps its field. */
+	NSArray *rows = [listeners rowsIn:editor of:@"review" master:NSNotFound];
+	NSArray *swapped = @[ rows[1], rows[0] ];
+	XCTAssertTrue([listeners setRows:swapped in:editor of:@"review" master:NSNotFound error:&reason], @"%@", reason);
+	[undo endUndoGrouping];
+
+	WKDNode *review = (WKDNode *)[editor settingsHolder:@"review"];
+	XCTAssertEqual([review.executionListeners count], (NSUInteger)2);
+	WKDListener *audit = review.executionListeners[1];
+	XCTAssertEqualObjects(audit.delegate, @"org.example.Audit");
+	XCTAssertEqualObjects([[audit.fields firstObject] value], @"high");
+	NSArray *expected = @[ @[ @"level", @"string", @"high" ] ];
+	XCTAssertEqualObjects([[fields rowsIn:editor of:@"review" master:1] valueForKey:@"values"], expected);
+	NSString *after = [editor.document XMLString];
+	NSRange notifier = [after rangeOfString:@"${notifier}"], level = [after rangeOfString:@"stringValue=\"high\""];
+	XCTAssertTrue(notifier.location != NSNotFound && level.location != NSNotFound && notifier.location < level.location, @"%@", after);
+	[self engineRead:editor];
+
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], before);
+	XCTAssertEqualObjects(review.executionListeners, @[]);
+	[undo redo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertEqualObjects([review.executionListeners[0] delegate], @"${notifier}");
+}
+
+- (void)testLoopsAndTimersAreTheModels
+{
+	NSUndoManager *undo = [[NSUndoManager alloc] init];
+	[undo setGroupsByEvent:NO];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(WKDModellerFile) undoManager:undo];
+	NSString *before = [editor.document XMLString];
+	[undo beginUndoGrouping];
+	[self set:@"Loop" of:@"review" to:@"parallel" in:editor];
+	[self set:@"Collection" of:@"review" to:@"reviewers" in:editor];
+	[self set:@"Element variable" of:@"review" to:@"reviewer" in:editor];
+	[self set:@"Body exclusive" of:@"review" to:@"false" in:editor];
+	[self set:@"Timer" of:@"late" to:@"timeDate" in:editor];
+	[self set:@"When" of:@"late" to:@"2027-01-31T09:00:00Z" in:editor];
+	[undo endUndoGrouping];
+	WKDNode *review = [editor.model nodeWithId:@"review"], *late = [editor.model nodeWithId:@"late"];
+	XCTAssertEqualObjects(review.collection, @"reviewers");
+	XCTAssertFalse(review.bodyExclusive);
+	XCTAssertEqualObjects(late.timerKind, @"timeDate");
+	XCTAssertEqualObjects([self get:@"Behavior" of:@"review" in:editor], @"All");
+	NSString *after = [editor.document XMLString];
+	WFProcessDefinition *definition = [self engineRead:editor];
+	WFFlowNode *task = [definition.nodes objectForKey:@"review"];
+	XCTAssertNotNil(task.multiInstance, @"%@", after);
+
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], before);
+	XCTAssertNil(review.loop);
+	XCTAssertNil(review.collection);
+	XCTAssertEqualObjects(late.timerKind, @"timeDuration");
+	XCTAssertEqualObjects(late.timerValue, @"PT1H");
+	[undo redo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertEqualObjects(late.timerValue, @"2027-01-31T09:00:00Z");
 }
 
 - (void)testAPropertyIsOneUndoStep

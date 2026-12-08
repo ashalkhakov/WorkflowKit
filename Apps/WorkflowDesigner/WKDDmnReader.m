@@ -51,7 +51,6 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 	for (NSXMLElement *element in WKDChildren(root, self.dmn, @"decision")) {
 		WKDDmnDecision *decision = [self readDecision:element edges:edges];
 		decision.shapeElement = [shapes objectForKey:decision.decisionId];
-		[self carry:decision.shapeElement];
 		[self.decisionList addObject:decision];
 		if ([self.decisionsById objectForKey:decision.decisionId] == nil) {
 			[self.decisionsById setObject:decision forKey:decision.decisionId];
@@ -71,7 +70,6 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 	WKDDmnDecision *decision = [[WKDDmnDecision alloc] init];
 	decision.model = self;
 	decision.element = element;
-	[self carry:element];
 	decision.decisionId = WKDAttribute(element, @"id") ?: @"";
 	decision.name = WKDAttribute(element, @"name");
 	for (NSXMLElement *carrier in WKDChildren(element, dmn, @"informationRequirement")) {
@@ -82,19 +80,16 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 		WKDDmnRequirement *requirement = [[WKDDmnRequirement alloc] init];
 		requirement.model = self;
 		requirement.element = carrier;
-		[self carry:carrier];
 		requirement.decision = decision;
 		requirement.requirementId = WKDAttribute(carrier, @"id");
 		requirement.requiredId = [href hasPrefix:@"#"] ? [href substringFromIndex:1] : href;
 		requirement.edgeElement = requirement.requirementId != nil ? [edges objectForKey:requirement.requirementId] : nil;
-		[self carry:requirement.edgeElement];
 		[decision.requirementList addObject:requirement];
 	}
 	NSXMLElement *table = WKDChild(element, dmn, @"decisionTable");
 	if (table != nil) {
 		decision.table = YES;
 		decision.tableElement = table;
-		[self carry:table];
 		decision.tableId = WKDAttribute(table, @"id");
 		decision.hitPolicy = WKDAttribute(table, @"hitPolicy") ?: @"UNIQUE";
 		decision.aggregation = WKDAttribute(table, @"aggregation");
@@ -103,10 +98,8 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 			column.model = self;
 			column.decision = decision;
 			column.element = input;
-			[self carry:input];
 			NSXMLElement *expression = WKDChild(input, dmn, @"inputExpression");
 			column.expressionElement = expression;
-			[self carry:expression];
 			column.expressionId = WKDAttribute(expression, @"id");
 			column.columnId = WKDAttribute(input, @"id");
 			column.label = WKDAttribute(input, @"label");
@@ -120,7 +113,6 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 			column.model = self;
 			column.decision = decision;
 			column.element = output;
-			[self carry:output];
 			column.output = YES;
 			column.columnId = WKDAttribute(output, @"id");
 			column.label = WKDAttribute(output, @"label");
@@ -140,8 +132,6 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 		decision.literalId = WKDAttribute(literal, @"id");
 		decision.variableElement = variable;
 		decision.variableId = WKDAttribute(variable, @"id");
-		[self carry:literal];
-		[self carry:variable];
 		decision.expression = literal != nil ? WKDDmnText(literal) : @"";
 		decision.variableName = WKDAttribute(variable, @"name");
 		decision.variableType = WKDAttribute(variable, @"typeRef") ?: WKDAttribute(literal, @"typeRef");
@@ -156,7 +146,6 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 	rule.model = self;
 	rule.decision = decision;
 	rule.element = carrier;
-	[self carry:carrier];
 	rule.ruleId = WKDAttribute(carrier, @"id");
 	NSArray *inputs = WKDChildren(carrier, dmn, @"inputEntry"), *outputs = WKDChildren(carrier, dmn, @"outputEntry");
 	for (NSUInteger i = 0; i < [decision.inputList count] + [decision.outputList count]; i++) {
@@ -169,7 +158,6 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 		entry.rule = rule;
 		entry.output = output;
 		entry.element = element;
-		[self carry:element];
 		entry.entryId = WKDAttribute(element, @"id");
 		entry.text = element != nil ? WKDDmnText(element) : @"";
 		[rule.entryList addObject:entry];

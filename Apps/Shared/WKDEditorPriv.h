@@ -12,13 +12,6 @@
 @interface WKDEditor ()
 @property (nonatomic, readwrite, strong) NSXMLDocument *document;
 
-/* An operation that edited what the model holds in the XML itself -- the
- * lanes, a type, a paste, an id, the inspector's edits -- asks for the model
- * to be read again before its step ends, the reading recorded for undo. */
-@property (nonatomic) BOOL needsSync;
-/* The model read again from the document, journalled: after an operation's
- * own edits of what the model holds, until it makes them in the model. */
-- (void)syncModel;
 /* One undoable step named for the change: what it changed in the model and
  * the XML is what undo takes back. */
 - (void)change:(NSString *)name with:(void (^)(void))change;
@@ -29,13 +22,8 @@
  * each with what it holds and what is attached to it; a boundary event
  * without its activity slides along the activity's edge. */
 - (void)moveShapes:(NSDictionary<NSString *, NSValue *> *)offsets action:(NSString *)action coalescing:(BOOL)coalescing;
-/* Every id in the document. */
 /* An id of the prefix no element has. */
 - (NSString *)freshId:(NSString *)prefix;
-/* The plane that shows the process, made when the document has no diagram. */
-- (NSXMLElement *)plane;
-/* The BPMNShape or BPMNEdge showing the element, made when asked for. */
-- (NSXMLElement *)diagramElement:(NSString *)local of:(NSString *)elementId create:(BOOL)create;
 - (void)setBounds:(NSRect)bounds of:(NSString *)elementId;
 - (void)setWaypoints:(NSArray<NSValue *> *)points of:(NSString *)flowId;
 /* The BPMNLabel's bounds of the element's shape or edge. */
@@ -43,9 +31,6 @@
 /* The router's way for the flow, round the shapes in the way. */
 - (NSArray<NSValue *> *)routeFor:(WKDFlow *)connection;
 - (void)reroute:(WKDFlow *)connection;
-/* An incoming or outgoing reference to the flow in the node, where BPMN
- * orders them. */
-- (void)addReference:(NSString *)local to:(NSString *)flowId in:(NSXMLElement *)node;
 @end
 
 /* What the lanes category does for the rest of the editor. */
@@ -62,10 +47,12 @@
 /* After a layout: each of the process's lanes' nodes stacked in a band of
  * their own, its pool round them reaching right at least to `least`. The
  * pool's bottom. */
-- (double)stackLanes:(NSDictionary<NSString *, NSArray<NSString *> *> *)membership of:(NSXMLElement *)process
+- (double)stackLanes:(NSDictionary<NSString *, NSArray<NSString *> *> *)membership of:(WKDProcess *)process
                 right:(double)least;
 /* Where the process's nodes are, their names with them. */
-- (NSRect)contentOf:(NSXMLElement *)process;
+- (NSRect)contentOf:(WKDProcess *)process;
+/* A lane or a pool named down its left side. */
+- (void)makeHorizontal:(WKDLane *)lane;
 @end
 
 /* The prefix of a new node's id: Event, Gateway, Activity. */

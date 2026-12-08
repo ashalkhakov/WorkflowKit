@@ -118,6 +118,36 @@ WKDTitles(NSArray<WKDNodeType *> *types)
 	XCTAssertNotNil([editor.model nodeWithId:@"late"].host, @"and what is attached to it");
 }
 
+- (void)testATypeChangeIsUndone
+{
+	NSUndoManager *undo = [[NSUndoManager alloc] init];
+	[undo setGroupsByEvent:NO];
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:WKDParse(WKDModellerFile) undoManager:undo];
+	NSString *before = [editor.document XMLString];
+	[undo beginUndoGrouping];
+	XCTAssertTrue([editor changeType:@"review" to:[WKDNodeType type:@"serviceTask" eventDefinition:nil title:nil] error:NULL]);
+	[undo endUndoGrouping];
+	NSString *after = [editor.document XMLString];
+	[undo beginUndoGrouping];
+	XCTAssertTrue([editor changeType:@"late" to:[WKDNodeType type:@"boundaryEvent" eventDefinition:@"messageEventDefinition"
+	                                                           title:nil] error:NULL]);
+	[undo endUndoGrouping];
+	WKDNode *review = [editor.model nodeWithId:@"review"], *late = [editor.model nodeWithId:@"late"];
+	XCTAssertNil(late.timerValue, @"what the timer held goes with it");
+	XCTAssertEqualObjects(late.eventDefinition, @"messageEventDefinition");
+
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertEqualObjects(late.timerValue, @"PT1H");
+	[undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], before);
+	XCTAssertEqualObjects(review.type, @"userTask");
+	XCTAssertEqualObjects(review.candidateGroups, @"clerks");
+	[undo redo];
+	XCTAssertEqualObjects([editor.document XMLString], after);
+	XCTAssertNil(review.candidateGroups);
+}
+
 - (void)testAGatewayBecomesAnother
 {
 	WKDEditor *editor = [self modeller];

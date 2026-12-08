@@ -100,6 +100,49 @@ WKDTitles(NSMenu *menu)
 
 }
 
+/* A click on a data association, or on a text annotation's
+ * association, picks it, as one on a sequence flow does. */
+- (void)testAssociationsArePickedOnTheCanvas
+{
+	WKDProcessEditor *editor = [self modeller];
+	WKDCanvasViewController *canvas = [[WKDCanvasViewController alloc] initWithProcessEditor:editor];
+	[canvas view];
+	/* Below and above everything, so that no flow passes them. */
+	NSRect review = [editor.editor.model nodeWithId:@"review"].bounds;
+	double top = NSMinY(review), bottom = NSMaxY(review);
+	for (WKDNode *node in editor.editor.model.nodes) {
+		top = MIN(top, NSMinY(node.bounds));
+		bottom = MAX(bottom, NSMaxY(node.bounds));
+	}
+	for (WKDFlow *flow in editor.editor.model.flows) {
+		for (NSValue *point in flow.waypoints) {
+			top = MIN(top, [point pointValue].y);
+			bottom = MAX(bottom, [point pointValue].y);
+		}
+	}
+	NSString *dataId = [editor.editor insertNodeOfType:@"dataObjectReference" eventDefinition:nil
+	                                                at:NSMakePoint(NSMidX(review), bottom + 150) error:NULL];
+	NSString *noteId = [editor.editor insertNodeOfType:@"textAnnotation" eventDefinition:nil
+	                                                at:NSMakePoint(NSMidX(review) + 250, top - 150) error:NULL];
+	NSString *reason = nil;
+	NSString *inputId = [editor.editor connect:dataId to:@"review" error:&reason];
+	XCTAssertNotNil(inputId, @"%@", reason);
+	NSString *associationId = [editor.editor connect:@"review" to:noteId error:&reason];
+	XCTAssertTrue([associationId hasPrefix:@"Association_"], @"%@ %@", associationId, reason);
+	canvas.canvas.model = editor.editor.model;
+
+	/* Near the data object's end, clear of the flows. */
+	NSArray *points = [editor.editor.model dataAssociationWithId:inputId].waypoints;
+	NSPoint a = [[points firstObject] pointValue], b = [[points lastObject] pointValue];
+	XCTAssertEqualObjects([canvas.canvas canvas:canvas.canvas itemAtPoint:NSMakePoint(a.x + (b.x - a.x) / 5,
+		a.y + (b.y - a.y) / 5)], inputId);
+	points = [editor.editor.model flowWithId:associationId].waypoints;
+	a = [[points firstObject] pointValue];
+	b = [[points lastObject] pointValue];
+	XCTAssertEqualObjects([canvas.canvas canvas:canvas.canvas itemAtPoint:NSMakePoint((a.x + b.x) / 2, (a.y + b.y) / 2)],
+		associationId);
+}
+
 - (void)testTheCanvasAndTheOutlineFollowTheSelection
 {
 	WKDProcessEditor *editor = [self modeller];

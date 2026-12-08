@@ -130,6 +130,53 @@
 	[self assertNode:task matches:[again nodeWithId:@"t"]];
 }
 
+/* Started by someone: a candidate starter only, their user id in the
+ * variable camunda:initiator names. */
+- (void)testInitiatorIsWhoStartedIt
+{
+	NSError *error = nil;
+	NSString *xml = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		@"<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\"\n"
+		@"    xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\" id=\"d\">\n"
+		@"  <process id=\"asked\" isExecutable=\"true\" camunda:candidateStarterGroups=\"requesters\">\n"
+		@"    <startEvent id=\"start\" camunda:initiator=\"requester\"/>\n"
+		@"    <sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"review\"/>\n"
+		@"    <userTask id=\"review\" camunda:assignee=\"${requester}\"/>\n"
+		@"    <sequenceFlow id=\"f2\" sourceRef=\"review\" targetRef=\"end\"/>\n"
+		@"    <endEvent id=\"end\"/>\n"
+		@"  </process>\n</definitions>\n";
+	WFProcessDefinition *definition = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertEqualObjects([[definition startEvent] initiatorVariable], @"requester", @"%@", error);
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	[self deploy:definition engine:engine];
+
+	WFIdentity *rita = [WFIdentity identityWithUserId:@"rita" groups:@[ @"requesters" ] claims:nil];
+	WFProcessInstance *started = [engine.runtimeService startProcessInstanceByKey:@"asked" tenantId:nil businessKey:nil
+	                                                                     variables:nil identity:rita error:&error];
+	XCTAssertNotNil(started, @"%@", error);
+	XCTAssertEqualObjects([[self variables:started.processInstanceId engine:engine] objectForKey:@"requester"], @"rita");
+	XCTAssertEqualObjects([self task:@"review" of:started.processInstanceId engine:engine].assignee, @"rita");
+
+	WFIdentity *eve = [WFIdentity identityWithUserId:@"eve" groups:@[ @"staff" ] claims:nil];
+	XCTAssertNil([engine.runtimeService startProcessInstanceByKey:@"asked" tenantId:nil businessKey:nil
+	                                                    variables:nil identity:eve error:&error]);
+	XCTAssertEqual([error code], WFErrorNotAuthorized, @"%@", error);
+
+	/* Without an identity: trusted, and no initiator. */
+	WFProcessInstance *trusted = [engine.runtimeService startProcessInstanceByKey:@"asked" variables:nil error:&error];
+	XCTAssertNotNil(trusted, @"%@", error);
+	XCTAssertNil([[self variables:trusted.processInstanceId engine:engine] objectForKey:@"requester"]);
+
+	/* Written back; refused off a process's own start event. */
+	NSString *written = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertTrue([written rangeOfString:@"camunda:initiator=\"requester\""].location != NSNotFound, @"%@", written);
+	NSString *inner = [xml stringByReplacingOccurrencesOfString:@"<userTask id=\"review\" camunda:assignee=\"${requester}\"/>"
+		withString:@"<subProcess id=\"review\"><startEvent id=\"in\" camunda:initiator=\"x\"/>"
+		@"<sequenceFlow id=\"f3\" sourceRef=\"in\" targetRef=\"out\"/><endEvent id=\"out\"/></subProcess>"];
+	XCTAssertNil([WFBpmnReader definitionFromXMLString:inner error:&error]);
+	XCTAssertTrue([[error localizedDescription] hasPrefix:@"in: camunda:initiator"], @"%@", error);
+}
+
 - (void)testCandidatesAndStartersMayNameClaims
 {
 	NSError *error = nil;

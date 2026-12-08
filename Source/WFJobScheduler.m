@@ -91,6 +91,8 @@ WFJobError(WFErrorCode code, NSString *message)
 	WFJobEntity *job = [self newJob:type node:node due:due exclusive:exclusive
 	              processInstanceId:execution.processInstanceId tenantId:execution.tenantId];
 	job.execution = execution;
+	job.priority = [(node.jobPriority ?: [[_command definitionForExecution:execution] defaultJobPriority])
+		longLongValue];
 	return job;
 }
 
@@ -161,6 +163,7 @@ WFJobError(WFErrorCode code, NSString *message)
 	WFJobEntity *job = [self newJob:WFJobTypeTimerStart node:start due:due exclusive:YES processInstanceId:nil
 	                      tenantId:definition.tenantId];
 	job.definitionId = definition.definitionId;
+	job.priority = [(start.jobPriority ?: definition.defaultJobPriority) longLongValue];
 	job.repeat = remaining;
 }
 

@@ -243,15 +243,6 @@ WDInvoke(WDSession *session, NSString *operation, NSManagedObject *row, NSDictio
 	return [latest allValues];
 }
 
-+ (void)deploy:(NSDictionary<NSString *, NSString *> *)resources
-         named:(NSString *)name
-            in:(WDSession *)session
-    completion:(void (^)(id deployment, NSError *error))completion
-{
-	[session invoke:@"Deploy" on:nil parameters:@{ @"Name": name ?: @"deployment", @"Resources": resources }
-	     completion:completion];
-}
-
 - (void)instancesIn:(WDSession *)session shown:(WDInstancesShown)shown completion:(WDRows)completion
 {
 	NSString *definitionId = [self valueForKey:@"definitionId"];

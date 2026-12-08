@@ -91,6 +91,16 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	_engine = engine;
 }
 
+- (WFProcessEngine *)wf_engine
+{
+	return _engine;
+}
+
+- (WFStore *)wf_store
+{
+	return _store;
+}
+
 - (BOOL)setSuspended:(BOOL)suspended
           definition:(NSString *)definitionId
     includeInstances:(BOOL)includeInstances
@@ -632,6 +642,17 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
                  filterDuplicates:(BOOL)filterDuplicates
                             error:(NSError **)error
 {
+	return [self wf_deployResources:resources name:name tenantId:tenantId filterDuplicates:filterDuplicates built:NO
+	                          error:error];
+}
+
+- (WFDeployment *)wf_deployResources:(NSDictionary<NSString *, NSData *> *)resources
+                                name:(NSString *)name
+                            tenantId:(NSString *)tenantId
+                    filterDuplicates:(BOOL)filterDuplicates
+                               built:(BOOL)built
+                               error:(NSError **)error
+{
 	if ([resources count] == 0 || [name length] == 0) {
 		if (error != NULL) {
 			*error = WFRepositoryError(WFErrorInvalidDefinition,
@@ -693,6 +714,7 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	deploymentRecord.deployedAt = [NSDate date];
 	deploymentRecord.tenantId = tenantId;
 	deploymentRecord.resources = resources;
+	deploymentRecord.built = built;
 	NSMutableArray *records = [NSMutableArray array];
 	for (NSArray *pair in parsed) {
 		WFProcessDefinition *definition = [pair objectAtIndex:0];
@@ -784,6 +806,10 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 				if (repeat != nil) {
 					[timer setObject:repeat forKey:@"repeat"];
 				}
+				NSNumber *priority = start.jobPriority ?: definition.defaultJobPriority;
+				if (priority != nil) {
+					[timer setObject:priority forKey:@"priority"];
+				}
 				[timers addObject:timer];
 			}
 		}
@@ -800,7 +826,8 @@ WFPickTenant(NSArray *records, NSArray *tenants, NSString *what, NSError **error
 	if (stored == nil) {
 		return nil;
 	}
-	if (_didStoreDeployment != nil) {
+	/* A launch's batch says so once, when it has saved. */
+	if (_didStoreDeployment != nil && !built) {
 		_didStoreDeployment();
 	}
 	NSMutableArray *definitions = [NSMutableArray array];

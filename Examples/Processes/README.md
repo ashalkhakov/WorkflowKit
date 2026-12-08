@@ -6,12 +6,11 @@ Each directory is one deployment: its BPMN files, with the decisions
 
 - `Tests/WFExamplesTests.inc` deploys each directory and runs it through
   the scenario its documentation describes, on every store.
-- The example server deploys all of them, with the plugin they call:
-  `make -C Server run` (which builds `Examples/Plugins` first), or the
-  `wf-serve` scheme in Xcode. Try them in WorkflowDesk, and open their
-  files in UDCode with WorkflowKit's extension (`docs/UDCODE.md`). Elsewhere,
-  `wf-serve -Deployments Examples/Processes -Plugins Examples/Plugins/obj`
-  does the same.
+- The example server deploys all of them, with the plugin they call, as
+  `wf-build` builds them: `make -C Server run` (which builds them and
+  `Examples/Plugins` first), or the `wf-serve` scheme in Xcode. Try them in
+  WorkflowDesk, and open their files in UDCode with WorkflowKit's extension
+  (`docs/UDCODE.md`).
 
 Service, send and script tasks are external tasks; the topic each one
 names is what a worker answers. The delegates and listeners the processes

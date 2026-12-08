@@ -69,9 +69,10 @@ and tests load the same file
 
 ### 2. Run the server
 
-`wf-serve` opens a store, deploys directories of processes, loads
-plugins, runs the job executor and serves the OData API. Its example
-configuration deploys every example process:
+`wf-serve` opens a store, deploys what `wf-build` built, loads plugins,
+runs the job executor and serves the OData API. It deploys nothing else:
+the API has no deploy. `make -C Server run` builds every example process
+and serves them:
 
 ```sh
 make server && make -C Server run         # http://127.0.0.1:8080/api/

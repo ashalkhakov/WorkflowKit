@@ -82,6 +82,44 @@ WKDSetAttribute(NSXMLElement *element, NSString *name, NSString *value)
 	}
 }
 
+void
+WKDInsertChild(NSXMLElement *parent, NSXMLNode *child, NSUInteger index)
+{
+	if (parent != nil && child != nil) {
+		[parent insertChild:child atIndex:MIN(index, [parent childCount])];
+	}
+}
+
+void
+WKDAddChild(NSXMLElement *parent, NSXMLNode *child)
+{
+	WKDInsertChild(parent, child, [parent childCount]);
+}
+
+void
+WKDDetach(NSXMLNode *child)
+{
+	if ([child parent] != nil) {
+		[child detach];
+	}
+}
+
+void
+WKDSetText(NSXMLNode *node, NSString *text)
+{
+	if (![[node stringValue] isEqualToString:text ?: @""]) {
+		[node setStringValue:text ?: @""];
+	}
+}
+
+void
+WKDSetName(NSXMLElement *element, NSString *name)
+{
+	if (![[element name] isEqualToString:name]) {
+		[element setName:name];
+	}
+}
+
 double
 WKDNumber(NSXMLElement *element, NSString *name)
 {
@@ -188,19 +226,23 @@ WKDEnsureChild(NSXMLDocument *document, NSXMLElement *parent, NSString *uri, NSS
 		return child;
 	}
 	child = WKDNewElement(document, uri, local);
+	[parent insertChild:child atIndex:WKDIndexForChild(parent, uri, local)];
+	return child;
+}
+
+NSUInteger
+WKDIndexForChild(NSXMLElement *parent, NSString *uri, NSString *local)
+{
 	NSInteger rank = [uri isEqualToString:WKDBpmnNamespace] ? WKDRank(local) : 5;
 	NSArray *children = [parent children];
-	NSUInteger index = [children count];
 	for (NSUInteger i = 0; i < [children count]; i++) {
 		NSXMLNode *sibling = [children objectAtIndex:i];
 		if ([sibling kind] == NSXMLElementKind && WKDIs(sibling, WKDBpmnNamespace, nil)
 		    && WKDRank([sibling localName]) > rank) {
-			index = i;
-			break;
+			return i;
 		}
 	}
-	[parent insertChild:child atIndex:index];
-	return child;
+	return [children count];
 }
 
 NSString *

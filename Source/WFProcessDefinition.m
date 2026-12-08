@@ -15,6 +15,7 @@
 - (void)setExclusive:(BOOL)exclusive;
 - (void)setRetryTimeCycle:(NSString *)cycle;
 - (void)setTaskPriority:(NSNumber *)priority;
+- (void)setJobPriority:(NSNumber *)priority;
 - (void)setMultiInstance:(WFMultiInstance *)multiInstance;
 - (void)setForCompensation:(BOOL)forCompensation;
 - (void)setForm:(WFFormDefinition *)form;
@@ -63,6 +64,7 @@
 - (void)setInterrupting:(BOOL)interrupting;
 - (void)setTimer:(WFTimer *)timer;
 - (void)setCodeVariable:(NSString *)name;
+- (void)setInitiatorVariable:(NSString *)name;
 - (void)wf_setMessageName:(NSString *)name;
 - (void)wf_setCondition:(WFEventCondition *)condition;
 - (void)wf_setWaitsForCompletion:(BOOL)waits;
@@ -101,6 +103,7 @@
 @property (nonatomic, readwrite, copy) NSString *resourceName;
 @property (nonatomic, readwrite, copy) NSString *tenantId;
 @property (nonatomic, readwrite, strong) NSNumber *defaultTaskPriority;
+@property (nonatomic, readwrite, strong) NSNumber *defaultJobPriority;
 @property (nonatomic, readwrite, strong) NSNumber *historyTimeToLive;
 @property (nonatomic, readwrite, copy) NSString *versionTag;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *dataObjects;
@@ -183,6 +186,7 @@
 	copy.resourceName = resourceName;
 	copy.tenantId = tenantId;
 	copy.defaultTaskPriority = self.defaultTaskPriority;
+	copy.defaultJobPriority = self.defaultJobPriority;
 	copy.historyTimeToLive = self.historyTimeToLive;
 	copy.versionTag = self.versionTag;
 	copy.dataObjects = self.dataObjects;
@@ -341,6 +345,7 @@
 @property (nonatomic, copy) NSString *processId;
 @property (nonatomic, copy) NSString *processName;
 @property (nonatomic, strong) NSNumber *processTaskPriority;
+@property (nonatomic, strong) NSNumber *processJobPriority;
 @property (nonatomic, strong) NSNumber *processTimeToLive;
 @property (nonatomic, copy) NSString *tagOfProcess;
 @property (nonatomic, strong) NSMutableArray<NSString *> *scopeDataObjects;
@@ -1189,6 +1194,15 @@
 	return self;
 }
 
+- (instancetype)setInitiatorVariable:(NSString *)name forElement:(NSString *)elementId
+{
+	WFFlowNode *node = [self.nodes objectForKey:elementId];
+	if ([node isKindOfClass:[WFEvent class]]) {
+		[(WFEvent *)node setInitiatorVariable:name];
+	}
+	return self;
+}
+
 - (instancetype)setForCompensation:(BOOL)forCompensation forElement:(NSString *)elementId
 {
 	[[self.nodes objectForKey:elementId] setForCompensation:forCompensation];
@@ -1271,6 +1285,12 @@
 	return self;
 }
 
+- (instancetype)setJobPriority:(NSInteger)priority forElement:(NSString *)elementId
+{
+	[[self.nodes objectForKey:elementId] setJobPriority:[NSNumber numberWithInteger:priority]];
+	return self;
+}
+
 - (instancetype)setMultiInstance:(WFMultiInstance *)multiInstance forElement:(NSString *)elementId
 {
 	[[self.nodes objectForKey:elementId] setMultiInstance:multiInstance];
@@ -1341,6 +1361,12 @@
 - (instancetype)setDefaultTaskPriority:(NSInteger)priority
 {
 	self.processTaskPriority = [NSNumber numberWithInteger:priority];
+	return self;
+}
+
+- (instancetype)setDefaultJobPriority:(NSInteger)priority
+{
+	self.processJobPriority = [NSNumber numberWithInteger:priority];
 	return self;
 }
 
@@ -1572,6 +1598,7 @@
 		                                         flows:self.flows
 		                                     flowOrder:self.flowOrder];
 	definition.defaultTaskPriority = self.processTaskPriority;
+	definition.defaultJobPriority = self.processJobPriority;
 	definition.historyTimeToLive = self.processTimeToLive;
 	definition.versionTag = self.tagOfProcess;
 	definition.messageFlows = self.outgoingMessageFlows ?: @[];

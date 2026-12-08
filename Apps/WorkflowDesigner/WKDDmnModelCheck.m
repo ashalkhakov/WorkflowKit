@@ -41,7 +41,10 @@ WKDColumnDifference(WKDDmnColumn *column, WKDDmnColumn *read)
 		else if (!WKDSame(decision.required, again.required)) {
 			differs = [NSString stringWithFormat:@"requirements %@, read %@", decision.required, again.required];
 		} else if ([decision.columns count] != [again.columns count]) differs = @"columns";
-		else if ([decision.rules count] != [again.rules count]) differs = @"rules";
+		else if ([decision.rules count] != [again.rules count]) {
+			differs = [NSString stringWithFormat:@"rules %@, read %@", [decision.rules valueForKey:@"ruleId"],
+			           [again.rules valueForKey:@"ruleId"]];
+		}
 		for (NSUInteger i = 0; differs == nil && i < [decision.columns count]; i++) {
 			NSString *column = WKDColumnDifference([decision.columns objectAtIndex:i], [again.columns objectAtIndex:i]);
 			if (column != nil) {

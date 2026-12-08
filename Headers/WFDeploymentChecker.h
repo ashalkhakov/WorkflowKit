@@ -33,8 +33,9 @@
 @property (nonatomic, readonly) NSUInteger column;
 /* Advice rather than a refusal: where a process is not well-formed
  * (WFStructureAdvisor's conditions: one start and one end event, splits
- * and merges in blocks, ...) or not sound (WFSoundnessChecker's). It does
- * not stop a deployment. */
+ * and merges in blocks, ...), not sound (WFSoundnessChecker's), or says
+ * what the engine passes over (a camunda: attribute or extension it does
+ * not use: WFExtensionAdvisor's). It does not stop a deployment. */
 @property (nonatomic, readonly) BOOL isAdvice;
 /* For advice that a process is not sound: an instance that shows it, from
  * where it begins to the state the advice is about; nil for other
@@ -52,10 +53,26 @@
  * An empty list is a deployment the repository takes. For the designer's
  * problems and for building processes with an application (wf-build).
  * With advice, each process the repository would take is also checked for
- * being well-formed and sound, and what is not comes after the refusals as
- * advice, which a deployment is taken with.
+ * being well-formed and sound, and its file for camunda: settings the
+ * engine passes over; what is found comes after the refusals as advice,
+ * which a deployment is taken with.
  */
 @interface WFDeploymentChecker : NSObject
 + (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources;
 + (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources advice:(BOOL)advice;
+/*
+ * A custom property of a BPMN file's processes, as Kräuter et al. state
+ * one: a distribution of tokens -- how many are where, by the id of a
+ * sequence flow, an activity running or a message flow; the elements not
+ * named may hold any -- that some run reaches, or that none ever does.
+ * The processes the elements are in are explored, with those message
+ * flows join them to, as the soundness advice explores them. Answers the
+ * states of a shortest run that reaches it, from where the instance
+ * begins; nil when none does -- the property "never" holds -- with no
+ * error; nil with an error when the file is refused, an id is not a place
+ * a token can be, or there are too many states to explore them all.
+ */
++ (NSArray<WFTraceStep *> *)traceToTokens:(NSDictionary<NSString *, NSNumber *> *)tokens
+                               inResource:(NSData *)bpmn
+                                    error:(NSError **)error;
 @end

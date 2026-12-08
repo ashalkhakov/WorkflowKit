@@ -16,6 +16,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @property (nonatomic, readwrite, getter=isExclusive) BOOL exclusive;
 @property (nonatomic, readwrite, copy) NSString *retryTimeCycle;
 @property (nonatomic, readwrite, strong) NSNumber *taskPriority;
+@property (nonatomic, readwrite, strong) NSNumber *jobPriority;
 @property (nonatomic, readwrite, strong) WFMultiInstance *multiInstance;
 @property (nonatomic, readwrite, getter=isForCompensation) BOOL forCompensation;
 @property (nonatomic, readwrite, strong) WFFormDefinition *form;
@@ -286,6 +287,7 @@ NSString * const WFErrorRefKey = @"WFErrorRef";
 @property (nonatomic, readwrite, getter=isInterrupting) BOOL interrupting;
 @property (nonatomic, readwrite, strong) WFTimer *timer;
 @property (nonatomic, readwrite, copy) NSString *codeVariable;
+@property (nonatomic, readwrite, copy) NSString *initiatorVariable;
 @end
 
 @interface WFSubProcess ()

@@ -61,6 +61,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchInMemoryTests : WFInMemoryTestCase
+@end
+
+@implementation WFLaunchInMemoryTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingInMemoryTests : WFInMemoryTestCase
 @end
 

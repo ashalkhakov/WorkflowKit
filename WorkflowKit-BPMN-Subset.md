@@ -11,7 +11,8 @@ This is not Camunda coverage. V2 is the set of constructs the engine will load, 
 | Construct | BPMN element | Engine type |
 |---|---|---|
 | Executable process | `process` `isExecutable="true"` | `WFProcessDefinition`; `camunda:versionTag` is its `versionTag`, kept with the deployed version |
-| Candidate starters | `camunda:candidateStarterUsers`, `camunda:candidateStarterGroups` on the process | Who may start it (`isStartableBy:`), a group entry `name:value` a claim as for candidates; anyone when it names none. The engine's own API starts anything; the OData API holds callers to it. |
+| Candidate starters | `camunda:candidateStarterUsers`, `camunda:candidateStarterGroups` on the process | Who may start it (`isStartableBy:`), a group entry `name:value` a claim as for candidates; anyone when it names none. The engine's own API starts anything, unless started with an identity (`startProcessInstanceByKey:...identity:...`), which it refuses with `WFErrorNotAuthorized`; the OData API holds callers to it. |
+| Initiator | `camunda:initiator` on a process's start event | The variable that holds the user id of who started the instance, when it was started with an identity (the OData API's caller). Refused on an event subprocess's or a subprocess's start event. |
 | Sequence flow | `sequenceFlow` | `WFSequenceFlow` |
 | Conditional flow | `conditionExpression` | `WFFeelExpression` |
 | Default flow | `exclusiveGateway/@default` | `WFGateway.defaultFlowId` |
@@ -50,6 +51,7 @@ This is not Camunda coverage. V2 is the set of constructs the engine will load, 
 | Async after | `camunda:asyncAfter="true"` | The node finishes (a join fires) and one job takes its outgoing flows. Not on event-based gateways. |
 | Exclusive | `camunda:exclusive="false"` | The node's jobs may run beside the instance's other work. |
 | Task priority | `camunda:taskPriority` | On a service task, or the process as a default: fetch order for external tasks. Whole numbers. |
+| Job priority | `camunda:jobPriority` | On an activity or event, or the process as a default: its jobs' priority (`WFJob.priority`, 0 when unset). Of the jobs due together, the job executor runs the highest first. Whole numbers. |
 | Retry cycle | `camunda:failedJobRetryTimeCycle` | `R<n>/<duration>` or a list of durations. Default three attempts, retried at once. None left raises an incident; `managementService` gives attempts back. |
 
 ### Gateways
@@ -196,6 +198,8 @@ Standard BPMN 2.0 (`http://www.omg.org/spec/BPMN/20100524/MODEL`), as Camunda Mo
 - Layout is BPMN DI: a `BPMNShape` with `dc:Bounds` per node that has bounds, and a `BPMNEdge` per flow with its `di:waypoint`s, or, for a flow without them between two nodes with bounds, a straight edge between their centres.
 
 The reader fails on any out-of-scope element, naming it, rather than dropping it. Documentation, extension elements, lanes, annotations, and data store references no association uses are ignored. Only processes with `isExecutable="true"` are read.
+
+A `camunda:` attribute or extension element the engine does not use (`camunda:properties`, `camunda:errorMessageVariable`, `camunda:in` on an event, ...) does not stop a deployment: the checker's advice (`WFDeploymentChecker` with advice, `wf-build -advice`, the designer's issues) names each one as having no effect. The modeller's own (`camunda:modelerTemplate`, ...) is not advised on, nor `camunda:isStartableInTasklist` unless it is `false`. `camunda:connector` on a task is refused: the engine has no connectors.
 
 Round-trip path:
 

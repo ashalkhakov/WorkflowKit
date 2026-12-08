@@ -1,4 +1,5 @@
 #import "WKDDmnModelPriv.h"
+#import "WKDXML.h"
 
 NSString * const WKDDmn13Namespace = @"https://www.omg.org/spec/DMN/20191111/MODEL/";
 NSString * const WKDDmnDI13Namespace = @"https://www.omg.org/spec/DMN/20191111/DMNDI/";
@@ -7,9 +8,10 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 
 @implementation WKDDmnElement
 
+/* Its values and links; its carrier elements are the writer's to keep. */
 + (NSArray<NSString *> *)journalKeys
 {
-	return @[ @"element" ];
+	return @[];
 }
 
 - (NSDictionary *)journalState
@@ -66,7 +68,7 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 + (NSArray<NSString *> *)journalKeys
 {
 	return [[super journalKeys] arrayByAddingObjectsFromArray:@[
-		@"decision", @"requirementId", @"requiredId", @"requiredDecision", @"edgeElement" ]];
+		@"decision", @"requirementId", @"requiredId", @"requiredDecision" ]];
 }
 
 @end
@@ -77,7 +79,7 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 {
 	return [[super journalKeys] arrayByAddingObjectsFromArray:@[
 		@"decision", @"columnId", @"output", @"label", @"typeRef", @"expression", @"inputVariable", @"name",
-		@"outputValues", @"expressionElement", @"expressionId" ]];
+		@"outputValues", @"expressionId" ]];
 }
 
 - (NSString *)title
@@ -138,8 +140,7 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 	return [[super journalKeys] arrayByAddingObjectsFromArray:@[
 		@"decisionId", @"name", @"table", @"hitPolicy", @"aggregation", @"expression", @"variableName",
 		@"variableType", @"inputList", @"outputList", @"ruleList", @"requirementList", @"dependentList",
-		@"tableElement", @"tableId", @"literalElement", @"literalId", @"variableElement", @"variableId",
-		@"shapeElement" ]];
+		@"tableId", @"literalId", @"variableId" ]];
 }
 
 - (NSArray<WKDDmnColumn *> *)inputs { return [_inputList copy]; }
@@ -223,7 +224,8 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 	NSMutableSet<NSString *> *_pendingIds;
 	/* Every element the model holds as its own: kept as themselves when
 	 * the XML round them is put back. */
-	NSHashTable<NSXMLNode *> *_carriers;
+	/* The ids the document has, as last written: built when first asked. */
+	NSMutableSet<NSString *> *_documentIds;
 }
 
 + (instancetype)modelOfDocument:(NSXMLDocument *)document
@@ -241,7 +243,6 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 		_changedElements = [NSMutableSet set];
 		_deletedElements = [NSMutableArray array];
 		_pendingIds = [NSMutableSet set];
-		_carriers = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
 		_journal = [[WKDJournal alloc] initWithModel:self];
 	}
 	return self;
@@ -269,13 +270,14 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 	}
 	[self writeChanges];
 	[_pendingIds removeAllObjects];
+	_documentIds = nil;
 }
 
 - (NSString *)freshId:(NSString *)prefix
 {
 	for (NSUInteger n = 1;; n++) {
 		NSString *candidate = [NSString stringWithFormat:@"%@_%lu", prefix, (unsigned long)n];
-		if (![_pendingIds containsObject:candidate] && [_journal elementWithId:candidate] == nil) {
+		if (![_pendingIds containsObject:candidate] && ![self documentHasId:candidate]) {
 			[_pendingIds addObject:candidate];
 			return candidate;
 		}
@@ -298,22 +300,40 @@ WKDRequires(NSString *from, NSString *target, NSDictionary<NSString *, NSArray *
 	_diagram = diagram != [NSNull null] ? diagram : nil;
 }
 
-- (void)journalDidRestore
+- (void)journalDidRestore:(NSArray<id<WKDJournalElement>> *)elements
 {
-	[_changedElements removeAllObjects];
-	[_deletedElements removeAllObjects];
-}
-
-- (void)carry:(NSXMLNode *)node
-{
-	if (node != nil) {
-		[_carriers addObject:node];
+	for (WKDDmnElement *element in elements) {
+		if ([self containsElement:element]) {
+			[_changedElements addObject:element];
+		} else if (element.element != nil && [_deletedElements indexOfObjectIdenticalTo:element] == NSNotFound) {
+			[_deletedElements addObject:element];
+		}
 	}
 }
 
-- (BOOL)carries:(NSXMLNode *)node
+- (BOOL)documentHasId:(NSString *)elementId
 {
-	return [_carriers containsObject:node];
+	if (_documentIds == nil) {
+		_documentIds = [NSMutableSet set];
+		NSMutableArray *pending = [NSMutableArray arrayWithObject:[self.document rootElement] ?: @[]];
+		while ([pending count] > 0) {
+			id element = [pending lastObject];
+			[pending removeLastObject];
+			if (![element isKindOfClass:[NSXMLElement class]]) {
+				continue;
+			}
+			NSString *found = WKDAttribute(element, @"id");
+			if (found != nil) {
+				[_documentIds addObject:found];
+			}
+			for (NSXMLNode *child in [element children]) {
+				if ([child kind] == NSXMLElementKind) {
+					[pending addObject:child];
+				}
+			}
+		}
+	}
+	return elementId != nil && [_documentIds containsObject:elementId];
 }
 
 #pragma mark Making and removing

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A card charged by a worker: an external task on the topic charge, which
+     make -C Server check fetches, fails, retries and completes over HTTP. -->
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="charge-definitions" targetNamespace="urn:workflowkit:examples:charge">
+  <process id="charge" name="Charge" isExecutable="true">
+    <startEvent id="s"/>
+    <sequenceFlow id="f1" sourceRef="s" targetRef="charge-card"/>
+    <serviceTask id="charge-card" name="Charge the card" camunda:type="external" camunda:topic="charge"/>
+    <sequenceFlow id="f2" sourceRef="charge-card" targetRef="e"/>
+    <endEvent id="e"/>
+  </process>
+</definitions>

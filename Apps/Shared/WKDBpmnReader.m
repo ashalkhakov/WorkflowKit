@@ -16,11 +16,23 @@ WKDReadLabelBounds(NSXMLElement *diagramElement)
 	return box != nil ? WKDReadBounds(box) : NSZeroRect;
 }
 
+/* The element's settings, as its XML has them. */
+static void
+WKDReadSettings(WKDModelElement *modelled)
+{
+	NSXMLElement *element = modelled.element;
+	NSXMLDocument *document = [element rootDocument];
+	for (WKDSetting *setting in [WKDSetting settingsOf:modelled]) {
+		[modelled setValue:[setting readFrom:element document:document] forKey:setting.key];
+	}
+}
+
 /* What a node's own element says of it, besides its id, type and links. */
 static void
 WKDReadNodeValues(WKDNode *node)
 {
 	NSXMLElement *element = node.element;
+	WKDReadSettings(node);
 	node.name = [node.type isEqualToString:@"textAnnotation"]
 		? [WKDChild(element, WKDBpmnNamespace, @"text") stringValue]
 		: WKDAttribute(element, @"name");
@@ -39,46 +51,61 @@ WKDReadNodeValues(WKDNode *node)
 	node.interrupting = ![interrupting isEqualToString:@"false"];
 	node.eventSubProcess = [WKDAttribute(element, @"triggeredByEvent") isEqualToString:@"true"];
 	node.dataState = WKDAttribute(WKDChild(element, WKDBpmnNamespace, @"dataState"), @"name");
-	NSXMLElement *loop = WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics");
-	node.loop = nil;
-	if (loop != nil) {
-		node.loop = [WKDAttribute(loop, @"isSequential") isEqualToString:@"true"] ? @"sequential" : @"parallel";
-	} else if (WKDChild(element, WKDBpmnNamespace, @"standardLoopCharacteristics") != nil) {
-		node.loop = @"standard";
-	}
 }
 
 static void
 WKDReadFlowValues(WKDFlow *flow)
 {
 	flow.name = WKDAttribute(flow.element, @"name");
-	flow.hasCondition = WKDChild(flow.element, WKDBpmnNamespace, @"conditionExpression") != nil;
+	WKDReadSettings(flow);
 }
 
 @implementation WKDModel (WKDReading)
+
+/* The document's messages, signals, errors and escalations. */
+- (NSArray<WKDDefinition *> *)readDefinitions
+{
+	NSArray *kinds = @[ @"message", @"signal", @"error", @"escalation" ];
+	NSMutableArray *definitions = [NSMutableArray array];
+	for (NSXMLElement *child in WKDChildren([self.document rootElement], WKDBpmnNamespace, nil)) {
+		if ([kinds containsObject:[child localName]]) {
+			WKDDefinition *definition = [[WKDDefinition alloc] init];
+			definition.model = self;
+			definition.element = child;
+			definition.kind = [child localName];
+			definition.elementId = WKDAttribute(child, @"id");
+			definition.name = WKDAttribute(child, @"name");
+			WKDReadSettings(definition);
+			[definitions addObject:definition];
+		}
+	}
+	return definitions;
+}
 
 - (BOOL)readDocument:(NSXMLDocument *)document
 {
 	self.document = document;
 	NSXMLElement *root = [document rootElement];
 	NSArray *processes = WKDChildren(root, WKDBpmnNamespace, @"process");
+	NSXMLElement *first = nil;
 	for (NSXMLElement *process in processes) {
 		if ([WKDAttribute(process, @"isExecutable") isEqualToString:@"true"]) {
-			self.process = process;
+			first = process;
 			break;
 		}
 	}
-	if (self.process == nil) {
-		self.process = [processes firstObject];
+	if (first == nil) {
+		first = [processes firstObject];
 	}
-	if (self.process == nil) {
+	if (first == nil) {
 		return NO;
 	}
 	/* With a collaboration, the processes its pools name: the first one's
 	 * first, then the others' as the pools come. */
-	self.collaboration = WKDChild(root, WKDBpmnNamespace, @"collaboration");
-	NSMutableArray *read = [NSMutableArray arrayWithObject:self.process];
-	for (NSXMLElement *participant in WKDChildren(self.collaboration, WKDBpmnNamespace, @"participant")) {
+	NSXMLElement *collaboration = WKDChild(root, WKDBpmnNamespace, @"collaboration");
+	self.collaborationId = collaboration != nil ? WKDAttribute(collaboration, @"id") ?: @"" : nil;
+	NSMutableArray *read = [NSMutableArray arrayWithObject:first];
+	for (NSXMLElement *participant in WKDChildren(collaboration, WKDBpmnNamespace, @"participant")) {
 		NSString *ref = WKDAttribute(participant, @"processRef");
 		for (NSXMLElement *process in processes) {
 			if (ref != nil && [WKDAttribute(process, @"id") isEqualToString:ref]
@@ -87,11 +114,26 @@ WKDReadFlowValues(WKDFlow *flow)
 			}
 		}
 	}
-	self.processes = read;
+	NSMutableArray *processList = [NSMutableArray array];
+	for (NSXMLElement *process in read) {
+		WKDProcess *modelled = [[WKDProcess alloc] init];
+		modelled.model = self;
+		modelled.element = process;
+		modelled.elementId = WKDAttribute(process, @"id");
+		modelled.name = WKDAttribute(process, @"name");
+		WKDReadSettings(modelled);
+		[processList addObject:modelled];
+		if (modelled.elementId != nil) {
+			[self.processesById setObject:modelled forKey:modelled.elementId];
+		}
+	}
+	self.processList = processList;
+	self.process = [processList firstObject];
+	self.definitionList = [self readDefinitions];
 	/* The plane that shows the collaboration, else the process, else the
 	 * first. */
-	NSString *processId = WKDAttribute(self.process, @"id");
-	NSString *collaborationId = WKDAttribute(self.collaboration, @"id");
+	NSString *processId = self.process.elementId;
+	NSString *collaborationId = self.collaborationId;
 	NSArray *planes = WKDDescendants(root, WKDBpmnDINamespace, @"BPMNPlane");
 	for (NSXMLElement *plane in planes) {
 		NSString *shows = WKDAttribute(plane, @"bpmnElement");
@@ -120,8 +162,8 @@ WKDReadFlowValues(WKDFlow *flow)
 		}
 	}
 	NSMutableArray *flowElements = [NSMutableArray array];
-	for (NSXMLElement *process in self.processes) {
-		[self readContainer:process parent:nil process:process shown:shown flows:flowElements];
+	for (WKDProcess *process in self.processList) {
+		[self readContainer:process.element parent:nil process:process shown:shown flows:flowElements];
 	}
 	/* Boundary events once every activity is known. */
 	for (WKDNode *node in self.nodeList) {
@@ -141,15 +183,57 @@ WKDReadFlowValues(WKDFlow *flow)
 		}
 	}
 	[self readLanes:root shown:shown];
-	for (NSXMLElement *element in WKDChildren(self.collaboration, WKDBpmnNamespace, @"messageFlow")) {
+	for (NSXMLElement *element in WKDChildren(collaboration, WKDBpmnNamespace, @"messageFlow")) {
 		[self readFlow:element shown:shown];
 	}
+	[self readDataAssociations:shown];
 	return YES;
+}
+
+/* Each node's data input and output associations whose far end is a data
+ * object or store reference of the model, with their edges. */
+- (void)readDataAssociations:(NSDictionary *)shown
+{
+	for (WKDNode *node in self.nodeList) {
+		for (NSXMLElement *element in WKDChildren(node.element, WKDBpmnNamespace, nil)) {
+			BOOL input = [[element localName] isEqualToString:@"dataInputAssociation"];
+			if (!input && ![[element localName] isEqualToString:@"dataOutputAssociation"]) {
+				continue;
+			}
+			/* The reference at its far end: an input's source, an output's
+			 * target. */
+			NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+			NSString *refId = [[WKDChild(element, WKDBpmnNamespace, input ? @"sourceRef" : @"targetRef") stringValue]
+				stringByTrimmingCharactersInSet:space];
+			WKDNode *reference = [self nodeWithId:refId];
+			if (reference == nil || node == reference) {
+				continue;
+			}
+			WKDDataAssociation *association = [[WKDDataAssociation alloc] init];
+			association.model = self;
+			association.element = element;
+			association.elementId = WKDAttribute(element, @"id");
+			association.source = input ? reference : node;
+			association.target = input ? node : reference;
+			association.propertyId = input ? [[WKDChild(element, WKDBpmnNamespace, @"targetRef") stringValue]
+				stringByTrimmingCharactersInSet:space] : nil;
+			NSXMLElement *edge = association.elementId != nil ? [shown objectForKey:association.elementId] : nil;
+			association.diagramElement = WKDIs(edge, WKDBpmnDINamespace, @"BPMNEdge") ? edge : nil;
+			association.isDrawn = association.diagramElement != nil;
+			NSMutableArray *points = [NSMutableArray array];
+			for (NSXMLElement *waypoint in WKDChildren(association.diagramElement, WKDDINamespace, @"waypoint")) {
+				[points addObject:[NSValue valueWithPoint:NSMakePoint(WKDNumber(waypoint, @"x"), WKDNumber(waypoint, @"y"))]];
+			}
+			association.waypoints = points;
+			WKDReadSettings(association);
+			[self.associationList addObject:association];
+		}
+	}
 }
 
 - (void)readContainer:(NSXMLElement *)container
                parent:(WKDNode *)parent
-              process:(NSXMLElement *)process
+              process:(WKDProcess *)process
                 shown:(NSDictionary *)shown
                 flows:(NSMutableArray *)flows
 {
@@ -251,6 +335,7 @@ WKDReadFlowValues(WKDFlow *flow)
 	lane.element = element;
 	lane.elementId = WKDAttribute(element, @"id") ?: @"";
 	lane.name = WKDAttribute(element, @"name");
+	WKDReadSettings(lane);
 	lane.isPool = pool;
 	lane.parent = parent;
 	lane.depth = parent != nil ? parent.depth + 1 : 0;
@@ -304,9 +389,9 @@ WKDReadFlowValues(WKDFlow *flow)
 		for (NSXMLElement *participant in WKDChildren(collaboration, WKDBpmnNamespace, @"participant")) {
 			WKDLane *pool = [self laneFor:participant pool:YES parent:nil shown:shown];
 			NSString *ref = WKDAttribute(participant, @"processRef");
-			for (NSXMLElement *process in self.processes) {
+			for (WKDProcess *process in self.processList) {
 				/* One pool a process: the first naming it. */
-				if (ref != nil && [WKDAttribute(process, @"id") isEqualToString:ref] && [self poolOfProcess:process] == nil) {
+				if (ref != nil && [process.elementId isEqualToString:ref] && [self poolOfProcess:process] == nil) {
 					pool.process = process;
 				}
 			}
@@ -316,13 +401,14 @@ WKDReadFlowValues(WKDFlow *flow)
 	}
 	self.pools = pools;
 	NSMutableArray *all = [NSMutableArray array];
-	for (NSXMLElement *process in self.processes) {
+	for (WKDProcess *process in self.processList) {
 		NSMutableArray *own = [NSMutableArray array];
-		NSXMLElement *laneSet = WKDChild(process, WKDBpmnNamespace, @"laneSet");
+		NSXMLElement *laneSet = WKDChild(process.element, WKDBpmnNamespace, @"laneSet");
 		NSArray *top = laneSet != nil ? [self lanesIn:laneSet parent:nil shown:shown all:own] : @[];
 		for (WKDLane *lane in own) {
 			lane.process = process;
 		}
+		process.topLanes = top;
 		[self poolOfProcess:process].children = top;
 		[all addObjectsFromArray:own];
 	}
@@ -341,18 +427,11 @@ WKDReadFlowValues(WKDFlow *flow)
 
 @implementation WKDModel (WKDReadingAgain)
 
-- (void)readValuesAgain:(WKDModelElement *)element
+static void
+WKDCopySettings(WKDModelElement *from, WKDModelElement *to)
 {
-	[self.journal willChange:element];
-	if ([element isKindOfClass:[WKDNode class]]) {
-		WKDNode *node = (WKDNode *)element;
-		WKDReadNodeValues(node);
-		WKDFlow *preferred = [self flowWithId:WKDAttribute(node.element, @"default")];
-		node.defaultFlow = preferred.source == node ? preferred : nil;
-	} else if ([element isKindOfClass:[WKDFlow class]]) {
-		WKDReadFlowValues((WKDFlow *)element);
-	} else {
-		element.name = WKDAttribute(element.element, @"name");
+	for (WKDSetting *setting in [WKDSetting settingsOf:from]) {
+		[to setValue:[from valueForKey:setting.key] forKey:setting.key];
 	}
 }
 
@@ -377,6 +456,16 @@ WKDReadFlowValues(WKDFlow *flow)
 		WKDFlow *kept = [self.flowsById objectForKey:flow.elementId] ?: flow;
 		[lasting setObject:kept forKey:flow];
 		[flows setObject:kept forKey:flow.elementId];
+	}
+	NSMutableArray *processList = [NSMutableArray array];
+	NSMutableDictionary *processesById = [NSMutableDictionary dictionary];
+	for (WKDProcess *process in fresh.processList) {
+		WKDProcess *kept = (process.elementId != nil ? [self.processesById objectForKey:process.elementId] : nil) ?: process;
+		[lasting setObject:kept forKey:process];
+		[processList addObject:kept];
+		if (kept.elementId != nil) {
+			[processesById setObject:kept forKey:kept.elementId];
+		}
 	}
 	NSMutableArray *freshLanes = [NSMutableArray arrayWithArray:fresh.lanes];
 	[freshLanes addObjectsFromArray:fresh.pools];
@@ -415,10 +504,10 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.eventMarker = node.eventMarker;
 		kept.interrupting = node.interrupting;
 		kept.eventSubProcess = node.eventSubProcess;
-		kept.loop = node.loop;
 		kept.dataState = node.dataState;
+		WKDCopySettings(node, kept);
 		kept.parent = map(node.parent);
-		kept.process = node.process;
+		kept.process = map(node.process);
 		kept.host = map(node.host);
 		kept.defaultFlow = map(node.defaultFlow);
 		kept.lane = map(node.lane);
@@ -437,7 +526,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.isMessageFlow = flow.isMessageFlow;
 		kept.sourcePool = map(flow.sourcePool);
 		kept.targetPool = map(flow.targetPool);
-		kept.hasCondition = flow.hasCondition;
+		WKDCopySettings(flow, kept);
 		kept.waypoints = flow.waypoints;
 		kept.labelBounds = flow.labelBounds;
 		kept.source = map(flow.source);
@@ -453,18 +542,50 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.bounds = lane.bounds;
 		kept.hasBounds = lane.hasBounds;
 		kept.isPool = lane.isPool;
-		kept.process = lane.process;
+		kept.process = map(lane.process);
 		kept.horizontal = lane.horizontal;
 		kept.depth = lane.depth;
 		kept.parent = map(lane.parent);
 		kept.children = mapAll(lane.children);
 		kept.nodeList = [mapAll(lane.nodeList) mutableCopy];
 		kept.otherIds = lane.otherIds;
+		WKDCopySettings(lane, kept);
 	}
 	self.document = document;
-	self.process = fresh.process;
-	self.processes = fresh.processes;
-	self.collaboration = fresh.collaboration;
+	for (WKDProcess *process in fresh.processList) {
+		WKDProcess *kept = map(process);
+		kept.model = self;
+		kept.element = process.element;
+		kept.name = process.name;
+		kept.topLanes = mapAll(process.topLanes);
+		WKDCopySettings(process, kept);
+	}
+	self.process = map(fresh.process);
+	self.processList = processList;
+	self.processesById = processesById;
+	NSMutableArray *definitions = [NSMutableArray array];
+	for (WKDDefinition *definition in fresh.definitionList) {
+		WKDDefinition *kept = [self definitionWithId:definition.elementId] ?: definition;
+		kept.model = self;
+		kept.element = definition.element;
+		kept.kind = definition.kind;
+		kept.name = definition.name;
+		WKDCopySettings(definition, kept);
+		[definitions addObject:kept];
+	}
+	self.definitionList = definitions;
+	NSMutableArray *associations = [NSMutableArray array];
+	for (WKDDataAssociation *association in fresh.associationList) {
+		WKDDataAssociation *kept = [self dataAssociationWithId:association.elementId] ?: association;
+		kept.model = self;
+		kept.element = association.element;
+		kept.diagramElement = association.diagramElement;
+		kept.source = nil;
+		kept.target = nil;
+		[associations addObject:@[ kept, association ]];
+	}
+	self.collaborationId = fresh.collaborationId;
+	self.collaborationCarrier = nil;
 	self.plane = fresh.plane;
 	self.nodeList = [mapAll(fresh.nodeList) mutableCopy];
 	self.flowList = [mapAll(fresh.flowList) mutableCopy];
@@ -473,6 +594,17 @@ WKDReadFlowValues(WKDFlow *flow)
 	self.lanesById = lanes;
 	self.pools = mapAll(fresh.pools);
 	self.lanes = mapAll(fresh.lanes);
+	self.associationList = [NSMutableArray array];
+	for (NSArray *pair in associations) {
+		WKDDataAssociation *kept = pair[0], *association = pair[1];
+		kept.source = map(association.source);
+		kept.target = map(association.target);
+		kept.waypoints = association.waypoints;
+		kept.isDrawn = association.isDrawn;
+		kept.propertyId = association.propertyId;
+		WKDCopySettings(association, kept);
+		[self.associationList addObject:kept];
+	}
 	[self.changedElements removeAllObjects];
 	[self.deletedElements removeAllObjects];
 }

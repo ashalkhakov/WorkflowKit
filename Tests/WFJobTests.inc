@@ -26,6 +26,48 @@
 	XCTAssertTrue([self ended:pid engine:engine]);
 }
 
+/* camunda:jobPriority: an activity's, else its process's, on its jobs;
+ * of the jobs due together, the highest runs first. */
+- (void)testJobPriorityOrdersDueJobs
+{
+	NSError *error = nil;
+	WFDefinitionBuilder *b = [WFDefinitionBuilder process:@"ranked"];
+	[[[[b addStart:@"start"] addParallel:@"fork"] addTimerCatch:@"lowWait" duration:0] addTimerCatch:@"highWait" duration:0];
+	[[[[b addServiceTask:@"low" action:@"low"] addServiceTask:@"high" action:@"high"] addParallel:@"join"] addEnd:@"end"];
+	[[[[b connect:@"start" to:@"fork"] connect:@"fork" to:@"lowWait"] connect:@"fork" to:@"highWait"]
+		connect:@"lowWait" to:@"low"];
+	[[[[b connect:@"highWait" to:@"high"] connect:@"low" to:@"join"] connect:@"high" to:@"join"] connect:@"join" to:@"end"];
+	[b setTimer:WFTimerKindDate expression:@"when" forElement:@"lowWait"];
+	[b setTimer:WFTimerKindDate expression:@"when" forElement:@"highWait"];
+	[b setJobPriority:10 forElement:@"highWait"];
+	[b setDefaultJobPriority:3];
+	WFProcessDefinition *definition = [b build:&error];
+	XCTAssertNotNil(definition, @"%@", error);
+	WFMapHandler *h = [[WFMapHandler alloc] init];
+	WFProcessEngine *engine = [self engineWithHandler:h];
+	/* Both due at one moment, after the start command. */
+	NSDate *when = [NSDate dateWithTimeIntervalSinceNow:1.5];
+	NSString *pid = [self run:definition engine:engine variables:@{ @"when": when }];
+	NSArray *jobs = [engine.managementService jobsForProcessInstance:pid];
+	XCTAssertEqual([jobs count], (NSUInteger)2);
+	for (WFJob *job in jobs) {
+		XCTAssertEqual(job.priority, [job.activityId isEqualToString:@"highWait"] ? 10 : 3, @"%@", job.activityId);
+	}
+	XCTAssertTrue([self waitForEnd:pid engine:engine seconds:10.0]);
+	XCTAssertEqualObjects([h topicsFor:pid], (@[ @"high", @"low" ]));
+
+	/* Read and written. */
+	NSString *xml = [WFBpmnWriter XMLStringFromDefinition:definition error:&error];
+	XCTAssertTrue([xml rangeOfString:@"camunda:jobPriority=\"10\""].location != NSNotFound, @"%@", xml);
+	WFProcessDefinition *reread = [WFBpmnReader definitionFromXMLString:xml error:&error];
+	XCTAssertEqualObjects([[reread nodeWithId:@"highWait"] jobPriority], @10);
+	XCTAssertEqualObjects(reread.defaultJobPriority, @3);
+	XCTAssertNil([WFBpmnReader definitionFromXMLString:[xml stringByReplacingOccurrencesOfString:@"camunda:jobPriority=\"10\""
+	                                                                        withString:@"camunda:jobPriority=\"${p}\""]
+	                                             error:&error]);
+	XCTAssertTrue([[error localizedDescription] rangeOfString:@"camunda:jobPriority"].location != NSNotFound, @"%@", error);
+}
+
 - (void)testAsyncAfterWaitsForItsJob
 {
 	NSError *error = nil;

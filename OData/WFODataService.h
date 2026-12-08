@@ -60,7 +60,9 @@
  *       say what can start
  *   Tasks(id)/WorkflowKit.SubmitForm(Instance)
  *   SubmitStartForm(Key, BusinessKey, Instance, TenantId)
- *   Deploy(Name, Resources, TenantId)
+ *
+ * It deploys nothing: processes are deployed as the application serving
+ * it launches, from what wf-build built (WFBuiltDeployment.h).
  *
  * Cases are worked through it as through WFCaseService:
  *
@@ -124,8 +126,7 @@
  * those alone, fetches their external tasks, and names one of them, or
  * none, as an action's TenantId (another is answered 403). Naming none, a
  * key is looked up among its tenants' and the shared definitions, its own
- * picked first; Deploy deploys for its only tenant, and needs TenantId
- * when it has several. A principal without the claim is not limited: a
+ * picked first. A principal without the claim is not limited: a
  * TenantId it names is looked in alone, and naming none, a key any one
  * tenant deployed is found.
  *
@@ -141,7 +142,6 @@
  *                       EnabledActivities()
  *   Operations.Manage   the rest of the actions: on instances, jobs and
  *                       definitions, CorrelateMessage
- *   Deployments.Create  Deploy
  *   ExternalTasks.Work  a worker's: ExternalTasks, FetchAndLock and what
  *                       the worker holding a lock does with it; Unlock
  *                       and SetRetries are Operations.Manage
@@ -155,7 +155,6 @@
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeWork;                /* Tasks.Work */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeOperationsRead;      /* Operations.Read */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeOperationsManage;    /* Operations.Manage */
-WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeDeploy;              /* Deployments.Create */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeExternalWork;        /* ExternalTasks.Work */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeCaseWork;            /* Cases.Work */
 WORKFLOWKITODATA_EXPORT NSString * const WFODataScopeReadAllTasks;        /* Tasks.ReadAll */

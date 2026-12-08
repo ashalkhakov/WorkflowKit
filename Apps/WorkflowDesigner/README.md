@@ -9,8 +9,9 @@ puts them in its tabs and panes; [docs/UDCODE.md](../../docs/UDCODE.md)
 says how to use them there.
 
 The document is the BPMN or DMN XML itself. It is read once into a model
-of objects (`WKDModel`, `WKDDmnModel`), and each change is made to the
-model and written into the XML where it changed, so what the designer
+of objects (`WKDModel`, `WKDDmnModel`), each change is made to the model
+alone, and the model is written into the XML -- only where it changed --
+when the document is asked for, so what the designer
 doesn't draw is kept: documentation, `camunda:` extensions, form fields,
 annotations, other processes. After every change the engine's own readers
 check the text (`WFDeploymentChecker`), a moment later.
@@ -48,9 +49,9 @@ DMN file of 2000 rules when `WKD_TIMING` is set.
 
 | Where | What |
 | --- | --- |
-| `../Shared/WKDModel`, `WKDBpmnReader`, `WKDBpmnWriter` | A process, or a collaboration's processes, as objects linked both ways -- nodes, flows, message flows, lanes, pools, with their diagram's bounds and waypoints -- read once from the XML, which they keep, and written into it only where they changed. |
+| `../Shared/WKDModel`, `WKDBpmnReader`, `WKDBpmnWriter` | A process, or a collaboration's processes, as objects linked both ways -- nodes, flows, message flows, lanes, pools, with their diagram's bounds and waypoints -- read once from the XML, which they keep, and written into it, where they changed, when the document is asked for. |
 | `../Shared/WKDEditor` | Every change, made to the model. It keeps elements, references and the BPMN diagram information consistent. Each change is one undo step. Its categories hold what the canvas changes directly (`+Canvas`: names, reconnections, bends, labels, kept routes), the clipboard (`+Clipboard`), type changes (`+Types`), arranging several shapes (`+Alignment`), and pools, lanes and participants, each pool kept round its process's nodes after every change (`+Lanes`). |
-| `../Shared/WKDJournal` | Undo: the states of the elements a step touched and the XML it edited, played back, so undo puts the document back to the byte, at the cost of the change. In UDCode the text's undo is the undo: the editors have no undo manager there. |
+| `../Shared/WKDJournal` | Undo: the states of the elements a step touched, put back, at the cost of the change; the next write puts the document back to the byte. In UDCode the text's undo is the undo: the editors have no undo manager there. |
 | `../Shared/WKDNotation` | What each BPMN element type is (`WKDElementType`: its kind, size, title, what only it has, whether it holds a form or evaluates a decision) and the types a node can be made as (`WKDNodeType`, the palette's); where a label and a band go. |
 | DiagramKit's `DKLayeredLayout` | The layered (Sugiyama) layout `WKDEditor` arranges a process with: layers by longest path, ordered to cross as little as they can, then placed by sweeps that move each layer as near its neighbours as its order and spacing allow. Edges can leave a node's bottom. |
 | `WKDProcessEditor`, `WKDSelection` | One process being edited: its text read into an editor (and read again, `-readData:error:`), its selection, the engine's problems; what the parts share. |

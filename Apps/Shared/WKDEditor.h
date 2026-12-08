@@ -61,12 +61,16 @@ extern NSString * const WKDEditorWillRenameNotification;
 /* Nodes with what they contain and the flows that touch them, and flows. */
 - (void)deleteElements:(NSArray<NSString *> *)elementIds;
 
-/* A change to one element -- the process, a node, a flow -- as one undo
- * step named for it: the block gets the element and the document. NO when
- * there is no element of that id. */
-- (BOOL)edit:(NSString *)elementId
-      action:(NSString *)action
-        with:(void (^)(NSXMLElement *element, NSXMLDocument *document))edit;
+/* The model's element of the id -- a node, a flow, a lane or pool, a
+ * process, a definition, a data association -- whose settings the
+ * inspector shows; nil when there is none. */
+- (WKDModelElement *)settingsHolder:(NSString *)elementId;
+/* A setting of the element (WKDSettings.h) -- a string, nil or empty for
+ * none, or an NSNumber for a flag -- as one undo step named for it; NO
+ * when the model has no element of the id. The node decides what goes
+ * with it (-[WKDNode setSetting:to:]). */
+- (BOOL)setSetting:(NSString *)key to:(id)value of:(NSString *)elementId action:(NSString *)action;
+
 /* A new id, and every reference to the old one with it: flows' ends,
  * boundary events' activities, defaults, incoming and outgoing, the
  * diagram. NO, with why, for an id that is taken or not an XML name. */
@@ -80,17 +84,16 @@ extern NSString * const WKDEditorWillRenameNotification;
 - (void)setDecisionKey:(NSString *)key of:(NSString *)elementId;
 /* The flow its source's default, or no longer: written on the source. */
 - (BOOL)setFlow:(NSString *)flowId isDefault:(BOOL)isDefault;
-/* An activity's loop: "" none, parallel or sequential instances, or a
- * standard loop. It has one kind or the other, never both. */
-- (BOOL)setLoop:(NSString *)loop of:(NSString *)elementId;
-/* A timer event's kind -- timeDuration, timeDate, timeCycle -- its value
- * kept under the new one. */
-- (BOOL)setTimerKind:(NSString *)kind of:(NSString *)elementId;
-/* An element of the document anywhere, by id. */
+/* An element of the document anywhere, by id, as the document is written
+ * now (-document): for what reads the XML, never for editing. */
 - (NSXMLElement *)elementWithId:(NSString *)elementId;
-/* The model's definition with the value (-[WKDModel definitionOf:key:value:]),
- * made with the value as its name too when there is none. For an edit. */
-- (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value;
+/* The element's reference (messageRef, signalRef, errorRef, escalationRef)
+ * to the definition of the kind whose name or code -- by "name", or by
+ * "errorCode" or "escalationCode" -- is the value, as one step: one is
+ * made, the value its name and code, when there is none; none for nil or
+ * empty. NO when the model has no element of the id. */
+- (BOOL)setReference:(NSString *)key to:(NSString *)value of:(NSString *)elementId
+                kind:(NSString *)local by:(NSString *)by action:(NSString *)action;
 
 /* The flow's route between two shapes, as a modeller draws it: straight
  * where they face each other, with right-angle bends where they do not. */

@@ -13,6 +13,19 @@ WKDSame(id a, id b)
 	return a == b || [a isEqual:b];
 }
 
+/* The first setting the two hold differently; nil when none. */
+static NSString *
+WKDSettingDiffering(WKDModelElement *a, WKDModelElement *b)
+{
+	for (WKDSetting *setting in [WKDSetting settingsOf:a]) {
+		id x = [a valueForKey:setting.key], y = [b valueForKey:setting.key];
+		if (!WKDSame(x, y)) {
+			return [NSString stringWithFormat:@"%@ %@, read %@", setting.key, x, y];
+		}
+	}
+	return nil;
+}
+
 @implementation WKDModel (WKDChecking)
 
 - (NSString *)disagreementWith:(WKDModel *)other
@@ -38,7 +51,7 @@ WKDSame(id a, id b)
 		else if (node.eventSubProcess != read.eventSubProcess) differs = @"event subprocess";
 		else if (!WKDSame(node.loop, read.loop)) differs = @"loop";
 		else if (!WKDSame(node.parent.elementId, read.parent.elementId)) differs = @"parent";
-		else if (!WKDSame(WKDAttribute(node.process, @"id"), WKDAttribute(read.process, @"id"))) differs = @"process";
+		else if (!WKDSame(node.process.elementId, read.process.elementId)) differs = @"process";
 		else if (!WKDSame(node.host.elementId, read.host.elementId)) differs = @"host";
 		else if (!WKDSame(node.defaultFlow.elementId, read.defaultFlow.elementId)) differs = @"default flow";
 		else if (!WKDSame(node.lane.elementId, read.lane.elementId)) {
@@ -48,6 +61,7 @@ WKDSame(id a, id b)
 		else if (![[NSSet setWithArray:WKDIds(node.attachedList)] isEqualToSet:[NSSet setWithArray:WKDIds(read.attachedList)]]) differs = @"attached";
 		else if (![[NSSet setWithArray:WKDIds(node.incomingList)] isEqualToSet:[NSSet setWithArray:WKDIds(read.incomingList)]]) differs = @"incoming";
 		else if (![[NSSet setWithArray:WKDIds(node.outgoingList)] isEqualToSet:[NSSet setWithArray:WKDIds(read.outgoingList)]]) differs = @"outgoing";
+		else differs = WKDSettingDiffering(node, read);
 		if (differs != nil) {
 			return [NSString stringWithFormat:@"node %@: its %@", node.elementId, differs];
 		}
@@ -74,6 +88,7 @@ WKDSame(id a, id b)
 			differs = [NSString stringWithFormat:@"label bounds %@, read %@", NSStringFromRect(flow.labelBounds),
 				NSStringFromRect(read.labelBounds)];
 		}
+		else differs = WKDSettingDiffering(flow, read);
 		if (differs != nil) {
 			return [NSString stringWithFormat:@"flow %@: its %@", flow.elementId, differs];
 		}
@@ -81,12 +96,41 @@ WKDSame(id a, id b)
 	if (!WKDSame(self.pool.elementId, other.pool.elementId)) {
 		return @"pool";
 	}
-	if ([self.processes count] != [other.processes count]) {
-		return @"processes";
+	if (!WKDSame(WKDIds(self.processList), WKDIds(other.processList))) {
+		return [NSString stringWithFormat:@"processes %@, read %@", WKDIds(self.processList), WKDIds(other.processList)];
 	}
-	for (NSUInteger i = 0; i < [self.processes count]; i++) {
-		if (!WKDSame(WKDAttribute(self.processes[i], @"id"), WKDAttribute(other.processes[i], @"id"))) {
-			return @"processes";
+	if (!WKDSame(self.collaborationId, other.collaborationId)) {
+		return [NSString stringWithFormat:@"collaboration %@, read %@", self.collaborationId, other.collaborationId];
+	}
+	/* Data associations by their ends, in any order. */
+	NSSet *(^described)(NSArray *) = ^NSSet *(NSArray *associations) {
+		NSMutableSet *set = [NSMutableSet set];
+		for (WKDDataAssociation *association in associations) {
+			[set addObject:[NSString stringWithFormat:@"%@ %@->%@ %@ %d", association.elementId, association.source.elementId,
+			                association.target.elementId, association.propertyId, association.isDrawn]];
+		}
+		return set;
+	};
+	if (![described(self.dataAssociations) isEqualToSet:described(other.dataAssociations)]) {
+		return [NSString stringWithFormat:@"data associations %@, read %@", described(self.dataAssociations),
+		        described(other.dataAssociations)];
+	}
+	if (!WKDSame(WKDIds(self.definitionList), WKDIds(other.definitionList))) {
+		return [NSString stringWithFormat:@"definitions %@, read %@", WKDIds(self.definitionList), WKDIds(other.definitionList)];
+	}
+	for (NSUInteger i = 0; i < [self.definitionList count]; i++) {
+		WKDDefinition *definition = self.definitionList[i], *again = other.definitionList[i];
+		NSString *differs = !WKDSame(definition.name, again.name) ? @"name" : WKDSettingDiffering(definition, again);
+		if (differs != nil) {
+			return [NSString stringWithFormat:@"definition %@: its %@", definition.elementId, differs];
+		}
+	}
+	for (NSUInteger i = 0; i < [self.processList count] && i < [other.processList count]; i++) {
+		WKDProcess *process = self.processList[i], *again = other.processList[i];
+		NSString *differs = !WKDSame(process.name, again.name) ? @"name"
+			: !WKDSame(WKDIds(process.topLanes), WKDIds(again.topLanes)) ? @"lanes" : WKDSettingDiffering(process, again);
+		if (differs != nil) {
+			return [NSString stringWithFormat:@"process %@: its %@", process.elementId, differs];
 		}
 	}
 	NSMutableArray *lanes = [NSMutableArray arrayWithArray:self.lanes];
@@ -102,10 +146,11 @@ WKDSame(id a, id b)
 		if (!WKDSame(lane.name, again.name)) differs = @"name";
 		else if (lane.hasBounds != again.hasBounds || !NSEqualRects(lane.bounds, again.bounds)) differs = @"bounds";
 		else if (lane.horizontal != again.horizontal) differs = @"orientation";
-		else if (!WKDSame(WKDAttribute(lane.process, @"id"), WKDAttribute(again.process, @"id"))) differs = @"process";
+		else if (!WKDSame(lane.process.elementId, again.process.elementId)) differs = @"process";
 		else if (!WKDSame(lane.parent.elementId, again.parent.elementId)) differs = @"parent";
 		else if (!WKDSame(WKDIds(lane.children), WKDIds(again.children))) differs = @"children";
 		else if (![[NSSet setWithArray:lane.flowNodeIds] isEqualToSet:[NSSet setWithArray:again.flowNodeIds]]) differs = @"nodes";
+		else differs = WKDSettingDiffering(lane, again);
 		if (differs != nil) {
 			return [NSString stringWithFormat:@"lane %@: its %@", lane.elementId, differs];
 		}

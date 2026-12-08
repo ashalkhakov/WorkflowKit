@@ -253,7 +253,6 @@ WFODataJSONValue(id value)
 	          @"startFormInstanceWithKey:tenantId:reply:": start,
 	          @"correlateMessageWithName:businessKey:processInstanceId:variables:tenantId:reply:":
 	              @[ WFODataScopeOperationsManage ],
-	          @"deployWithName:resources:tenantId:reply:": @[ WFODataScopeDeploy ],
 	          @"createCaseInstanceWithKey:businessKey:variables:tenantId:reply:":
 	              @[ WFODataScopeCaseWork, WFODataScopeOperationsManage ] };
 }
@@ -287,6 +286,7 @@ WFODataJSONValue(id value)
 	                                                                           tenants:tenants
 	                                                                       businessKey:WFODataValue(businessKey)
 	                                                                         variables:WFODataValue(variables)
+	                                                                          identity:WFODataIdentity(reply.request)
 	                                                                             error:&error];
 	if (instance == nil) {
 		[reply failWithError:WFODataError(error)];
@@ -357,46 +357,6 @@ WFODataJSONValue(id value)
 	WFODataFinish(reply, done, error);
 }
 
-- (NSString *)deployWithName:(NSString *)name
-                   resources:(NSDictionary *)resources
-                    tenantId:(NSString *)tenantId
-                       reply:(ODataReply *)reply
-{
-	/* For a tenant of the caller's: the one named, or its only one. */
-	NSArray *mine = WFODataTenants(reply.request);
-	NSString *tenant = WFODataValue(tenantId);
-	if (tenant == nil && mine != nil) {
-		if ([mine count] != 1) {
-			[reply failWithError:ODataServiceError(400, @"name the tenant to deploy for: TenantId")];
-			return nil;
-		}
-		tenant = [mine firstObject];
-	}
-	BOOL refused = NO;
-	WFODataTenantsFor(tenant, reply, &refused);
-	if (refused) {
-		return nil;
-	}
-	/* Text resources -- BPMN, DMN, XForms -- by name. */
-	NSMutableDictionary *bytes = [NSMutableDictionary dictionary];
-	for (NSString *resource in WFODataValue(resources)) {
-		id text = [resources objectForKey:resource];
-		if (![text isKindOfClass:[NSString class]]) {
-			[reply failWithError:ODataServiceError(400, [NSString stringWithFormat:@"%@ is not text", resource])];
-			return nil;
-		}
-		[bytes setObject:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:resource];
-	}
-	NSError *error = nil;
-	WFDeployment *deployment = [_engine.repositoryService deployResources:bytes name:WFODataValue(name) ?: @"deployment"
-	                                                             tenantId:tenant filterDuplicates:YES error:&error];
-	if (deployment == nil) {
-		[reply failWithError:WFODataError(error)];
-		return nil;
-	}
-	return deployment.deploymentId;
-}
-
 - (NSArray *)fetchAndLockWithWorkerId:(NSString *)workerId
                              maxTasks:(int32_t)maxTasks
                                topics:(NSDictionary *)topics
@@ -463,6 +423,7 @@ WFODataJSONValue(id value)
 	WFProcessInstance *instance = [_engine.formService wf_submitStartFormForKey:key tenants:tenants
 	                                                                businessKey:WFODataValue(businessKey)
 	                                                                   instance:document
+	                                                                   identity:WFODataIdentity(reply.request)
 	                                                                      error:&error];
 	if (instance == nil) {
 		[reply failWithError:WFODataError(error)];

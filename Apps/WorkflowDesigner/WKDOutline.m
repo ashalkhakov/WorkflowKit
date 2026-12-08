@@ -80,7 +80,7 @@ WKDTitle(WKDNode *shape)
 {
 	WKDOutlineItem *root = [[WKDOutlineItem alloc] init];
 	root.elementId = diagram.processId;
-	root.title = WKDAttribute(diagram.process, @"name") ?: @"Process";
+	root.title = diagram.process.name ?: @"Process";
 	root.children = [NSMutableArray array];
 	for (WKDNode *shape in [diagram topNodesOfProcess:diagram.process]) {
 		[root.children addObject:[self itemFor:shape in:diagram]];

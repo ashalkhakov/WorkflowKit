@@ -7,7 +7,6 @@
 NSString * const WFODataScopeWork = @"Tasks.Work";
 NSString * const WFODataScopeOperationsRead = @"Operations.Read";
 NSString * const WFODataScopeOperationsManage = @"Operations.Manage";
-NSString * const WFODataScopeDeploy = @"Deployments.Create";
 NSString * const WFODataScopeExternalWork = @"ExternalTasks.Work";
 NSString * const WFODataScopeCaseWork = @"Cases.Work";
 NSString * const WFODataScopeReadAllTasks = @"Tasks.ReadAll";

@@ -58,7 +58,7 @@ WKDReferences(NSXMLElement *node, NSString *local)
 	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:[WKDEditor newProcessDocument] undoManager:nil];
 	XCTAssertEqual([editor.model.nodes count], (NSUInteger)1);
 	XCTAssertTrue([editor.model.nodes.firstObject hasBounds]);
-	XCTAssertTrue(WKDAttribute(editor.model.process, @"isExecutable") != nil);
+	XCTAssertTrue(WKDAttribute(editor.model.process.element, @"isExecutable") != nil);
 	/* Not yet one the engine runs: what the designer's check reports. */
 	NSError *error = nil;
 	XCTAssertNil([WFBpmnReader definitionFromXMLString:[editor.document XMLString] error:&error]);
@@ -123,6 +123,67 @@ WKDReferences(NSXMLElement *node, NSString *local)
 	XCTAssertEqualObjects([definition nodeWithId:taskId].incomingFlowIds, @[ flowId ]);
 }
 
+/* A flow whose way is blocked goes over or under what is in the way,
+ * forward or back. */
+- (void)testRoutesGoRoundShapesInTheWay
+{
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:[WKDEditor newProcessDocument] undoManager:nil];
+	NSString *a = [editor insertNodeOfType:@"task" eventDefinition:nil at:NSMakePoint(300, 300) error:NULL];
+	NSString *b = [editor insertNodeOfType:@"task" eventDefinition:nil at:NSMakePoint(500, 300) error:NULL];
+	NSString *c = [editor insertNodeOfType:@"task" eventDefinition:nil at:NSMakePoint(700, 300) error:NULL];
+	NSRect middle = NSInsetRect([editor.model nodeWithId:b].bounds, -2, -2);
+	for (NSArray *ends in @[ @[ a, c ], @[ c, a ] ]) {
+		NSString *flowId = [editor connect:ends[0] to:ends[1] error:NULL];
+		NSArray *points = [editor.model flowWithId:flowId].waypoints;
+		XCTAssertGreaterThan([points count], (NSUInteger)2, @"%@", points);
+		for (NSUInteger i = 1; i < [points count]; i++) {
+			NSPoint p = [points[i - 1] pointValue], q = [points[i] pointValue];
+			for (int step = 0; step <= 20; step++) {
+				NSPoint on = NSMakePoint(p.x + (q.x - p.x) * step / 20.0, p.y + (q.y - p.y) * step / 20.0);
+				XCTAssertFalse(NSPointInRect(on, middle), @"%@ -> %@ through %@: %@", ends[0], ends[1], b, points);
+			}
+		}
+	}
+}
+
+/* A text annotation is associated with what it is about, as Camunda
+ * Modeler writes it; the engine passes it over. */
+- (void)testTextAnnotationsAreAssociated
+{
+	WKDEditor *editor = [[WKDEditor alloc] initWithDocument:[WKDEditor newProcessDocument] undoManager:_undo];
+	__block NSString *noteId = nil, *otherId = nil, *associationId = nil;
+	[self step:^{
+		noteId = [editor insertNodeOfType:@"textAnnotation" eventDefinition:nil at:NSMakePoint(400, 100) error:NULL];
+		otherId = [editor insertNodeOfType:@"textAnnotation" eventDefinition:nil at:NSMakePoint(600, 100) error:NULL];
+		NSString *endId = [editor insertNodeOfType:@"endEvent" eventDefinition:nil at:NSMakePoint(600, 300) error:NULL];
+		[editor connect:@"StartEvent_1" to:endId error:NULL];
+	}];
+	NSString *before = [editor.document XMLString];
+	[self step:^{
+		associationId = [editor connect:noteId to:@"StartEvent_1" error:NULL];
+	}];
+	XCTAssertTrue([associationId hasPrefix:@"Association_"], @"%@", associationId);
+	WKDFlow *association = [editor.model flowWithId:associationId];
+	XCTAssertTrue(association.isAssociation);
+	XCTAssertEqual([association.waypoints count], (NSUInteger)2);
+	NSString *xml = [editor.document XMLString];
+	NSString *written = [NSString stringWithFormat:@"<bpmn:association id=\"%@\" sourceRef=\"%@\" targetRef=\"StartEvent_1\"",
+		associationId, noteId];
+	NSString *edge = [NSString stringWithFormat:@"bpmnElement=\"%@\"", associationId];
+	XCTAssertTrue([xml rangeOfString:written].location != NSNotFound, @"%@", xml);
+	XCTAssertTrue([xml rangeOfString:edge].location != NSNotFound, @"its edge: %@", xml);
+	XCTAssertNil(WKDChild([editor.model nodeWithId:@"StartEvent_1"].element, WKDBpmnNamespace, @"incoming"),
+		@"an association is no flow of the event's");
+	XCTAssertNotNil([self engineRead:editor]);
+
+	NSString *reason = nil;
+	XCTAssertNil([editor connect:noteId to:otherId error:&reason]);
+	XCTAssertEqualObjects(reason, @"A text annotation is associated with another shape, not a text annotation.");
+	XCTAssertNil([editor connect:noteId to:noteId error:&reason]);
+	[_undo undo];
+	XCTAssertEqualObjects([editor.document XMLString], before);
+}
+
 /* A connection to or from a data object is a data association: written as
  * Camunda Modeler writes it, with its edge, rerouted as its ends move,
  * deleted alone or with its end, every step undone. */
@@ -145,7 +206,7 @@ WKDReferences(NSXMLElement *node, NSString *local)
 	XCTAssertTrue([dataId hasPrefix:@"DataObjectReference_"], @"%@", dataId);
 	XCTAssertTrue(NSEqualSizes(data.bounds.size, NSMakeSize(36, 50)), @"%@", data);
 	NSString *dataObjectId = WKDAttribute(data.element, @"dataObjectRef");
-	XCTAssertEqualObjects([WKDChildren(editor.model.process, WKDBpmnNamespace, @"dataObject") valueForKey:@"XMLString"],
+	XCTAssertEqualObjects([WKDChildren(editor.model.process.element, WKDBpmnNamespace, @"dataObject") valueForKey:@"XMLString"],
 		(@[ [NSString stringWithFormat:@"<bpmn:dataObject id=\"%@\"></bpmn:dataObject>", dataObjectId] ]));
 	[self step:^{
 		NSString *endId = [editor insertNodeOfType:@"endEvent" eventDefinition:nil at:NSMakePoint(600, 200) error:NULL];
@@ -219,7 +280,7 @@ WKDReferences(NSXMLElement *node, NSString *local)
 	[self step:^{
 		[editor deleteElements:@[ dataId ]];
 	}];
-	XCTAssertEqualObjects(WKDChildren(editor.model.process, WKDBpmnNamespace, @"dataObject"), @[]);
+	XCTAssertEqualObjects(WKDChildren(editor.model.process.element, WKDBpmnNamespace, @"dataObject"), @[]);
 }
 
 
@@ -236,15 +297,19 @@ WKDReferences(NSXMLElement *node, NSString *local)
 	XCTAssertNil(WKDAttribute([editor elementWithId:@"ok"], @"default"));
 	XCTAssertFalse([editor setFlow:@"nothing" isDefault:YES]);
 
-	XCTAssertTrue([editor setLoop:@"sequential" of:@"review"]);
+	XCTAssertTrue([editor setSetting:@"loop" to:@"sequential" of:@"review" action:@"Loop"]);
 	XCTAssertEqualObjects([editor.model nodeWithId:@"review"].loop, @"sequential");
-	XCTAssertTrue([editor setLoop:@"standard" of:@"review"]);
+	XCTAssertTrue([editor setSetting:@"collection" to:@"reviewers" of:@"review" action:@"Collection"]);
+	XCTAssertEqualObjects(WKDQualifiedAttribute(editor.document, WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace,
+		@"multiInstanceLoopCharacteristics"), WKDCamundaNamespace, @"collection"), @"reviewers");
+	XCTAssertTrue([editor setSetting:@"loop" to:@"standard" of:@"review" action:@"Loop"]);
 	XCTAssertEqualObjects([editor.model nodeWithId:@"review"].loop, @"standard", @"one kind or the other");
+	XCTAssertNil([editor.model nodeWithId:@"review"].collection, @"what the other kind held goes");
 	XCTAssertNil(WKDChild([editor elementWithId:@"review"], WKDBpmnNamespace, @"multiInstanceLoopCharacteristics"));
-	XCTAssertTrue([editor setLoop:@"" of:@"review"]);
+	XCTAssertTrue([editor setSetting:@"loop" to:@"" of:@"review" action:@"Loop"]);
 	XCTAssertNil([editor.model nodeWithId:@"review"].loop);
 
-	XCTAssertTrue([editor setTimerKind:@"timeCycle" of:@"late"]);
+	XCTAssertTrue([editor setSetting:@"timerKind" to:@"timeCycle" of:@"late" action:@"Timer"]);
 	NSXMLElement *timer = WKDChild([editor elementWithId:@"late"], WKDBpmnNamespace, @"timerEventDefinition");
 	XCTAssertNil(WKDChild(timer, WKDBpmnNamespace, @"timeDuration"));
 	XCTAssertEqualObjects(WKDChildText(timer, WKDBpmnNamespace, @"timeCycle"), @"PT1H", @"the value kept");

@@ -129,9 +129,9 @@ WKDRuns(WKDEditor *editor, NSError **error)
 {
 	WKDModel *model = [self deal:nil].model;
 	XCTAssertEqualObjects([model.pools valueForKey:@"elementId"], (@[ @"buyer", @"seller", @"bank" ]));
-	XCTAssertEqualObjects(WKDIds(model.processes), (@[ @"order", @"supply" ]));
+	XCTAssertEqualObjects([model.processList valueForKey:@"elementId"], (@[ @"order", @"supply" ]));
 	XCTAssertEqualObjects(model.pool.elementId, @"buyer", @"the first process's pool");
-	NSXMLElement *supply = [model.processes lastObject];
+	WKDProcess *supply = [model.processList lastObject];
 	XCTAssertEqualObjects([model poolOfProcess:supply].elementId, @"seller");
 	XCTAssertNil([model laneWithId:@"bank"].process, @"a pool with no process");
 	XCTAssertTrue([model laneWithId:@"bank"].isBlackBox);
@@ -264,7 +264,7 @@ WKDRuns(WKDEditor *editor, NSError **error)
 	WKDLane *pool = [editor.model laneWithId:poolId];
 	XCTAssertTrue(pool.isPool);
 	XCTAssertNotNil(pool.process);
-	XCTAssertEqual([editor.model.processes count], (NSUInteger)3);
+	XCTAssertEqual([editor.model.processList count], (NSUInteger)3);
 	XCTAssertGreaterThanOrEqual(NSMinY(pool.bounds), 660.0, @"under the bank");
 	NSArray *nodes = [editor.model topNodesOfProcess:pool.process];
 	XCTAssertEqualObjects([nodes valueForKey:@"type"], (@[ @"startEvent", @"endEvent" ]));
@@ -276,7 +276,7 @@ WKDRuns(WKDEditor *editor, NSError **error)
 	XCTAssertTrue(WKDRuns(editor, &error), @"%@", error);
 	[undo undo];
 	XCTAssertNil([editor.model laneWithId:poolId]);
-	XCTAssertEqual([editor.model.processes count], (NSUInteger)2);
+	XCTAssertEqual([editor.model.processList count], (NSUInteger)2);
 }
 
 - (void)testANodeDroppedInAPoolIsItsProcesss
@@ -285,7 +285,7 @@ WKDRuns(WKDEditor *editor, NSError **error)
 	NSString *reason = nil;
 	NSString *task = [editor insertNodeOfType:@"userTask" eventDefinition:nil at:NSMakePoint(620, 480) error:&reason];
 	XCTAssertNotNil(task, @"%@", reason);
-	XCTAssertEqual([editor.model nodeWithId:task].process, [editor.model.processes lastObject]);
+	XCTAssertEqual([editor.model nodeWithId:task].process, [editor.model.processList lastObject]);
 	XCTAssertEqualObjects(WKDAttribute((NSXMLElement *)[[editor elementWithId:task] parent], @"id"), @"supply");
 	NSString *ordered = [editor connect:@"ship" to:task error:&reason];
 	XCTAssertTrue([editor.model flowWithId:ordered].isSequenceFlow, @"%@", reason);
@@ -300,7 +300,7 @@ WKDRuns(WKDEditor *editor, NSError **error)
 	XCTAssertNil([editor elementWithId:@"supply"], @"its process");
 	XCTAssertNil([editor.model nodeWithId:@"ship"]);
 	XCTAssertEqualObjects(WKDMessageFlowIds(editor), @[], @"the flows to and from it");
-	XCTAssertEqual([editor.model.processes count], (NSUInteger)1);
+	XCTAssertEqual([editor.model.processList count], (NSUInteger)1);
 	NSError *error = nil;
 	XCTAssertTrue(WKDRuns(editor, &error), @"%@", error);
 	[undo undo];
@@ -308,7 +308,7 @@ WKDRuns(WKDEditor *editor, NSError **error)
 	XCTAssertEqualObjects(WKDMessageFlowIds(editor), (@[ @"po", @"invoice" ]));
 	[editor deleteElements:@[ @"bank" ]];
 	XCTAssertNil([editor.model laneWithId:@"bank"]);
-	XCTAssertEqual([editor.model.processes count], (NSUInteger)2);
+	XCTAssertEqual([editor.model.processList count], (NSUInteger)2);
 }
 
 - (void)testAPoolMovesWithItsNodesAndItsMessageFlowsFollow

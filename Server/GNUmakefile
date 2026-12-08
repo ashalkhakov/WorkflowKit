@@ -42,15 +42,33 @@ export LD_LIBRARY_PATH := $(CURDIR)/../$(GNUSTEP_OBJ_DIR):$(ODATAKIT_LIBRARY_PAT
 export PATH := $(CURDIR)/../$(GNUSTEP_OBJ_DIR):$(ODATAKIT_LIBRARY_PATH)$(PATH)
 export WORKFLOWKIT_MODEL ?= $(CURDIR)/../WorkflowKit/Versions/0/Resources/WorkflowKit.momd
 
-.PHONY: run check
+# What wf-serve deploys is what wf-build built, as an application ships
+# it: for run, the example deployments, each built into
+# $(GNUSTEP_OBJ_DIR)/deployments; for check, the purchase request and the
+# worker's charge, into $(GNUSTEP_OBJ_DIR)/check-deployments.
+WF_BUILD = ../Tools/$(GNUSTEP_OBJ_DIR)/wf-build
+EXAMPLE_DEPLOYMENTS = Examples/deployments/purchase Examples/deployments/charge \
+	$(patsubst %/,%,$(sort $(dir $(wildcard ../Examples/Processes/*/*.bpmn))))
+CHECK_DEPLOYMENTS = Examples/deployments/purchase Examples/deployments/charge
+
+.PHONY: run check deployments check-deployments
+deployments:
+	$(MAKE) -C ../Tools
+	mkdir -p $(GNUSTEP_OBJ_DIR)/deployments
+	for d in $(EXAMPLE_DEPLOYMENTS); do \
+	  $(WF_BUILD) -o $(GNUSTEP_OBJ_DIR)/deployments/`basename $$d`.wfdeployment $$d || exit 1; done
+
+check-deployments:
+	$(MAKE) -C ../Tools
+	mkdir -p $(GNUSTEP_OBJ_DIR)/check-deployments
+	for d in $(CHECK_DEPLOYMENTS); do \
+	  $(WF_BUILD) -o $(GNUSTEP_OBJ_DIR)/check-deployments/`basename $$d`.wfdeployment $$d || exit 1; done
+
 # The example processes' delegates and form handlers first: the example
 # configuration loads them.
-run: all
+run: all deployments
 	$(MAKE) -C ../Examples/Plugins
-	$(GNUSTEP_OBJ_DIR)/wf-serve -Config Examples/server.plist
+	$(GNUSTEP_OBJ_DIR)/wf-serve -Config Examples/server.plist -Deployments $(GNUSTEP_OBJ_DIR)/deployments
 
-# The purchase request as an application ships it: built by wf-build.
-check:: all
-	$(MAKE) -C ../Tools
-	../Tools/$(GNUSTEP_OBJ_DIR)/wf-build -o $(GNUSTEP_OBJ_DIR)/purchase.wfdeployment Examples/deployments/purchase
-	./check.sh $(GNUSTEP_OBJ_DIR)/wf-serve $(GNUSTEP_OBJ_DIR)/purchase.wfdeployment
+check:: all check-deployments
+	./check.sh $(GNUSTEP_OBJ_DIR)/wf-serve $(GNUSTEP_OBJ_DIR)/check-deployments

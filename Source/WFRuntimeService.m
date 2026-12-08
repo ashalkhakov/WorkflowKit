@@ -8,6 +8,7 @@
 #import "WFProcessDefinition.h"
 #import "WFProcessDefinition+Structure.h"
 #import "WFServiceValues.h"
+#import "WFIdentity.h"
 
 static NSError *
 WFServiceError(WFErrorCode code, NSString *message)
@@ -69,7 +70,8 @@ WFServiceError(WFErrorCode code, NSString *message)
                                        variables:(NSDictionary *)variables
                                            error:(NSError **)error
 {
-	return [self startByKey:key tenants:nil businessKey:businessKey variables:variables method:_cmd error:error];
+	return [self startByKey:key tenants:nil businessKey:businessKey variables:variables identity:nil
+	              authorize:NO method:_cmd error:error];
 }
 
 - (WFProcessInstance *)startProcessInstanceByKey:(NSString *)key
@@ -79,24 +81,41 @@ WFServiceError(WFErrorCode code, NSString *message)
                                            error:(NSError **)error
 {
 	return [self startByKey:key tenants:WFTenantSelection(tenantId) businessKey:businessKey variables:variables
-	                 method:_cmd error:error];
+	               identity:nil authorize:NO method:_cmd error:error];
+}
+
+- (WFProcessInstance *)startProcessInstanceByKey:(NSString *)key
+                                        tenantId:(NSString *)tenantId
+                                     businessKey:(NSString *)businessKey
+                                       variables:(NSDictionary *)variables
+                                        identity:(WFIdentity *)identity
+                                           error:(NSError **)error
+{
+	return [self startByKey:key tenants:WFTenantSelection(tenantId) businessKey:businessKey variables:variables
+	               identity:identity authorize:YES method:_cmd error:error];
 }
 
 - (WFProcessInstance *)wf_startProcessInstanceByKey:(NSString *)key
                                             tenants:(NSArray *)tenants
                                         businessKey:(NSString *)businessKey
                                           variables:(NSDictionary *)variables
+                                           identity:(WFIdentity *)identity
                                               error:(NSError **)error
 {
-	return [self startByKey:key tenants:tenants businessKey:businessKey variables:variables
-	                 method:@selector(startProcessInstanceByKey:tenantId:businessKey:variables:error:) error:error];
+	return [self startByKey:key tenants:tenants businessKey:businessKey variables:variables identity:identity
+	              authorize:NO
+	                 method:@selector(startProcessInstanceByKey:tenantId:businessKey:variables:error:)
+	                  error:error];
 }
 
-/* The span of its command is named for method. */
+/* The span of its command is named for method. Given an identity, its
+ * user is the initiator; authorized, it must also be a candidate starter. */
 - (WFProcessInstance *)startByKey:(NSString *)key
                           tenants:(NSArray *)tenants
                       businessKey:(NSString *)businessKey
                         variables:(NSDictionary *)variables
+                         identity:(WFIdentity *)identity
+                        authorize:(BOOL)authorize
                            method:(SEL)method
                             error:(NSError **)error
 {
@@ -106,6 +125,21 @@ WFServiceError(WFErrorCode code, NSString *message)
 	if (definition == nil
 	    || ![WFCommandContext areStorableVariables:variables error:error]) {
 		return nil;
+	}
+	if (identity != nil) {
+		if (authorize && ![definition isStartableBy:identity]) {
+			if (error != NULL) {
+				*error = WFServiceError(WFErrorNotAuthorized, [NSString stringWithFormat:@"%@ may not start %@",
+					identity.userId, key]);
+			}
+			return nil;
+		}
+		NSString *initiator = [[definition startEvent] initiatorVariable];
+		if (initiator != nil && identity.userId != nil) {
+			NSMutableDictionary *withInitiator = [NSMutableDictionary dictionaryWithDictionary:variables ?: @{}];
+			[withInitiator setObject:identity.userId forKey:initiator];
+			variables = withInitiator;
+		}
 	}
 	__block NSString *processInstanceId = nil;
 	BOOL ok = [engine wf_runCommand:method of:self body:^BOOL(WFCommandContext *command, NSError **commandError) {

@@ -133,6 +133,7 @@ WFFormalExpression(NSString *qualifiedName, NSString *text)
 	}
 	WFSet(process, @"isExecutable", @"true");
 	WFSet(process, @"camunda:taskPriority", [definition.defaultTaskPriority stringValue]);
+	WFSet(process, @"camunda:jobPriority", [definition.defaultJobPriority stringValue]);
 	WFSet(process, @"camunda:historyTimeToLive", [definition.historyTimeToLive stringValue]);
 	WFSet(process, @"camunda:versionTag", definition.versionTag);
 	WFSet(process, @"camunda:candidateStarterUsers", [definition.candidateStarterUsers componentsJoinedByString:@","]);
@@ -577,6 +578,9 @@ WFCaughtCode(NSString *code)
 			if (!event.isInterrupting) {
 				[attributes addObject:@[ @"isInterrupting", @"false" ]];
 			}
+			if (event.initiatorVariable != nil) {
+				[attributes addObject:@[ @"camunda:initiator", event.initiatorVariable ]];
+			}
 			break;
 		case WFEventKindEnd: tag = @"bpmn:endEvent"; break;
 		case WFEventKindIntermediateCatch: tag = @"bpmn:intermediateCatchEvent"; break;
@@ -760,6 +764,7 @@ WFCaughtCode(NSString *code)
 		WFSet(element, @"camunda:exclusive", @"false");
 	}
 	WFSet(element, @"camunda:taskPriority", [node.taskPriority stringValue]);
+	WFSet(element, @"camunda:jobPriority", [node.jobPriority stringValue]);
 	WFSet(element, @"camunda:formKey", node.form.formKey);
 	WFSet(element, @"camunda:formHandlerClass", node.form.formHandlerName);
 

@@ -8,6 +8,7 @@
 #import "WFTimers.h"
 #import "WFStructureAdvisor.h"
 #import "WFSoundnessChecker.h"
+#import "WFExtensionAdvisor.h"
 
 BOOL
 WFIsBpmnResource(NSString *name)
@@ -260,6 +261,21 @@ WFByPlace(id a, id b, void *context)
 	return [self problemsInResources:resources advice:NO];
 }
 
++ (NSArray<WFTraceStep *> *)traceToTokens:(NSDictionary<NSString *, NSNumber *> *)tokens
+                               inResource:(NSData *)bpmn
+                                    error:(NSError **)error
+{
+	NSMutableArray *problems = [NSMutableArray array];
+	NSArray *definitions = [WFBpmnReader definitionsFromData:bpmn problems:problems];
+	if ([problems count] > 0) {
+		if (error != NULL) {
+			*error = [problems firstObject];
+		}
+		return nil;
+	}
+	return [WFSoundnessChecker traceToTokens:tokens inProcesses:definitions error:error];
+}
+
 + (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources advice:(BOOL)advice
 {
 	NSMutableArray *advised = [NSMutableArray array];
@@ -298,6 +314,7 @@ WFByPlace(id a, id b, void *context)
 					[said addObjectsFromArray:[WFStructureAdvisor adviceOn:definition]];
 				}
 				[said addObjectsFromArray:[WFSoundnessChecker findingsOnProcesses:definitions]];
+				[said addObjectsFromArray:[WFExtensionAdvisor adviceOnData:data]];
 				for (NSError *note in said) {
 					[self add:note resource:name text:text to:notes].isAdvice = YES;
 				}

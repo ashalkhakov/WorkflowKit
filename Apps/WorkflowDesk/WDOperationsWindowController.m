@@ -438,36 +438,4 @@ WDSort(NSString *key, BOOL ascending)
 	}];
 }
 
-- (IBAction)deploy:(id)sender
-{
-	NSOpenPanel *panel = [NSOpenPanel openPanel];
-	[panel setAllowsMultipleSelection:YES];
-	[panel setCanChooseDirectories:NO];
-	[panel setAllowedFileTypes:@[ @"bpmn", @"dmn", @"xhtml", @"xml", @"form" ]];
-	[panel setMessage:@"Choose the BPMN, DMN and form files to deploy together."];
-	if ([panel runModal] != NSModalResponseOK) {
-		return;
-	}
-	NSMutableDictionary *resources = [NSMutableDictionary dictionary];
-	for (NSURL *url in [panel URLs]) {
-		NSError *error = nil;
-		NSString *text = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:&error];
-		if (text == nil) {
-			WDAlert([self window], [NSString stringWithFormat:@"Could not read %@.", [url lastPathComponent]], error);
-			return;
-		}
-		[resources setObject:text forKey:[url lastPathComponent]];
-	}
-	NSString *name = [[[[panel URLs] firstObject] lastPathComponent] stringByDeletingPathExtension];
-	[self setLoading:YES];
-	[WDDefinition deploy:resources named:name in:_session completion:^(id result, NSError *error) {
-		[self setLoading:NO];
-		if (error != nil) {
-			WDAlert([self window], @"Could not deploy.", error);
-			return;
-		}
-		self.status = [NSString stringWithFormat:@"Deployed %@.", result];
-	}];
-}
-
 @end

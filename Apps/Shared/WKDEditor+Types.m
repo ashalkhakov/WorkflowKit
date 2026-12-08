@@ -41,6 +41,38 @@ WKDGateways(void)
 
 @implementation WKDNode (WKDTypes)
 
+- (void)becomeType:(WKDNodeType *)type
+{
+	[self willChange];
+	WKDElementType *old = self.elementType, *now = type.elementType;
+	NSArray *kept = [now.ownAttributes arrayByAddingObjectsFromArray:now.ownExtensions];
+	NSArray *own = [old.ownAttributes arrayByAddingObjectsFromArray:old.ownExtensions];
+	NSString *oldDefinition = self.eventDefinition, *newDefinition = [type.eventDefinition length] > 0 ? type.eventDefinition : nil;
+	BOOL definitionChanges = !(oldDefinition == newDefinition || [oldDefinition isEqualToString:newDefinition]);
+	/* What only the old type had, and what the old definition held. */
+	for (WKDSetting *setting in [WKDSetting settingsOf:self]) {
+		BOOL onlyOld = setting.xmlName != nil && [own containsObject:setting.xmlName] && ![kept containsObject:setting.xmlName];
+		BOOL inOldDefinition = definitionChanges && setting.holder != nil && [setting.holder isEqualToString:oldDefinition];
+		/* A message task's message is its own; a message event's its
+		 * definition's. */
+		BOOL message = [setting.key isEqualToString:@"messageRef"]
+			&& (definitionChanges ? [oldDefinition isEqualToString:@"messageEventDefinition"] : NO);
+		if (onlyOld || inOldDefinition || message) {
+			[self setValue:[setting emptyValue] forKey:setting.key];
+		}
+	}
+	if ([own containsObject:@"default"] && ![kept containsObject:@"default"]) {
+		[self.model setDefaultFlow:nil ofNode:self];
+	}
+	if ([own containsObject:@"isInterrupting"] && ![kept containsObject:@"isInterrupting"]) {
+		self.interrupting = YES;
+	}
+	self.type = type.type;
+	self.kind = now.kind;
+	self.eventDefinition = newDefinition;
+	self.eventMarker = newDefinition;
+}
+
 - (NSArray<WKDNodeType *> *)typesItMayBecome
 {
 	WKDNode *shape = self;
@@ -115,21 +147,6 @@ WKDGateways(void)
 }
 
 
-/* The attribute's name as the document writes it: camunda:x by the
- * prefix it gives camunda's namespace. */
-static void
-WKDRemoveOwnAttribute(WKDJournal *journal, NSXMLElement *element, NSString *name)
-{
-	if ([name hasPrefix:@"camunda:"]) {
-		NSXMLNode *attribute = [element attributeForLocalName:[name substringFromIndex:8] URI:WKDCamundaNamespace];
-		if (attribute != nil) {
-			WKDLogAttribute(journal, element, [attribute name], nil);
-		}
-	} else {
-		WKDLogAttribute(journal, element, name, nil);
-	}
-}
-
 - (BOOL)changeType:(NSString *)elementId to:(WKDNodeType *)type error:(NSString **)reason
 {
 	WKDNode *shape = [self.model nodeWithId:elementId];
@@ -143,65 +160,8 @@ WKDRemoveOwnAttribute(WKDJournal *journal, NSXMLElement *element, NSString *name
 	if ([now isEqual:type]) {
 		return YES;
 	}
-	NSString *oldType = shape.type;
 	[self change:@"Change Type" with:^{
-		self.needsSync = YES;
-		NSXMLDocument *document = self.document;
-		NSXMLElement *element = shape.element;
-		/* What only the old type had. */
-		WKDElementType *old = [WKDElementType named:oldType];
-		NSArray *kept = type.elementType.ownAttributes;
-		for (NSString *name in old.ownAttributes) {
-			if (![kept containsObject:name]) {
-				WKDRemoveOwnAttribute(self.model.journal, element, name);
-			}
-		}
-		NSArray *keptExtensions = type.elementType.ownExtensions;
-		NSXMLElement *extensionElements = WKDChild(element, WKDBpmnNamespace, @"extensionElements");
-		for (NSString *local in old.ownExtensions) {
-			if (![keptExtensions containsObject:local]) {
-				for (NSXMLElement *extension in WKDChildren(extensionElements, WKDCamundaNamespace, local)) {
-					WKDLogDetach(self.model.journal, extension);
-				}
-			}
-		}
-		if (extensionElements != nil && [extensionElements childCount] == 0) {
-			WKDLogDetach(self.model.journal, extensionElements);
-		}
-		if ([oldType isEqualToString:@"scriptTask"]) {
-			for (NSXMLElement *script in WKDChildren(element, WKDBpmnNamespace, @"script")) {
-				WKDLogDetach(self.model.journal, script);
-			}
-		}
-		/* The new name, in the namespace and prefix it had. */
-		NSString *prefix = [element prefix];
-		[element setName:[prefix length] > 0 ? [NSString stringWithFormat:@"%@:%@", prefix, type.type] : type.type];
-		/* An event's definition: the old one goes, the new one comes. */
-		if (![shape.eventDefinition ?: @"" isEqualToString:type.eventDefinition ?: @""]) {
-			for (NSXMLElement *child in WKDChildren(element, WKDBpmnNamespace, nil)) {
-				if ([[child localName] hasSuffix:@"EventDefinition"]) {
-					WKDLogDetach(self.model.journal, child);
-				}
-			}
-			if (type.eventDefinition != nil) {
-				NSXMLElement *definition = WKDNewElement(document, WKDBpmnNamespace, type.eventDefinition);
-				NSString *local = type.eventDefinition;
-				WKDLogAttribute(self.model.journal, definition, @"id", [self freshId:[[[local substringToIndex:1] uppercaseString]
-				                                                     stringByAppendingString:[local substringFromIndex:1]]]);
-				/* After documentation, extensions, incoming and outgoing. */
-				NSUInteger index = 0;
-				NSArray *children = [element children];
-				for (NSUInteger i = 0; i < [children count]; i++) {
-					NSXMLNode *child = [children objectAtIndex:i];
-					if (WKDIs(child, WKDBpmnNamespace, nil)
-					    && [@[ @"documentation", @"extensionElements", @"incoming", @"outgoing", @"property",
-					           @"dataOutput", @"dataOutputAssociation", @"outputSet" ] containsObject:[child localName]]) {
-						index = i + 1;
-					}
-				}
-				WKDLogInsert(self.model.journal, element, definition, index);
-			}
-		}
+		[shape becomeType:type];
 	}];
 	return YES;
 }

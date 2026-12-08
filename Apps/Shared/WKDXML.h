@@ -19,6 +19,15 @@ NSArray<NSXMLElement *> *WKDDescendants(NSXMLElement *element, NSString *uri, NS
 NSString *WKDAttribute(NSXMLElement *element, NSString *name);
 /* Sets it, or with nil removes it. */
 void WKDSetAttribute(NSXMLElement *element, NSString *name, NSString *value);
+/* Edits of the tree, as the writers make them. A child inserted at an index
+ * past the end goes at the end; detaching what has no parent, or setting
+ * the text or name a node has, does nothing. */
+void WKDInsertChild(NSXMLElement *parent, NSXMLNode *child, NSUInteger index);
+void WKDAddChild(NSXMLElement *parent, NSXMLNode *child);
+void WKDDetach(NSXMLNode *child);
+void WKDSetText(NSXMLNode *node, NSString *text);
+/* An element's qualified name: prefix:local. */
+void WKDSetName(NSXMLElement *element, NSString *name);
 double WKDNumber(NSXMLElement *element, NSString *name);
 NSString *WKDFormat(double value);
 
@@ -43,6 +52,8 @@ void WKDSetQualifiedAttribute(NSXMLDocument *document, NSXMLElement *element, NS
  * documentation first, then extensions, incoming, outgoing, a process's
  * lanes, the rest, and loop characteristics last. */
 NSXMLElement *WKDEnsureChild(NSXMLDocument *document, NSXMLElement *parent, NSString *uri, NSString *local);
+/* Where a new child of the name goes among the parent's, by BPMN's schema. */
+NSUInteger WKDIndexForChild(NSXMLElement *parent, NSString *uri, NSString *local);
 /* The child's text; nil when there is no such child. */
 NSString *WKDChildText(NSXMLElement *parent, NSString *uri, NSString *local);
 /* Sets the child's text, making the child; nil or empty removes it. */

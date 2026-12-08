@@ -1,6 +1,7 @@
 #import "WFTypes.h"
 
 @class WFProcessEngine;
+@class WFIdentity;
 
 /* A running process instance, as last committed. */
 @interface WFProcessInstance : NSObject
@@ -128,6 +129,17 @@
                                         tenantId:(NSString *)tenantId
                                      businessKey:(NSString *)businessKey
                                        variables:(NSDictionary *)variables
+                                           error:(NSError **)error;
+/* Started by someone: refused with WFErrorNotAuthorized unless they are
+ * one of the process's candidate starters (-[WFProcessDefinition
+ * isStartableBy:]), and their user id put in the variable the start
+ * event's camunda:initiator names. nil, a caller the engine trusts, as
+ * above. */
+- (WFProcessInstance *)startProcessInstanceByKey:(NSString *)key
+                                        tenantId:(NSString *)tenantId
+                                     businessKey:(NSString *)businessKey
+                                       variables:(NSDictionary *)variables
+                                        identity:(WFIdentity *)identity
                                            error:(NSError **)error;
 
 /* nil, with an error, for an instance that has ended or never existed. */

@@ -30,6 +30,9 @@ WORKFLOWKIT_EXPORT NSString * const WFJobTypeCaseTimerName;
 @property (nonatomic, readonly) NSInteger retries;
 @property (nonatomic, readonly, copy) NSString *exceptionMessage;
 @property (nonatomic, readonly, getter=isExclusive) BOOL exclusive;
+/* camunda:jobPriority, its activity's or its process's; 0 for none. Of
+ * the jobs due, the highest run first. */
+@property (nonatomic, readonly) int64_t priority;
 /* Its instance or definition is suspended: it is not run. */
 @property (nonatomic, readonly, getter=isSuspended) BOOL suspended;
 @end

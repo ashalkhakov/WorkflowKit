@@ -13,7 +13,7 @@ objects carry out.
 |---|---|
 | **Information holder** | Knows and answers facts: the flow elements, a definition, a decision, the public values the services answer (`WFProcessInstance`, `WFJob`, `WFHistoric*`), the Core Data entities. |
 | **Structurer** | Keeps objects in relation and answers questions about the structure: `WFProcessDefinition` (nodes, flows, scopes, reach), the execution tree (`WFExecutionEntity`). |
-| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFDefinitionValidator`, `WFJobScheduler`, `WFConditionWatcher`, `WFMessageCorrelation`, `WFCompensation`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`, `WFStructureAdvisor`, `WFSoundnessChecker`. |
+| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFDefinitionValidator`, `WFJobScheduler`, `WFConditionWatcher`, `WFMessageCorrelation`, `WFCompensation`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`, `WFStructureAdvisor`, `WFSoundnessChecker`, `WFExtensionAdvisor`. |
 | **Coordinator** | Hands work to others and keeps them in step without deciding it: `WFCommandContext`, `WFProcessEngine`. |
 | **Controller** | Decides what happens and directs others: the behaviours of the flow nodes (gateways, tasks, call activities, events, subprocesses, multi-instance bodies), a thrown error or escalation, a modification's instructions. |
 | **Interfacer** | Translates at a boundary: the services (the engine's API), `WFStore` (Core Data), `WFODataService` (HTTP), `WFBpmnReader`/`WFBpmnWriter` (XML). |
@@ -309,9 +309,11 @@ or a cardinality, parallel or sequential) and a standard loop.
 
 - **Decides:** what deploying the resources would find wrong, all of it,
   without a store; asked for advice, adds where a process it would take is
-  not well-formed or not sound, as advice that stops nothing.
+  not well-formed or not sound, and the camunda: settings its file has that
+  the engine passes over, as advice that stops nothing. Answers a custom
+  property of a file's processes through `WFSoundnessChecker`.
 - **Collaborates with:** the readers, `WFModelForms`, `WFStructureAdvisor`,
-  `WFSoundnessChecker`.
+  `WFSoundnessChecker`, `WFExtensionAdvisor`.
 
 ### WFStructureAdvisor — service provider
 
@@ -325,6 +327,13 @@ or a cardinality, parallel or sequential) and a standard loop.
   exclusive loops and interrupting boundary events merging back allowed;
   every element on a path from the start to an end.
 
+### WFExtensionAdvisor — service provider
+
+- **Knows:** the camunda: attributes and extension elements the reader
+  uses, and the modelling tool's own.
+- **Decides:** which of a BPMN file's camunda: attributes and extension
+  elements have no effect, each said of the nearest element with an id.
+
 ### WFSoundnessChecker — service provider
 
 - **Decides:** whether a process, and each subprocess as a scope of its
@@ -337,15 +346,38 @@ or a cardinality, parallel or sequential) and a standard loop.
   Subprocesses and event subprocesses are scopes inside the process,
   explored with it; errors are caught by the nearest scope that catches
   them.
+  Asked about a distribution of tokens (Kräuter et al.'s custom
+  properties), whether some run reaches it, or none ever does.
 - **Does:** explores every state the scope's tokens can reach, breadth
   first, up to a limit, and names each finding's element with the steps
-  that lead to it.
+  that lead to it; answers a custom property with a shortest run that
+  reaches it.
 
 ### WFStore — interfacer
 
-- **Knows:** the persistent store and the model.
+- **Knows:** the persistent store and the model; which deployments a
+  launch built, and which are withdrawn.
+- **Decides:** whether a deployment batch was overtaken by another
+  launch's (the `deployments` property row both write): then it stores
+  nothing and says so as a conflict.
 - **Does:** opens, migrates and serves Core Data contexts; keeps the
-  deployed definitions, decisions and cases.
+  deployed definitions, decisions and cases; saves a launch's deployments
+  in one batch.
+
+### WFBuiltDeployment — information holder; its repository category — coordinator
+
+- **Knows:** a deployment as wf-build built it: its name, its resources,
+  the processes, decisions and cases in them, the migration plans it ships.
+- **Decides:** what is wrong with it before it is written: what deploying
+  it would be refused for, a plan for a process it lacks or to an activity
+  its process lacks.
+- **Does:** reads and writes itself as a `.wfdeployment`. Its repository
+  category launches what an application ships: stores all of it in one
+  batch (again, when another launch overtook it), withdraws what is no
+  longer shipped and activates what is shipped again, then runs the
+  shipped migration plans.
+- **Collaborates with:** `WFDeploymentChecker`, `WFStore`, the repository
+  and runtime services, `WFMigrationPlan`.
 
 ### WFExecutionEntity — structurer
 
@@ -434,7 +466,8 @@ without a date and the dates and times with an offset or a zone.
 ### WFODataService, WFServerApplication — interfacers
 
 - **Do:** serve the services over OData, with the scopes each set and
-  action needs; run the engine as an HTTP server.
+  action needs; run the engine as an HTTP server, launching the built
+  deployments its settings name. Neither deploys anything else.
 
 ## The desk
 
@@ -477,7 +510,9 @@ lists, where instances are on a diagram, a form with its instance.
 
 The designer's parts (`Apps/WorkflowDesigner`, `Apps/Shared/WKD*`) and
 UDCode's extension (`UDCodeExtension`) keep the same roles. The document's
-XML is the carrier: the models are read from it and written into it.
+XML is the carrier: the models are read from it once, every change is made
+to the model alone, and the model is written into it only when the document
+is asked for -- to save, to check, to show the text.
 
 ### WKDElementType, WKDNodeType — information holders
 
@@ -488,13 +523,16 @@ XML is the carrier: the models are read from it and written into it.
 
 ### WKDModel, WKDNode, WKDFlow, WKDLane — structurers, information holders
 
-- **Know:** the processes as linked objects, with the diagram's bounds and
+- **Know:** the processes as linked objects (`WKDProcess`, with its top
+  lanes), with the diagram's bounds and
   routes: the first process and those the collaboration's pools name,
   each node's process, each pool's process (none for a participant only)
-  and its lanes, message flows between nodes or pools; a node's form and
+  and its lanes, message flows between nodes or pools; each element's
+  typed settings (`WKDSetting`), its definitions and tables; a node's form and
   decision key; a top-level definition by value; a data object
   reference's state, and the data associations reading and writing the
-  references (`WKDDataAssociation`), derived from the document each time.
+  references (`WKDDataAssociation`); which elements changed or went since
+  the last write; whether an id is taken, in the model or in the document.
 - **Decide:** what a node may become (`-typesItMayBecome`), whether a
   sequence flow may go from it to another (`-refusalToFlowTo:except:`),
   whether a message flow may join two nodes or pools
@@ -507,15 +545,38 @@ XML is the carrier: the models are read from it and written into it.
   `WKDLaneNameRect` puts it); whether a gateway is a split, a flow directed, and
   a flow's route between its ends' shapes; a data association's route,
   its waypoints while they meet its ends, else straight across.
-- **Do:** write a data association, its placeholder property and its edge
-  into the XML, remove it, route it again; make a data object reference's
-  data object, and remove those no reference names.
-- **Collaborate with:** `WKDBpmnReader`, `WKDBpmnWriter` (interfacers).
+- **Do:** add and remove nodes, flows, data associations, pools, lanes and
+  processes, rename an element and what refers to it, route a data
+  association again; make a data object reference's data object, and
+  remove those no reference names; give each element's state to the
+  journal and take it back, marking what was put back as changed.
+- **Collaborate with:** `WKDBpmnReader`, `WKDBpmnWriter` (interfacers),
+  `WKDJournal`.
+
+### WKDBpmnReader, WKDBpmnWriter — interfacers
+
+- **Know** (the writer): each element's carrier -- its XML element and its
+  diagram element -- and what a type change took out of an element, to put
+  it back when the type is changed back.
+- **Do:** the reader reads the document into the model once, and again
+  after a change made some other way, keeping the objects whose ids last;
+  the writer writes the elements that changed or went, where they differ:
+  renames with their references, new elements in BPMN's order and
+  references in the model's, lanes and the collaboration put back where
+  they were, so an undone step writes the bytes it started from.
+
+### WKDJournal — service provider
+
+- **Knows:** for each step, the states of the elements it touched, before
+  and after, and the model's own lists; no XML.
+- **Does:** records an element's state the first time a step touches it,
+  puts the states back to undo or redo a step, and merges a burst of
+  nudges into one step.
 
 ### WKDEditor — controller
 
-- **Does:** every change to a process, made to the model and written where
-  it changed, one undo step each: inserting, connecting, moving, deleting,
+- **Does:** every change to a process, made to the model, one undo step
+  each, the model written when the document is asked for: inserting, connecting, moving, deleting,
   renaming, changing a type, a node's form and decision, a default flow,
   data associations (a connection to or from a data object or store, its
   edge rerouted as its ends move),
@@ -534,15 +595,18 @@ XML is the carrier: the models are read from it and written into it.
 ### WKDDmnModel, WKDDmnDecision — structurers, information holders; WKDDmnEditor — controller
 
 - **Know:** a DMN file's decisions, a table's hit policy letter, how the
-  engine reads a column's entries and what is wrong with one.
+  engine reads a column's entries and what is wrong with one; what changed
+  since the last write, and each element's carrier (the writer's).
 - **Decide:** whether a decision may require others
   (`-refusalToRequire:of:`).
-- **Do** (the editor): every change to the decisions, one undo step each.
+- **Do** (the editor): every change to the decisions, one undo step each,
+  made to the model and written, as a process's, when the document is
+  asked for.
 
 ### WKDProperty, WKDColumn, WKDSection, WKDInspection — information holders
 
-- **Know:** where each value the inspector shows lives in the XML, how it
-  is read and written as one change, and what is wrong with an expression
+- **Know:** which of the model's settings each value the inspector shows
+  is, how it is read and set as one change, and what is wrong with an expression
   typed into it; `WKDInspection`, which properties each kind of element
   shows.
 

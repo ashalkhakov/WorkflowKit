@@ -336,16 +336,19 @@ WKDFirstDifference(NSString *a, NSString *b)
 	XCTAssertNotEqualObjects(after, before, @"%@ changed the document", name);
 	XCTAssertNil([model disagreementWith:[WKDModel modelOfDocument:[self parse:after]]], @"%@", name);
 	WKDJournalStep *redo = [model.journal undo:done];
+	[model write];
 	XCTAssertEqualObjects([document XMLString], before, @"%@ undone: %@", name, WKDFirstDifference([document XMLString], before));
 	XCTAssertNil([model disagreementWith:[WKDModel modelOfDocument:[self parse:[document XMLString]]]], @"%@ undone", name);
 	WKDJournalStep *again = [model.journal undo:redo];
+	[model write];
 	XCTAssertEqualObjects([document XMLString], after, @"%@ redone: %@", name, WKDFirstDifference([document XMLString], after));
 	XCTAssertNil([model disagreementWith:[WKDModel modelOfDocument:[self parse:[document XMLString]]]], @"%@ redone", name);
 	[model.journal undo:again];
+	[model write];
 	XCTAssertEqualObjects([document XMLString], before, @"%@ undone again: %@", name, WKDFirstDifference([document XMLString], before));
 }
 
-- (void)testJournalledStepsUndoToTheExactXML
+- (void)testUndoneStepsWriteTheExactXML
 {
 	[self checkStep:^(WKDModel *model) {
 		WKDNode *review = [model nodeWithId:@"review"];

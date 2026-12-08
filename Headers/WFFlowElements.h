@@ -36,6 +36,10 @@
 /* camunda:taskPriority: an external task's priority, over the process's.
  * nil when not set. */
 @property (nonatomic, readonly, strong) NSNumber *taskPriority;
+/* camunda:jobPriority: the priority of its jobs (async continuations,
+ * timers), over the process's. Due jobs run highest first. nil when not
+ * set. */
+@property (nonatomic, readonly, strong) NSNumber *jobPriority;
 /* multiInstanceLoopCharacteristics: nil for an activity that runs once. */
 @property (nonatomic, readonly, strong) WFMultiInstance *multiInstance;
 /* isForCompensation: a compensation handler, run only when compensation
@@ -257,6 +261,10 @@ typedef NS_ENUM(NSInteger, WFTimerKind) {
 /* camunda:errorCodeVariable, camunda:escalationCodeVariable: where a
  * catching error or escalation event puts the code it caught. */
 @property (nonatomic, readonly, copy) NSString *codeVariable;
+/* camunda:initiator on a process's start event: the variable that holds
+ * the user id of who started the instance, when it was started with an
+ * identity (-[WFRuntimeService startProcessInstanceByKey:...identity:...]). */
+@property (nonatomic, readonly, copy) NSString *initiatorVariable;
 @property (nonatomic, readonly, copy) NSString *attachedToId;
 @property (nonatomic, readonly, copy) NSString *errorRef;
 /* A boundary event's cancelActivity, or an event subprocess's start

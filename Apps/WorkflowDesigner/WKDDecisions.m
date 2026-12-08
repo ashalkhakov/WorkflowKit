@@ -70,6 +70,16 @@ WKDTrimmed(NSString *text)
 	return editor.document;
 }
 
+/* The document as the model is now: what changed since it was last asked
+ * for written first. Editing never touches it. */
+@synthesize document = _document;
+
+- (NSXMLDocument *)document
+{
+	[_model write];
+	return _document;
+}
+
 - (instancetype)initWithDocument:(NSXMLDocument *)document undoManager:(NSUndoManager *)undoManager
 {
 	if ((self = [super init])) {
@@ -119,7 +129,6 @@ static BOOL WKDDmnChecksAgreement = NO;
 	WKDJournal *journal = _model.journal;
 	[journal begin];
 	change(decision);
-	[_model write];
 	WKDJournalStep *step = [journal end];
 	if (step != nil) {
 		[_undoManager registerUndoWithTarget:self selector:@selector(undoStep:) object:step];
@@ -139,8 +148,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 - (void)didChange
 {
 	if (WKDDmnChecksAgreement) {
-		NSString *disagreement = [_model disagreementWith:[WKDDmnModel modelOfDocument:_document]]
-			?: [_model.journal indexDisagreement];
+		NSString *disagreement = [_model disagreementWith:[WKDDmnModel modelOfDocument:self.document]];
 		if (disagreement != nil) {
 			[NSException raise:NSInternalInconsistencyException format:@"the model disagrees with its document: %@",
 			                   disagreement];
@@ -156,7 +164,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 	__block NSString *made = nil;
 	[self change:@"Add Decision" of:nil with:^(WKDDmnDecision *unused) {
 		WKDDmnModel *model = self->_model;
-		BOOL free = decisionId != nil && WKDIsName(decisionId) && [model.journal elementWithId:decisionId] == nil
+		BOOL free = decisionId != nil && WKDIsName(decisionId) && ![model documentHasId:decisionId]
 			&& [model decisionWithId:decisionId] == nil;
 		made = free ? decisionId : [model freshId:@"Decision"];
 		[model makeDecisionWithId:made table:table];
@@ -179,7 +187,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 	}
 	if (!WKDIsName(newId)) {
 		refusal = @"An id is a letter or _, then letters, digits, -, _ and dots.";
-	} else if ([_model.journal elementWithId:newId] != nil || [_model decisionWithId:newId] != nil) {
+	} else if ([_model documentHasId:newId] || [_model decisionWithId:newId] != nil) {
 		refusal = [NSString stringWithFormat:@"%@ is the id of another element.", newId];
 	} else if ([_model decisionWithId:decisionId] == nil) {
 		refusal = @"There is no such decision.";
@@ -193,27 +201,7 @@ static BOOL WKDDmnChecksAgreement = NO;
 	[[NSNotificationCenter defaultCenter] postNotificationName:WKDDmnEditorWillRenameNotification object:self
 	                                                  userInfo:@{ @"from": decisionId, @"to": newId }];
 	return [self change:@"Rename" of:decisionId with:^(WKDDmnDecision *decision) {
-		WKDJournal *journal = self->_model.journal;
 		[self->_model renameDecision:decision to:newId];
-		/* What refers to it beyond the model: requirements of input data's
-		 * kind aside, the diagram's elements and any other href. */
-		NSString *href = [@"#" stringByAppendingString:decisionId];
-		NSMutableArray *pending = [NSMutableArray arrayWithObject:[self->_document rootElement]];
-		while ([pending count] > 0) {
-			NSXMLElement *element = [pending lastObject];
-			[pending removeLastObject];
-			if ([WKDAttribute(element, @"href") isEqualToString:href]) {
-				WKDLogAttribute(journal, element, @"href", [@"#" stringByAppendingString:newId]);
-			}
-			if ([WKDAttribute(element, @"dmnElementRef") isEqualToString:decisionId]) {
-				WKDLogAttribute(journal, element, @"dmnElementRef", newId);
-			}
-			for (NSXMLNode *child in [element children]) {
-				if ([child kind] == NSXMLElementKind) {
-					[pending addObject:child];
-				}
-			}
-		}
 	}];
 }
 
@@ -397,9 +385,14 @@ static BOOL WKDDmnChecksAgreement = NO;
 		copy.annotation = original.annotation;
 		/* The copy is the original's XML, what the model does not hold
 		 * included, under the copy's ids. */
+		if (original.element == nil) {
+			for (NSUInteger i = 0; i < [copy.entryList count]; i++) {
+				[[copy.entryList objectAtIndex:i] setText:[[original.entryList objectAtIndex:i] text]];
+			}
+			return;
+		}
 		NSXMLElement *element = [original.element copy];
 		WKDSetAttribute(element, @"id", copy.ruleId);
-		[model carry:element];
 		NSArray *inputs = WKDChildren(element, model.dmn, @"inputEntry");
 		NSArray *outputs = WKDChildren(element, model.dmn, @"outputEntry");
 		NSUInteger inputCount = [changed.inputList count];
@@ -411,7 +404,6 @@ static BOOL WKDDmnChecksAgreement = NO;
 			if (at < [carriers count]) {
 				entry.element = [carriers objectAtIndex:at];
 				WKDSetAttribute(entry.element, @"id", entry.entryId);
-				[model carry:entry.element];
 			}
 		}
 		copy.element = element;

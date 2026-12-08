@@ -73,11 +73,13 @@
 	XCTAssertEqualObjects(service.operationProblems, @[]);
 	for (NSString *action in @[ @"StartProcessInstance", @"CorrelateMessage", @"Complete", @"Claim", @"Unclaim",
 	                            @"Assign", @"Suspend", @"Activate", @"Cancel", @"SetVariables", @"RemoveVariables",
-	                            @"SubmitForm", @"SubmitStartForm", @"Deploy", @"Execute", @"SetRetries",
+	                            @"SubmitForm", @"SubmitStartForm", @"Execute", @"SetRetries",
 	                            @"StartActivity", @"CompleteAdHocSubProcess", @"Occur", @"PlanItem" ]) {
 		NSString *declared = [NSString stringWithFormat:@"<Action Name=\"%@\"", action];
 		XCTAssertTrue([xml rangeOfString:declared].location != NSNotFound, @"%@", action);
 	}
+	XCTAssertTrue([xml rangeOfString:@"<Action Name=\"Deploy\""].location == NSNotFound,
+		@"processes are deployed as an application launches, never over the API");
 	for (NSString *function in @[ @"FormInstance", @"StartFormInstance", @"ActiveActivities", @"Bpmn",
 	                              @"EnabledActivities", @"DiscretionaryItems" ]) {
 		NSString *declared = [NSString stringWithFormat:@"<Function Name=\"%@\"", function];
@@ -428,12 +430,12 @@
 	engine.historyLevel = WFHistoryLevelFull;
 	ODataService *service = [self serviceFor:engine];
 
-	/* Deployed through the API, and read back. */
+	/* Deployed as the application launched, and read back. */
 	NSString *bpmn = [WFBpmnWriter XMLStringFromDefinition:[self fragileDefinition:nil] error:&error];
-	NSDictionary *deployed = [self send:@"POST" path:@"Deploy"
-	                               body:@{ @"Name": @"fragile", @"Resources": @{ @"fragile.bpmn": bpmn } } service:service];
-	XCTAssertEqual([self statusOf:deployed], (NSInteger)200, @"%@", [deployed objectForKey:@"text"]);
-	NSString *deploymentId = [[self jsonOf:deployed] objectForKey:@"value"];
+	NSString *deploymentId = [engine.repositoryService deployResources:@{
+		@"fragile.bpmn": [bpmn dataUsingEncoding:NSUTF8StringEncoding] } name:@"fragile" filterDuplicates:YES
+		error:&error].deploymentId;
+	XCTAssertNotNil(deploymentId, @"%@", error);
 	NSString *deployment = [NSString stringWithFormat:@"Deployments('%@')", deploymentId];
 	XCTAssertEqualObjects([[self jsonOf:[self get:deployment service:service]] objectForKey:@"Name"], @"fragile");
 	NSArray *resources = [[self jsonOf:[self get:[deployment stringByAppendingString:@"/Resources"] service:service]]
@@ -447,9 +449,6 @@
 	NSString *xml = [[self jsonOf:[self get:[definition stringByAppendingString:@"/WorkflowKit.Bpmn()"]
 	                                 service:service]] objectForKey:@"value"];
 	XCTAssertTrue([xml rangeOfString:@"id=\"fragile\""].location != NSNotFound, @"%@", xml);
-	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"Deploy"
-	                                      body:@{ @"Name": @"broken", @"Resources": @{ @"broken.bpmn": @"<nope" } }
-	                                   service:service]]), (NSInteger)400);
 
 	/* Where it waits: the gateway's job. */
 	NSDictionary *started = [self send:@"POST" path:@"StartProcessInstance" body:@{ @"Key": @"fragile" } service:service];
@@ -641,7 +640,7 @@
 		                                                                error:&error].processInstanceId
 		              forKey:tenant];
 	}
-	NSString *scopes = @"Tasks.Work Operations.Read Operations.Manage Deployments.Create ProcessInstances.StartAny";
+	NSString *scopes = @"Tasks.Work Operations.Read Operations.Manage ProcessInstances.StartAny";
 	NSDictionary *ofA = @{ @"X-User": @"ann", @"X-Scopes": scopes, @"X-Tenants": @"a" };
 	NSDictionary *ofBoth = @{ @"X-User": @"ann", @"X-Scopes": scopes, @"X-Tenants": @"a,b" };
 	NSArray * (^tenantsIn)(NSString *, NSDictionary *) = ^NSArray *(NSString *path, NSDictionary *who) {
@@ -676,17 +675,6 @@
 	started = [self send:@"POST" path:@"StartProcessInstance" body:@{ @"Key": @"order", @"TenantId": @"b" }
 	             headers:nil service:service];
 	XCTAssertEqualObjects([[self jsonOf:started] objectForKey:@"TenantId"], @"b", @"%@", [started objectForKey:@"text"]);
-
-	NSDictionary *resources = @{ @"order.bpmn": xml };
-	XCTAssertEqual(([self statusOf:[self send:@"POST" path:@"Deploy" body:@{ @"Name": @"order", @"Resources": resources }
-	                                  headers:ofBoth service:service]]), (NSInteger)400, @"for which tenant?");
-	NSDictionary *deployed = [self send:@"POST" path:@"Deploy" body:@{ @"Name": @"again", @"Resources": resources }
-	                            headers:ofA service:service];
-	XCTAssertEqual([self statusOf:deployed], (NSInteger)200, @"%@", [deployed objectForKey:@"text"]);
-	XCTAssertEqualObjects([[engine.repositoryService deploymentWithId:[[self jsonOf:deployed] objectForKey:@"value"]
-	                                                            error:&error] tenantId], @"a", @"%@", error);
-	XCTAssertEqual([[engine.repositoryService latestDefinitionForKey:@"order" tenantId:@"a" error:NULL] version],
-		(NSInteger)2);
 }
 
 

@@ -15,7 +15,7 @@
 static NSArray<NSString *> *
 WKDReferences(void)
 {
-	return @[ @"sourceRef", @"targetRef", @"attachedToRef", @"default" ];
+	return @[ @"sourceRef", @"targetRef", @"attachedToRef", @"default", @"dataObjectRef" ];
 }
 
 static NSArray<NSString *> *
@@ -77,13 +77,13 @@ WKDSelfAndBelow(NSXMLElement *element)
 	for (NSXMLNode *namespace in [root namespaces]) {
 		[definitions addNamespace:[namespace copy]];
 	}
-	WKDLogAttribute(self.model.journal, definitions, @"id", @"Clipboard");
-	WKDLogAttribute(self.model.journal, definitions, @"targetNamespace", WKDAttribute(root, @"targetNamespace") ?: @"http://bpmn.io/schema/bpmn");
+	WKDSetAttribute(definitions, @"id", @"Clipboard");
+	WKDSetAttribute(definitions, @"targetNamespace", WKDAttribute(root, @"targetNamespace") ?: @"http://bpmn.io/schema/bpmn");
 	NSXMLDocument *fragment = [[NSXMLDocument alloc] initWithRootElement:definitions];
 	[fragment setCharacterEncoding:@"UTF-8"];
 	NSXMLElement *process = WKDNewElement(fragment, WKDBpmnNamespace, @"process");
-	WKDLogAttribute(self.model.journal, process, @"id", @"Clipboard_process");
-	WKDLogAttribute(self.model.journal, process, @"isExecutable", @"true");
+	WKDSetAttribute(process, @"id", @"Clipboard_process");
+	WKDSetAttribute(process, @"isExecutable", @"true");
 
 	NSMutableSet *named = [NSMutableSet set];
 	NSMutableSet *copied = [NSMutableSet set];
@@ -93,11 +93,11 @@ WKDSelfAndBelow(NSXMLElement *element)
 			/* References to flows not copied go. */
 			if ((WKDIs(below, WKDBpmnNamespace, @"incoming") || WKDIs(below, WKDBpmnNamespace, @"outgoing"))
 			    && ![flows containsObject:[below stringValue]]) {
-				WKDLogDetach(self.model.journal, below);
+				WKDDetach(below);
 				continue;
 			}
 			if (WKDAttribute(below, @"default") != nil && ![flows containsObject:WKDAttribute(below, @"default")]) {
-				WKDLogAttribute(self.model.journal, below, @"default", nil);
+				WKDSetAttribute(below, @"default", nil);
 			}
 			for (NSString *reference in WKDDefinitionReferences()) {
 				if (WKDAttribute(below, reference) != nil) {
@@ -108,27 +108,27 @@ WKDSelfAndBelow(NSXMLElement *element)
 				[copied addObject:WKDAttribute(below, @"id")];
 			}
 		}
-		WKDLogAdd(self.model.journal, process, copy);
+		WKDAddChild(process, copy);
 	}
 	for (NSXMLElement *child in WKDChildren(root, WKDBpmnNamespace, nil)) {
 		if ([named containsObject:WKDAttribute(child, @"id") ?: @""]) {
 			[definitions addChild:[child copy]];
 		}
 	}
-	WKDLogAdd(self.model.journal, definitions, process);
+	WKDAddChild(definitions, process);
 
 	NSXMLElement *diagramElement = WKDNewElement(fragment, WKDBpmnDINamespace, @"BPMNDiagram");
-	WKDLogAttribute(self.model.journal, diagramElement, @"id", @"Clipboard_diagram");
+	WKDSetAttribute(diagramElement, @"id", @"Clipboard_diagram");
 	NSXMLElement *plane = WKDNewElement(fragment, WKDBpmnDINamespace, @"BPMNPlane");
-	WKDLogAttribute(self.model.journal, plane, @"id", @"Clipboard_plane");
-	WKDLogAttribute(self.model.journal, plane, @"bpmnElement", @"Clipboard_process");
+	WKDSetAttribute(plane, @"id", @"Clipboard_plane");
+	WKDSetAttribute(plane, @"bpmnElement", @"Clipboard_process");
 	for (NSXMLElement *source in WKDChildren(diagram.plane, WKDBpmnDINamespace, nil)) {
 		if ([copied containsObject:WKDAttribute(source, @"bpmnElement") ?: @""]) {
 			[plane addChild:[source copy]];
 		}
 	}
-	WKDLogAdd(self.model.journal, diagramElement, plane);
-	WKDLogAdd(self.model.journal, definitions, diagramElement);
+	WKDAddChild(diagramElement, plane);
+	WKDAddChild(definitions, diagramElement);
 	return fragment;
 }
 
@@ -159,7 +159,7 @@ WKDCopyPrefix(NSXMLElement *element)
 	}
 	NSXMLElement *fromPlane = [WKDDescendants([fragment rootElement], WKDBpmnDINamespace, @"BPMNPlane") firstObject];
 	/* Into the process of the pool the first of them lands in. */
-	NSXMLElement *into = self.model.process;
+	WKDProcess *into = self.model.process;
 	NSMutableSet *topIds = [NSMutableSet set];
 	for (NSXMLElement *element in top) {
 		[topIds addObject:WKDAttribute(element, @"id") ?: @""];
@@ -178,94 +178,90 @@ WKDCopyPrefix(NSXMLElement *element)
 		}
 		break;
 	}
-	NSMutableArray *added = [NSMutableArray array];
-	[self change:@"Paste" with:^{
-		NSXMLElement *rootElement = [self.document rootElement];
-		[self.model.journal willEditXML:rootElement];
-		NSXMLDocument *document = self.document;
-		NSXMLElement *root = [document rootElement];
-		/* The definitions they name: the one of that id here when there is
-		 * one of the same kind, else a copy. */
-		NSMutableDictionary<NSString *, NSString *> *ids = [NSMutableDictionary dictionary];
-		NSXMLElement *firstProcess = WKDChild(root, WKDBpmnNamespace, @"process");
-		for (NSXMLElement *definition in WKDChildren([fragment rootElement], WKDBpmnNamespace, nil)) {
-			NSString *definitionId = WKDAttribute(definition, @"id");
-			if ([[definition localName] isEqualToString:@"process"] || definitionId == nil) {
-				continue;
-			}
-			NSXMLElement *existing = [self elementWithId:definitionId];
-			if (existing != nil && [[existing localName] isEqualToString:[definition localName]]) {
-				continue;
-			}
-			NSXMLElement *copy = [definition copy];
-			if (existing != nil) {
-				NSString *fresh = [self freshId:WKDCopyPrefix(definition)];
-				[ids setObject:fresh forKey:definitionId];
-				WKDLogAttribute(self.model.journal, copy, @"id", fresh);
-			}
-			WKDAdoptInto(document, copy, fragment, root, firstProcess != nil ? [firstProcess index] : [root childCount]);
-			/* The root's own XML is recorded round the whole paste. */
+	/* A copy of the fragment made ready: fresh ids, references to them,
+	 * the diagram moved by the offset; definitions here already, of the
+	 * same id and kind, left out. */
+	NSXMLDocument *copy = WKDCopyDocument(fragment);
+	NSXMLElement *copyRoot = [copy rootElement];
+	NSMutableDictionary<NSString *, NSString *> *ids = [NSMutableDictionary dictionary];
+	NSMutableSet *taken = [NSMutableSet set];
+	NSString *(^fresh)(NSXMLElement *) = ^NSString *(NSXMLElement *element) {
+		NSString *made = [self freshId:WKDCopyPrefix(element)];
+		while ([taken containsObject:made]) {
+			made = [self freshId:WKDCopyPrefix(element)];
 		}
-		/* Everything pasted gets an id of its own. */
-		NSMutableArray *copies = [NSMutableArray array];
-		for (NSXMLElement *element in top) {
-			NSXMLElement *copy = [element copy];
-			for (NSXMLElement *below in WKDSelfAndBelow(copy)) {
-				NSString *old = WKDAttribute(below, @"id");
-				if (old != nil) {
-					NSString *fresh = [self freshId:WKDCopyPrefix(below)];
-					/* freshId reads the document; hold the new id against
-					 * the next one until the copy is in it. */
-					while ([[ids allValues] containsObject:fresh]) {
-						fresh = [self freshId:WKDCopyPrefix(below)];
-					}
-					[ids setObject:fresh forKey:old];
-				}
-			}
-			[copies addObject:copy];
+		[taken addObject:made];
+		return made;
+	};
+	for (NSXMLElement *definition in WKDChildren(copyRoot, WKDBpmnNamespace, nil)) {
+		NSString *definitionId = WKDAttribute(definition, @"id");
+		if ([[definition localName] isEqualToString:@"process"] || definitionId == nil) {
+			continue;
 		}
-		for (NSXMLElement *copy in copies) {
-			for (NSXMLElement *below in WKDSelfAndBelow(copy)) {
-				NSString *old = WKDAttribute(below, @"id");
-				if (old != nil && [ids objectForKey:old] != nil) {
-					WKDLogAttribute(self.model.journal, below, @"id", [ids objectForKey:old]);
-				}
-				for (NSString *reference in [WKDReferences() arrayByAddingObjectsFromArray:WKDDefinitionReferences()]) {
-					NSString *value = WKDAttribute(below, reference);
-					if (value != nil && [ids objectForKey:value] != nil) {
-						WKDLogAttribute(self.model.journal, below, reference, [ids objectForKey:value]);
-					}
-				}
-				if ((WKDIs(below, WKDBpmnNamespace, @"incoming") || WKDIs(below, WKDBpmnNamespace, @"outgoing"))
-				    && [ids objectForKey:[below stringValue]] != nil) {
-					WKDLogText(self.model.journal, below, [ids objectForKey:[below stringValue]]);
-				}
-			}
-			NSXMLElement *adopted = WKDAdoptInto(document, copy, fragment, into, [into childCount]);
-			[self.model.journal didInsert:adopted into:(NSXMLElement *)[adopted parent] at:[adopted index]];
-			[added addObject:WKDAttribute(adopted, @"id")];
+		WKDDefinition *existing = [self.model definitionWithId:definitionId];
+		if ([existing.kind isEqualToString:[definition localName]]) {
+			[definition detach];
+		} else if (existing != nil || [self.model takesId:definitionId]) {
+			[ids setObject:fresh(definition) forKey:definitionId];
 		}
-		/* Their shapes and edges, moved by the offset. */
-		for (NSXMLElement *source in WKDChildren(fromPlane, WKDBpmnDINamespace, nil)) {
-			NSString *shown = [ids objectForKey:WKDAttribute(source, @"bpmnElement") ?: @""];
+	}
+	NSXMLElement *copied = WKDChild(copyRoot, WKDBpmnNamespace, @"process");
+	for (NSXMLElement *element in WKDChildren(copied, WKDBpmnNamespace, nil)) {
+		for (NSXMLElement *below in WKDSelfAndBelow(element)) {
+			NSString *old = WKDAttribute(below, @"id");
+			if (old != nil) {
+				[ids setObject:fresh(below) forKey:old];
+			}
+		}
+	}
+	for (NSXMLElement *below in WKDSelfAndBelow(copyRoot)) {
+		NSString *old = WKDAttribute(below, @"id");
+		BOOL shownElement = WKDIs(below, WKDBpmnDINamespace, @"BPMNShape") || WKDIs(below, WKDBpmnDINamespace, @"BPMNEdge");
+		if (old != nil && [ids objectForKey:old] != nil && !shownElement) {
+			WKDSetAttribute(below, @"id", [ids objectForKey:old]);
+		}
+		for (NSString *reference in [WKDReferences() arrayByAddingObjectsFromArray:WKDDefinitionReferences()]) {
+			NSString *value = WKDAttribute(below, reference);
+			if (value != nil && [ids objectForKey:value] != nil) {
+				WKDSetAttribute(below, reference, [ids objectForKey:value]);
+			}
+		}
+		NSString *text = [[below stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		if ((WKDIs(below, WKDBpmnNamespace, @"incoming") || WKDIs(below, WKDBpmnNamespace, @"outgoing")
+		     || WKDIs(below, WKDBpmnNamespace, @"sourceRef") || WKDIs(below, WKDBpmnNamespace, @"targetRef"))
+		    && [ids objectForKey:text] != nil) {
+			[below setStringValue:[ids objectForKey:text]];
+		}
+		if (shownElement) {
+			NSString *shown = [ids objectForKey:WKDAttribute(below, @"bpmnElement") ?: @""];
 			if (shown == nil) {
+				[below detach];
 				continue;
 			}
-			NSXMLElement *copy = [source copy];
-			WKDLogAttribute(self.model.journal, copy, @"bpmnElement", shown);
-			WKDLogAttribute(self.model.journal, copy, @"id", [NSString stringWithFormat:@"%@_di", shown]);
-			for (NSXMLElement *below in WKDSelfAndBelow(copy)) {
-				if (WKDIs(below, WKDDCNamespace, @"Bounds") || WKDIs(below, WKDDINamespace, @"waypoint")) {
-					WKDLogAttribute(self.model.journal, below, @"x", WKDFormat(WKDNumber(below, @"x") + offset.width));
-					WKDLogAttribute(self.model.journal, below, @"y", WKDFormat(WKDNumber(below, @"y") + offset.height));
-				}
-			}
-			NSXMLElement *plane = [self plane];
-			NSXMLElement *adoptedShape = WKDAdoptInto(document, copy, fragment, plane, [plane childCount]);
-			[self.model.journal didInsert:adoptedShape into:plane at:[adoptedShape index]];
+			WKDSetAttribute(below, @"bpmnElement", shown);
+			WKDSetAttribute(below, @"id", [NSString stringWithFormat:@"%@_di", shown]);
 		}
-		[self.model.journal didEditXML:rootElement];
-		self.needsSync = YES;
+		if (WKDIs(below, WKDDCNamespace, @"Bounds") || WKDIs(below, WKDDINamespace, @"waypoint")) {
+			WKDSetAttribute(below, @"x", WKDFormat(WKDNumber(below, @"x") + offset.width));
+			WKDSetAttribute(below, @"y", WKDFormat(WKDNumber(below, @"y") + offset.height));
+		}
+	}
+	WKDModel *pasted = [WKDModel modelOfDocument:copy];
+	if (pasted == nil) {
+		if (reason != NULL) {
+			*reason = @"There is nothing to paste.";
+		}
+		return nil;
+	}
+	NSMutableArray *added = [NSMutableArray array];
+	for (NSXMLElement *element in WKDChildren(copied, WKDBpmnNamespace, nil)) {
+		NSString *elementId = WKDAttribute(element, @"id");
+		if ([pasted nodeWithId:elementId] != nil || [pasted flowWithId:elementId] != nil) {
+			[added addObject:elementId];
+		}
+	}
+	[self change:@"Paste" with:^{
+		[self.model takeElementsOf:pasted into:into];
 	}];
 	return added;
 }

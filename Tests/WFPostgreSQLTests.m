@@ -59,6 +59,13 @@
 #include "WFJobTests.inc"
 @end
 
+@interface WFLaunchPostgreSQLTests : WFPostgreSQLTestCase
+@end
+
+@implementation WFLaunchPostgreSQLTests
+#include "WFLaunchTests.inc"
+@end
+
 @interface WFTracingPostgreSQLTests : WFPostgreSQLTestCase
 @end
 

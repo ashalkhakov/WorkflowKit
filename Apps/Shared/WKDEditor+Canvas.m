@@ -12,29 +12,15 @@
 
 - (void)setName:(NSString *)name of:(NSString *)elementId
 {
-	NSXMLElement *element = [self elementWithId:elementId];
-	if (element == nil) {
-		return;
-	}
+	WKDModelElement *modelled = [self settingsHolder:elementId];
 	NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 	NSString *value = [trimmed length] > 0 ? trimmed : nil;
-	BOOL annotation = WKDIs(element, WKDBpmnNamespace, @"textAnnotation");
-	NSString *now = annotation ? WKDChildText(element, WKDBpmnNamespace, @"text") : WKDAttribute(element, @"name");
-	if ((now == nil && value == nil) || [now isEqualToString:value]) {
-		return;
-	}
-	WKDModelElement *modelled = [self.model nodeWithId:elementId] ?: [self.model flowWithId:elementId]
-		?: (WKDModelElement *)[self.model laneWithId:elementId];
-	if (modelled == nil) {
-		[self edit:elementId action:@"Rename" with:^(NSXMLElement *edited, NSXMLDocument *document) {
-			WKDLogAttribute(self.model.journal, edited, @"name", value);
-		}];
+	if (modelled == nil || (modelled.name == nil && value == nil) || [modelled.name isEqualToString:value]) {
 		return;
 	}
 	[self change:@"Rename" with:^{
 		[modelled willChange];
 		modelled.name = value;
-		[self.model write];
 	}];
 }
 
@@ -73,7 +59,6 @@
 		} else {
 			[model setTarget:end ofFlow:flow];
 		}
-		[model write];
 		[self reroute:flow];
 		if (!NSIsEmptyRect(label)) {
 			/* Its name follows its middle. */
@@ -116,7 +101,6 @@
 			[model setTarget:node ofFlow:moved];
 			moved.targetPool = pool;
 		}
-		[model write];
 		[self reroute:moved];
 	}];
 	return YES;

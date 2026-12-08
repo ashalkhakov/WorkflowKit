@@ -491,6 +491,42 @@ WFCollaboration(NSString *buyer, NSString *supplier, NSString *messages)
 	               contain:@"message2" saying:@"is sent but never received"];
 }
 
+/* Custom properties (Kräuter et al.): a distribution of tokens some run
+ * reaches, with the shortest such run, or that none ever does. */
+- (void)testCustomPropertiesAskWhereTokensCanBe
+{
+	NSString *(^process)(NSString *) = ^NSString *(NSString *split) {
+		return WFProcess([NSString stringWithFormat:
+			@"    <startEvent id=\"start\"/>\n    <%@ id=\"split\"/>\n    <task id=\"a\"/>\n    <task id=\"b\"/>\n"
+			@"    <%@ id=\"join\"/>\n    <endEvent id=\"end\"/>\n%@", split, split,
+			WFFlows(@"start>split split>a split>b a>join b>join join>end")]);
+	};
+	NSData *parallel = [process(@"parallelGateway") dataUsingEncoding:NSUTF8StringEncoding];
+	NSData *exclusive = [process(@"exclusiveGateway") dataUsingEncoding:NSUTF8StringEncoding];
+	NSError *error = nil;
+	NSDictionary *both = @{ @"flow2": @1, @"flow3": @1 }, *twice = @{ @"flow6": @2 };
+	NSDictionary *halfJoined = @{ @"flow4": @1, @"flow3": @0, @"flow5": @0 }, *oneDone = @{ @"flow4": @1, @"flow3": @1 };
+	/* Both branches at once: after the parallel split. */
+	NSArray<WFTraceStep *> *run = [WFDeploymentChecker traceToTokens:both inResource:parallel error:&error];
+	XCTAssertNil(error);
+	XCTAssertEqualObjects([[run lastObject] tokens], (@[ @"flow2", @"flow3" ]), @"%@", run);
+	XCTAssertEqualObjects([[run lastObject] elementId], @"split");
+	/* Never after an exclusive one; nor two tokens on one flow. */
+	XCTAssertNil([WFDeploymentChecker traceToTokens:both inResource:exclusive error:&error]);
+	XCTAssertNil(error);
+	XCTAssertNil([WFDeploymentChecker traceToTokens:twice inResource:parallel error:&error]);
+	XCTAssertNil(error);
+	/* A token on one branch with none on the other: one waits at the join. */
+	run = [WFDeploymentChecker traceToTokens:halfJoined inResource:parallel error:&error];
+	XCTAssertNil(run, @"the other is still on its way or waits too: %@", run);
+	run = [WFDeploymentChecker traceToTokens:oneDone inResource:parallel error:&error];
+	XCTAssertEqual([run count], (NSUInteger)4, @"start, split, a: %@", run);
+	/* What no token can be on. */
+	NSDictionary *nowhere = @{ @"nowhere": @1 };
+	XCTAssertNil([WFDeploymentChecker traceToTokens:nowhere inResource:parallel error:&error]);
+	XCTAssertEqual([error code], WFErrorUnknownElement, @"%@", error);
+}
+
 /* Every example deployment is sound. */
 - (void)testEveryExampleIsSound
 {

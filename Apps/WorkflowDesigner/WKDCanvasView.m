@@ -372,7 +372,7 @@ WKDMidwayAlong(NSArray<NSValue *> *points)
 
 /* The selected pool the gesture moves that holds the process; nil when
  * none does. */
-- (WKDLane *)pickedPoolOf:(NSXMLElement *)process
+- (WKDLane *)pickedPoolOf:(WKDProcess *)process
 {
 	for (WKDLane *pool in self.model.pools) {
 		if ([_picked containsObject:pool.elementId] && (pool.process == process || process == nil)) {

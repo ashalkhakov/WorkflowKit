@@ -11,6 +11,7 @@ static NSString * const WFDecisionEntityName = @"WFDecisionRecord";
 static NSString * const WFCaseEntityName = @"WFCaseRecord";
 static NSString * const WFSubscriptionEntityName = @"WFEventSubscription";
 static NSString * const WFJobEntityName = @"WFJob";
+static NSString * const WFExecutionEntityName = @"WFExecution";
 
 NSPredicate *
 WFTenantPredicate(NSString *keyPath, NSArray *tenants)
@@ -52,10 +53,17 @@ WFTenantPredicate(NSString *keyPath, NSArray *tenants)
 @end
 
 
+/* The WFProperty row a launch's batch writes. */
+static NSString * const WFDeploymentLockName = @"deployments";
+
 @implementation WFStore
 {
 	NSPersistentStoreCoordinator *_coordinator;
 	NSManagedObjectContext *_context;
+	/* Inside -inDeploymentBatch:: what is inserted waits for its save. */
+	NSRecursiveLock *_deploying;
+	BOOL _batching;
+	NSError *_batchError;
 }
 
 /* The compiled WorkflowKit.momd: the file WORKFLOWKIT_MODEL names, else the
@@ -288,7 +296,38 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 		initWithConcurrencyType:NSPrivateQueueConcurrencyType];
 	[_context setPersistentStoreCoordinator:_coordinator];
 	[_context setUndoManager:nil];
+	_deploying = [[NSRecursiveLock alloc] init];
+	if (![self makeDeploymentLock:error]) {
+		return nil;
+	}
 	return self;
+}
+
+/* The row every launch's batch writes (-inDeploymentBatch:error:), made as
+ * the store opens so that two launches on a new store both find it: the
+ * stores do not all enforce the model's uniqueness constraint, and two
+ * batches each making it would not meet. Two stores opening a new
+ * database at once may each make one; a batch writes them all. */
+- (BOOL)makeDeploymentLock:(NSError **)error
+{
+	__block BOOL ok = YES;
+	__block NSError *failure = nil;
+	[_context performBlockAndWait:^{
+		NSArray *locks = [self fetch:@"WFProperty" predicate:[NSPredicate predicateWithFormat:@"name == %@",
+			WFDeploymentLockName] sort:nil limit:1];
+		if ([locks count] == 0) {
+			WFPropertyEntity *lock = [NSEntityDescription insertNewObjectForEntityForName:@"WFProperty"
+			                                                       inManagedObjectContext:self->_context];
+			lock.name = WFDeploymentLockName;
+			lock.value = @"0";
+			ok = [self->_context save:&failure];
+		}
+		[self->_context reset];
+	}];
+	if (!ok && error != NULL) {
+		*error = failure;
+	}
+	return ok;
 }
 
 - (NSManagedObjectContext *)newCommandContext
@@ -332,10 +371,32 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	return rows ?: @[];
 }
 
+/* The store's own context, for one unit of work: one at a time, and
+ * none from another thread during a deployment batch. */
+- (void)withContext:(void (^)(void))block
+{
+	[_deploying lock];
+	[_context performBlockAndWait:block];
+	[_deploying unlock];
+}
+
+/* Forgets every row, so the context holds nothing between units of work;
+ * in a batch, what it inserted waits for the batch's save. */
+- (void)forget
+{
+	if (!_batching) {
+		[_context reset];
+	}
+}
+
 /* Saves and then forgets every row, so the context holds nothing between
- * units of work. A failed save is rolled back. */
+ * units of work. A failed save is rolled back. In a batch, the batch
+ * saves. */
 - (BOOL)saveAndReset:(NSError **)error
 {
+	if (_batching) {
+		return YES;
+	}
 	BOOL ok = YES;
 	if ([_context hasChanges]) {
 		ok = [_context save:error];
@@ -357,6 +418,8 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	record.name = row.name;
 	record.deployedAt = row.deployedAt;
 	record.tenantId = row.tenantId;
+	record.built = row.built;
+	record.withdrawn = row.withdrawn;
 	NSMutableDictionary *resources = [NSMutableDictionary dictionary];
 	for (WFResourceEntity *resource in row.resources) {
 		[resources setObject:resource.bytes forKey:resource.name];
@@ -430,7 +493,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	__block BOOL ok = NO;
 	__block NSError *localError = nil;
 	NSMutableArray *stored = [NSMutableArray array];
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		WFDeploymentEntity *row = [NSEntityDescription
 			insertNewObjectForEntityForName:WFDeploymentEntityName
 			         inManagedObjectContext:self->_context];
@@ -438,6 +501,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 		row.name = deployment.name;
 		row.deployedAt = deployment.deployedAt;
 		row.tenantId = deployment.tenantId;
+		row.built = deployment.built;
 		NSString *tenantId = deployment.tenantId;
 		NSPredicate *tenant = WFTenantPredicate(@"tenantId", @[ tenantId ?: (id)[NSNull null] ]);
 		for (NSString *name in deployment.resources) {
@@ -580,6 +644,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 				job.repeat = [timer objectForKey:@"repeat"];
 				job.retries = (int32_t)[[timer objectForKey:@"attempts"] integerValue];
 				job.exclusive = YES;
+				job.priority = [[timer objectForKey:@"priority"] longLongValue];
 				job.tenantId = tenantId;
 			}
 			for (NSString *signal in definition.signalStartNames) {
@@ -654,8 +719,11 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 			}
 		}
 		if (localError != nil) {
+			if (self->_batching) {
+				return;  /* the batch rolls back */
+			}
 			[self->_context rollback];
-			[self->_context reset];
+			[self forget];
 			return;
 		}
 		ok = [self saveAndReset:&localError];
@@ -669,10 +737,125 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	return stored;
 }
 
+- (BOOL)inDeploymentBatch:(BOOL (^)(NSError **error))body error:(NSError **)error
+{
+	[_deploying lock];
+	__block NSError *failure = nil;
+	__block NSArray<WFPropertyEntity *> *locks = nil;
+	/* The rows every batch writes, read before anything else: a batch that
+	 * saves after another began fails on them. */
+	[_context performBlockAndWait:^{
+		locks = [self fetch:@"WFProperty" predicate:[NSPredicate predicateWithFormat:@"name == %@",
+			WFDeploymentLockName] sort:nil limit:0];
+	}];
+	_batching = YES;
+	__block BOOL ok = body(&failure);
+	_batching = NO;
+	[_context performBlockAndWait:^{
+		BOOL saved = ok;
+		if (saved && [self->_context hasChanges]) {
+			for (WFPropertyEntity *lock in locks) {
+				lock.value = [NSString stringWithFormat:@"%lld", [lock.value longLongValue] + 1];
+			}
+			NSError *saveError = nil;
+			saved = [self->_context save:&saveError];
+			if (!saved) {
+				NSInteger code = [saveError code];
+				BOOL conflict = [[saveError domain] isEqualToString:NSCocoaErrorDomain]
+					&& (code == NSManagedObjectMergeError || code == NSPersistentStoreSaveConflictsError
+					    || code == NSManagedObjectConstraintMergeError);
+				failure = !conflict ? saveError : [NSError errorWithDomain:WFErrorDomain code:WFErrorConflict
+					userInfo:@{ NSLocalizedDescriptionKey: @"another launch deployed first; nothing was stored",
+					            NSUnderlyingErrorKey: saveError }];
+			}
+		}
+		if (!saved) {
+			[self->_context rollback];
+		}
+		[self->_context reset];
+		ok = saved;
+	}];
+	[_deploying unlock];
+	if (!ok && error != NULL) {
+		*error = failure;
+	}
+	return ok;
+}
+
+- (NSArray<WFDeploymentRecord *> *)latestBuiltDeployments
+{
+	__block NSMutableArray *records = [NSMutableArray array];
+	[self withContext:^{
+		NSMutableSet *seen = [NSMutableSet set];
+		for (WFDeploymentEntity *row in [self fetch:WFDeploymentEntityName
+		                                  predicate:[NSPredicate predicateWithFormat:@"built == %@", @YES]
+		                                       sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"deployedAt"
+		                                                                             ascending:NO] ]
+		                                      limit:0]) {
+			if (![seen containsObject:row.name]) {
+				[seen addObject:row.name];
+				[records addObject:[self deploymentRecordFromRow:row]];
+			}
+		}
+		[self forget];
+	}];
+	return records;
+}
+
+- (BOOL)setWithdrawn:(BOOL)withdrawn ofDeployment:(NSString *)deploymentId error:(NSError **)error
+{
+	__block BOOL ok = NO;
+	__block NSError *failure = nil;
+	[self withContext:^{
+		WFDeploymentEntity *row = [[self fetch:WFDeploymentEntityName
+		                             predicate:[NSPredicate predicateWithFormat:@"deploymentId == %@", deploymentId]
+		                                  sort:nil limit:1] lastObject];
+		row.withdrawn = withdrawn;
+		ok = [self saveAndReset:&failure];
+	}];
+	if (!ok && error != NULL) {
+		*error = failure;
+	}
+	return ok;
+}
+
+- (NSDictionary<NSString *, NSArray<NSString *> *> *)runningInstancesOfOlderVersionsOf:(NSString *)key
+                                                                               tenantId:(NSString *)tenantId
+{
+	NSMutableDictionary *running = [NSMutableDictionary dictionary];
+	[self withContext:^{
+		NSPredicate *tenant = WFTenantPredicate(@"tenantId", @[ tenantId ?: (id)[NSNull null] ]);
+		NSArray *versions = [self fetch:WFDefinitionEntityName
+		                      predicate:[NSPredicate predicateWithFormat:@"key == %@", key]
+		                            and:tenant
+		                           sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"version" ascending:NO] ]
+		                          limit:0];
+		if ([versions count] > 1) {
+			NSArray *older = [[versions subarrayWithRange:NSMakeRange(1, [versions count] - 1)]
+				valueForKey:@"definitionId"];
+			for (WFExecutionEntity *root in [self fetch:WFExecutionEntityName
+			                                  predicate:[NSPredicate predicateWithFormat:
+			                                      @"parent == nil AND definitionId IN %@", older]
+			                                       sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"processInstanceId"
+			                                                                             ascending:YES] ]
+			                                      limit:0]) {
+				NSMutableArray *ids = [running objectForKey:root.definitionId];
+				if (ids == nil) {
+					ids = [NSMutableArray array];
+					[running setObject:ids forKey:root.definitionId];
+				}
+				[ids addObject:root.processInstanceId];
+			}
+		}
+		[self forget];
+	}];
+	return running;
+}
+
 - (WFDeploymentRecord *)latestDeploymentNamed:(NSString *)name tenantId:(NSString *)tenantId
 {
 	__block WFDeploymentRecord *record = nil;
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		NSArray *rows = [self fetch:WFDeploymentEntityName
 		                  predicate:[NSPredicate predicateWithFormat:@"name == %@", name]
 		                        and:WFTenantPredicate(@"tenantId", @[ tenantId ?: (id)[NSNull null] ])
@@ -680,7 +863,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 		                                                             ascending:NO] ]
 		                      limit:1];
 		record = [self deploymentRecordFromRow:[rows lastObject]];
-		[self->_context reset];
+		[self forget];
 	}];
 	return record;
 }
@@ -688,14 +871,14 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 - (WFDeploymentRecord *)deploymentWithId:(NSString *)deploymentId
 {
 	__block WFDeploymentRecord *record = nil;
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		NSArray *rows = [self fetch:WFDeploymentEntityName
 		                  predicate:[NSPredicate predicateWithFormat:
 		                      @"deploymentId == %@", deploymentId]
 		                       sort:nil
 		                      limit:1];
 		record = [self deploymentRecordFromRow:[rows lastObject]];
-		[self->_context reset];
+		[self forget];
 	}];
 	return record;
 }
@@ -703,7 +886,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 - (NSArray<WFDefinitionRecord *> *)definitionRecordsInDeployment:(NSString *)deploymentId
 {
 	NSMutableArray *records = [NSMutableArray array];
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		NSArray *rows = [self fetch:WFDefinitionEntityName
 		                  predicate:[NSPredicate predicateWithFormat:
 		                      @"deployment.deploymentId == %@", deploymentId]
@@ -713,7 +896,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 		for (NSManagedObject *row in rows) {
 			[records addObject:[self definitionRecordFromRow:row]];
 		}
-		[self->_context reset];
+		[self forget];
 	}];
 	return records;
 }
@@ -762,13 +945,13 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	if (key == nil) {
 		return records;
 	}
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		for (WFDefinitionRecordEntity *row in [self latestOfEachTenant:WFDefinitionEntityName key:key
 		                                                       version:version versionTag:versionTag
 		                                                       tenants:tenants]) {
 			[records addObject:[self definitionRecordFromRow:row]];
 		}
-		[self->_context reset];
+		[self forget];
 	}];
 	return records;
 }
@@ -776,14 +959,14 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 - (WFDefinitionRecord *)definitionRecordWithId:(NSString *)definitionId
 {
 	__block WFDefinitionRecord *record = nil;
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		NSArray *rows = [self fetch:WFDefinitionEntityName
 		                  predicate:[NSPredicate predicateWithFormat:
 		                      @"definitionId == %@", definitionId]
 		                       sort:nil
 		                      limit:1];
 		record = [self definitionRecordFromRow:[rows lastObject]];
-		[self->_context reset];
+		[self forget];
 	}];
 	return record;
 }
@@ -796,7 +979,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 - (NSArray<WFDecisionRecord *> *)records:(NSString *)entity matching:(NSPredicate *)predicate limit:(NSUInteger)limit
 {
 	NSMutableArray *records = [NSMutableArray array];
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		NSArray *rows = [self fetch:entity
 		                  predicate:predicate
 		                       sort:@[ [NSSortDescriptor sortDescriptorWithKey:@"key" ascending:YES],
@@ -805,7 +988,7 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 		for (NSManagedObject *row in rows) {
 			[records addObject:[self decisionRecordFromRow:row]];
 		}
-		[self->_context reset];
+		[self forget];
 	}];
 	return records;
 }
@@ -825,13 +1008,13 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	if (key == nil) {
 		return records;
 	}
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		for (WFDecisionRecordEntity *row in [self latestOfEachTenant:WFDecisionEntityName key:key
 		                                                     version:version versionTag:versionTag
 		                                                     tenants:tenants]) {
 			[records addObject:[self decisionRecordFromRow:row]];
 		}
-		[self->_context reset];
+		[self forget];
 	}];
 	return records;
 }
@@ -861,12 +1044,12 @@ WFMigrateFileStore(NSString *storeType, NSURL *url, NSDictionary *options,
 	if (key == nil) {
 		return records;
 	}
-	[_context performBlockAndWait:^{
+	[self withContext:^{
 		for (WFCaseRecordEntity *row in [self latestOfEachTenant:WFCaseEntityName key:key version:version
 		                                              versionTag:nil tenants:tenants]) {
 			[records addObject:[self decisionRecordFromRow:(WFDecisionRecordEntity *)row]];
 		}
-		[self->_context reset];
+		[self forget];
 	}];
 	return records;
 }

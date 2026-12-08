@@ -29,6 +29,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 @property (nonatomic, readwrite) NSInteger retries;
 @property (nonatomic, readwrite, copy) NSString *exceptionMessage;
 @property (nonatomic, readwrite, getter=isExclusive) BOOL exclusive;
+@property (nonatomic, readwrite) int64_t priority;
 @property (nonatomic, readwrite, getter=isSuspended) BOOL suspended;
 @end
 
@@ -47,6 +48,7 @@ WFServiceError(WFErrorCode code, NSString *message)
 	job.retries = entity.retries;
 	job.exceptionMessage = entity.exceptionMessage;
 	job.exclusive = entity.exclusive;
+	job.priority = entity.priority;
 	job.suspended = entity.suspended;
 	return job;
 }

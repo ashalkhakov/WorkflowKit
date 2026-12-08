@@ -73,7 +73,7 @@ WKDShapeOf(NSArray<WKDSection *> *sections)
 - (NSString *)wantedId
 {
 	if (_showingProcess) {
-		return WKDAttribute([self editor].model.process, @"id");
+		return [self editor].model.processId;
 	}
 	NSArray *selected = _processEditor.selection.selectedIds;
 	return [selected count] == 1 ? [selected firstObject] : nil;

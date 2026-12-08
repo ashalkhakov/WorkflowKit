@@ -232,6 +232,58 @@ WFFlows(NSString *flows)
 	}
 }
 
+/* camunda: settings the engine passes over are advised on, not refused;
+ * the modeller's own, and what it reads, are not. */
+- (void)testIgnoredCamundaSettingsAreAdvisedOn
+{
+	NSString *xml = WFProcess(
+		@"    <startEvent id=\"start\" camunda:initiator=\"who\" camunda:modelerTemplate=\"t\"/>\n"
+		@"    <serviceTask id=\"book\" camunda:type=\"external\" camunda:topic=\"book\" camunda:async=\"true\">\n"
+		@"      <extensionElements><camunda:properties><camunda:property name=\"ui\" value=\"wide\"/></camunda:properties>"
+		@"<camunda:inputOutput><camunda:inputParameter name=\"x\">1</camunda:inputParameter></camunda:inputOutput>"
+		@"</extensionElements>\n"
+		@"    </serviceTask>\n"
+		@"    <intermediateThrowEvent id=\"tell\"><extensionElements><camunda:in variables=\"all\"/></extensionElements>"
+		@"<signalEventDefinition signalRef=\"s\"/></intermediateThrowEvent>\n"
+		@"    <endEvent id=\"end\"/>\n"
+		@"    <sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"book\"/>\n"
+		@"    <sequenceFlow id=\"f2\" sourceRef=\"book\" targetRef=\"tell\"/>\n"
+		@"    <sequenceFlow id=\"f3\" sourceRef=\"tell\" targetRef=\"end\"/>\n");
+	xml = [xml stringByReplacingOccurrencesOfString:@"isExecutable=\"true\">"
+		withString:@"isExecutable=\"true\" camunda:isStartableInTasklist=\"true\">"];
+	xml = [xml stringByReplacingOccurrencesOfString:@"id=\"d\">" withString:@"id=\"d\"><signal id=\"s\" name=\"s\"/>"];
+	NSArray *messages = [self messagesOf:xml];
+	XCTAssertTrue([messages containsObject:@"book: camunda:async is not used by the engine and has no effect"], @"%@", messages);
+	XCTAssertTrue([messages containsObject:@"book: camunda:properties is not read by the engine and has no effect"], @"%@", messages);
+	XCTAssertTrue([messages containsObject:@"tell: camunda:in is not read by the engine and has no effect"], @"%@", messages);
+	for (NSString *message in messages) {
+		XCTAssertTrue([message rangeOfString:@"modelerTemplate"].location == NSNotFound
+			&& [message rangeOfString:@"initiator"].location == NSNotFound
+			&& [message rangeOfString:@"inputOutput"].location == NSNotFound
+			&& [message rangeOfString:@"isStartableInTasklist"].location == NSNotFound, @"%@", message);
+	}
+	XCTAssertTrue([[self messagesOf:[xml stringByReplacingOccurrencesOfString:@"isStartableInTasklist=\"true\""
+		withString:@"isStartableInTasklist=\"false\""]] containsObject:
+		@"order: camunda:isStartableInTasklist is not used by the engine and has no effect"]);
+}
+
+/* A connector is refused, saying so. */
+- (void)testConnectorsAreRefused
+{
+	NSString *xml = WFProcess(
+		@"    <startEvent id=\"start\"/>\n"
+		@"    <serviceTask id=\"call\"><extensionElements><camunda:connector><camunda:connectorId>http-connector"
+		@"</camunda:connectorId></camunda:connector></extensionElements></serviceTask>\n"
+		@"    <endEvent id=\"end\"/>\n"
+		@"    <sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"call\"/>\n"
+		@"    <sequenceFlow id=\"f2\" sourceRef=\"call\" targetRef=\"end\"/>\n");
+	NSArray<WFProblem *> *found = [WFDeploymentChecker problemsInResources:@{
+		@"order.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] } advice:YES];
+	XCTAssertEqual([found count], (NSUInteger)1, @"%@", found);
+	XCTAssertFalse([[found firstObject] isAdvice]);
+	XCTAssertTrue([[[found firstObject] message] hasPrefix:@"call: camunda:connector is not supported"], @"%@", found);
+}
+
 /* Every example is read and advised on; the advice is printed, not
  * asserted, but for the release baseline's above. */
 - (void)testEveryExampleIsAdvisedOn

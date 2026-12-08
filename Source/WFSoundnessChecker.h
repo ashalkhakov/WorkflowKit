@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 @class WFProcessDefinition;
+@class WFTraceStep;
 
 /* In a finding: the WFTraceSteps of an instance that shows it. */
 extern NSString * const WFSoundnessTraceKey;
@@ -64,6 +65,11 @@ extern NSString * const WFSoundnessTraceKey;
 /* The processes of one file: those message flows join explored together,
  * the others each alone. */
 + (NSArray<NSError *> *)findingsOnProcesses:(NSArray<WFProcessDefinition *> *)definitions;
+/* A custom property: see +[WFDeploymentChecker traceToTokens:inResource:error:]. The
+ * processes given are those the tokens may be in. */
++ (NSArray<WFTraceStep *> *)traceToTokens:(NSDictionary<NSString *, NSNumber *> *)tokens
+                              inProcesses:(NSArray<WFProcessDefinition *> *)definitions
+                                    error:(NSError **)error;
 /* The most states explored in a scope before it is given up on. */
 + (NSUInteger)stateLimit;
 @end

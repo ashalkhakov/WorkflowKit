@@ -128,7 +128,7 @@
 	WKDProcessEditor *editor = [self modeller];
 	WKDInspectorViewController *process = [[WKDInspectorViewController alloc] initWithProcessEditor:editor showingProcess:YES];
 	[process view];
-	XCTAssertEqualObjects(process.elementId, WKDAttribute(editor.editor.model.process, @"id"));
+	XCTAssertEqualObjects(process.elementId, editor.editor.model.processId);
 	XCTAssertEqualObjects([[process.models firstObject] section].title, @"Process");
 
 	WKDInspectorViewController *inspector = [[WKDInspectorViewController alloc] initWithProcessEditor:editor showingProcess:NO];

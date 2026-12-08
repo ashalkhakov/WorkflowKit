@@ -424,7 +424,7 @@ static const CGFloat WKUOutlineMinimum = 160;
 	/* The process's own: its inspector; an element of it: selected. */
 	if ([elementId isEqualToString:self.processEditor.editor.model.processId]) {
 		[self showInspector:self.processInspectorController];
-	} else if ([self.processEditor.editor elementWithId:elementId] != nil) {
+	} else if ([self.processEditor.editor settingsHolder:elementId] != nil) {
 		self.processEditor.selection.selectedIds = @[ elementId ];
 	}
 }

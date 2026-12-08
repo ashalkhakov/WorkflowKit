@@ -1562,9 +1562,9 @@ WFHoldsTokens(WFPlaceKind kind)
 	return [self findingsOnProcesses:@[definition]];
 }
 
-+ (NSArray<NSError *> *)findingsOnProcesses:(NSArray<WFProcessDefinition *> *)definitions
+/* Each process's group: the ids of those message flows join it to. */
++ (NSDictionary<NSString *, NSSet<NSString *> *> *)groupsOf:(NSArray<WFProcessDefinition *> *)definitions
 {
-	/* The processes that message flows join, each group explored together. */
 	NSMutableDictionary *group = [NSMutableDictionary dictionary];
 	for (WFProcessDefinition *definition in definitions) {
 		[group setObject:[NSMutableSet setWithObject:definition.processId] forKey:definition.processId];
@@ -1582,6 +1582,13 @@ WFHoldsTokens(WFPlaceKind kind)
 			}
 		}
 	}
+	return group;
+}
+
++ (NSArray<NSError *> *)findingsOnProcesses:(NSArray<WFProcessDefinition *> *)definitions
+{
+	/* The processes that message flows join, each group explored together. */
+	NSDictionary *group = [self groupsOf:definitions];
 	NSMutableArray *findings = [NSMutableArray array];
 	NSMutableSet *explored = [NSMutableSet set];
 	for (WFProcessDefinition *definition in definitions) {
@@ -1602,6 +1609,94 @@ WFHoldsTokens(WFPlaceKind kind)
 		[self checkStepsIn:definition adHoc:definition.adHoc into:findings];
 	}
 	return findings;
+}
+
+/* Whether the element is a node or a flow of the scope, or of a
+ * subprocess in it. */
++ (BOOL)scope:(WFProcessDefinition *)scope has:(NSString *)elementId
+{
+	if ([scope.nodes objectForKey:elementId] != nil || [scope.flows objectForKey:elementId] != nil) {
+		return YES;
+	}
+	for (WFFlowNode *node in [scope.nodes allValues]) {
+		if ([node isKindOfClass:[WFSubProcess class]]
+		    && [self scope:[(WFSubProcess *)node innerDefinition] has:elementId]) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
++ (NSArray<WFTraceStep *> *)traceToTokens:(NSDictionary<NSString *, NSNumber *> *)tokens
+                              inProcesses:(NSArray<WFProcessDefinition *> *)definitions
+                                    error:(NSError **)error
+{
+	/* The processes the tokens are in, with those message flows join them
+	 * to. */
+	NSDictionary *group = [self groupsOf:definitions];
+	NSMutableSet *named = [NSMutableSet set];
+	for (WFProcessDefinition *definition in definitions) {
+		for (NSString *elementId in tokens) {
+			if ([self scope:definition has:elementId]
+			    || [[definition.messageFlows valueForKey:@"flowId"] containsObject:elementId]) {
+				[named unionSet:[group objectForKey:definition.processId]];
+			}
+		}
+	}
+	NSMutableArray *roots = [NSMutableArray array];
+	for (WFProcessDefinition *definition in definitions) {
+		if ([named containsObject:definition.processId] && !definition.adHoc) {
+			[roots addObject:definition];
+		}
+	}
+	WFScopeSoundness *soundness = [[WFScopeSoundness alloc] init];
+	soundness.roots = roots;
+	soundness.rootIds = [roots valueForKey:@"processId"];
+	soundness.scopeId = [soundness.rootIds firstObject];
+	soundness.findings = [NSMutableArray array];
+	soundness.said = [NSMutableSet set];
+	[soundness buildPlaces];
+	NSMutableSet *known = [NSMutableSet set];
+	for (WFPlace *place in soundness.places) {
+		if (place.kind == WFPlaceFlow || place.kind == WFPlaceReady || place.kind == WFPlaceActive
+		    || place.kind == WFPlaceMessage) {
+			[known addObject:place.kind == WFPlaceFlow ? place.flow.elementId
+			                 : place.kind == WFPlaceMessage ? place.messageFlowId : place.nodeId];
+		}
+	}
+	for (NSString *elementId in [[tokens allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		if (![known containsObject:elementId]) {
+			if (error != NULL) {
+				*error = [NSError errorWithDomain:WFErrorDomain code:WFErrorUnknownElement userInfo:@{
+					NSLocalizedDescriptionKey: [NSString stringWithFormat:
+						@"%@: no token can be there: not a sequence flow, an activity or a message flow explored",
+						elementId],
+					WFErrorElementIdKey: elementId }];
+			}
+			return nil;
+		}
+	}
+	[soundness explore];
+	/* Breadth first: the first found is reached in the fewest steps. */
+	for (NSUInteger at = 0; at < [soundness.reached count]; at++) {
+		NSCountedSet *where = [[NSCountedSet alloc] initWithArray:[soundness tokensIn:[soundness.reached[at] counts]]];
+		BOOL matches = YES;
+		for (NSString *elementId in tokens) {
+			matches = matches && [where countForObject:elementId] == [[tokens objectForKey:elementId] unsignedIntegerValue];
+		}
+		if (matches) {
+			if (error != NULL) {
+				*error = nil;
+			}
+			return [soundness statesTo:(NSInteger)at then:nil];
+		}
+	}
+	if (error != NULL) {
+		*error = !soundness.tooMany ? nil : [NSError errorWithDomain:WFErrorDomain code:WFErrorInvalidState
+			userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:
+				@"more than %lu states; not every run was explored", (unsigned long)[self stateLimit]] }];
+	}
+	return nil;
 }
 
 @end

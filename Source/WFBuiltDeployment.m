@@ -5,6 +5,8 @@
 #import "WFCase.h"
 #import "WFStore.h"
 #import "WFTypes.h"
+#import "WFRuntimeService.h"
+#import "WFProcessEngine+Internal.h"
 
 NSString * const WFBuiltDeploymentExtension = @"wfdeployment";
 
@@ -12,6 +14,7 @@ NSString * const WFBuiltDeploymentExtension = @"wfdeployment";
 static const NSInteger WFBuiltDeploymentFormat = 1;
 
 static NSString * const WFManifestName = @"Deployment.plist";
+NSString * const WFMigrationPlanResource = @"migration.plist";
 static NSString * const WFResourcesDirectory = @"Resources";
 
 static id
@@ -35,6 +38,56 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *decisionKeys;
 @property (nonatomic, readwrite, copy) NSArray<NSString *> *caseKeys;
 @end
+
+/* The migration plans a deployment ships, by process key: each one's
+ * Activities (source id to target id) and MapEqualActivities (YES unless
+ * NO). nil, with a message, for a file that is not such plans. */
+static NSDictionary<NSString *, NSDictionary *> *
+WFMigrationPlansIn(NSDictionary<NSString *, NSData *> *resources, NSString **problem)
+{
+	NSData *data = [resources objectForKey:WFMigrationPlanResource];
+	if (data == nil) {
+		return @{};
+	}
+	id plans = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+	if (![plans isKindOfClass:[NSDictionary class]]) {
+		*problem = @"it is not a property list of plans by process key";
+		return nil;
+	}
+	for (NSString *key in plans) {
+		NSDictionary *plan = [plans objectForKey:key];
+		id activities = [plan isKindOfClass:[NSDictionary class]] ? [plan objectForKey:@"Activities"] : nil;
+		if (![plan isKindOfClass:[NSDictionary class]]
+		    || (activities != nil && ![activities isKindOfClass:[NSDictionary class]])) {
+			*problem = [NSString stringWithFormat:@"%@: a plan has Activities (source to target) and "
+				@"MapEqualActivities", key];
+			return nil;
+		}
+		for (id source in activities) {
+			if (![source isKindOfClass:[NSString class]]
+			    || ![[activities objectForKey:source] isKindOfClass:[NSString class]]) {
+				*problem = [NSString stringWithFormat:@"%@: Activities maps activity ids to activity ids", key];
+				return nil;
+			}
+		}
+	}
+	return plans;
+}
+
+/* Whether the node is the scope's, or a subprocess's in it. */
+static BOOL
+WFHasNode(WFProcessDefinition *scope, NSString *nodeId)
+{
+	if ([scope.nodes objectForKey:nodeId] != nil) {
+		return YES;
+	}
+	for (WFFlowNode *node in [scope.nodes allValues]) {
+		if ([node isKindOfClass:[WFSubProcess class]] && WFHasNode([(WFSubProcess *)node innerDefinition], nodeId)) {
+			return YES;
+		}
+	}
+	return NO;
+}
 
 @implementation WFBuiltDeployment
 
@@ -75,6 +128,7 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 		/* What the repository refuses before it reads anything. */
 		found = [found arrayByAddingObjectsFromArray:[self problemsOfName:name resources:resources]];
 	}
+	found = [found arrayByAddingObjectsFromArray:[self problemsOfMigrationPlansIn:resources]];
 	if (problems != NULL) {
 		*problems = found;
 	}
@@ -106,6 +160,47 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 	deployment.decisionKeys = decisionKeys;
 	deployment.caseKeys = caseKeys;
 	return deployment;
+}
+
+/* What is wrong with the migration plans: a process the deployment does
+ * not have, a target activity its process does not have. */
++ (NSArray<WFProblem *> *)problemsOfMigrationPlansIn:(NSDictionary<NSString *, NSData *> *)resources
+{
+	NSString *problem = nil;
+	NSDictionary *plans = WFMigrationPlansIn(resources, &problem);
+	NSMutableArray *found = [NSMutableArray array];
+	if (plans == nil) {
+		[found addObject:[WFProblem problemWithMessage:[NSString stringWithFormat:@"%@: %@",
+			WFMigrationPlanResource, problem]]];
+		return found;
+	}
+	NSMutableDictionary *processes = [NSMutableDictionary dictionary];
+	for (NSString *path in resources) {
+		if (WFIsBpmnResource(path)) {
+			for (WFProcessDefinition *definition in [WFBpmnReader definitionsFromData:[resources objectForKey:path]
+			                                                                    error:NULL]) {
+				[processes setObject:definition forKey:definition.processId];
+			}
+		}
+	}
+	for (NSString *key in [[plans allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		WFProcessDefinition *definition = [processes objectForKey:key];
+		if (definition == nil) {
+			[found addObject:[WFProblem problemWithMessage:[NSString stringWithFormat:
+				@"%@: %@ is not a process of the deployment", WFMigrationPlanResource, key]]];
+			continue;
+		}
+		NSDictionary *activities = [[plans objectForKey:key] objectForKey:@"Activities"];
+		for (NSString *source in [[activities allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+			NSString *target = [activities objectForKey:source];
+			if (!WFHasNode(definition, target)) {
+				[found addObject:[WFProblem problemWithMessage:[NSString stringWithFormat:
+					@"%@: %@: %@ is mapped to %@, which the process has not", WFMigrationPlanResource, key, source,
+					target]]];
+			}
+		}
+	}
+	return found;
 }
 
 /* A problem the checker has no resource for: the deployment's own. */
@@ -195,23 +290,147 @@ WFBuiltFail(NSError **error, NSString *format, ...)
 
 - (WFDeployment *)deployBuiltDeployment:(WFBuiltDeployment *)deployment error:(NSError **)error
 {
-	return [self deployResources:deployment.resources name:deployment.name filterDuplicates:YES error:error];
+	return [[self deployBuiltDeployments:@[ deployment ] withdrawingOthers:NO error:error] firstObject];
+}
+
+- (NSArray<WFDeployment *> *)deployBuiltDeployments:(NSArray<WFBuiltDeployment *> *)deployments
+                                              error:(NSError **)error
+{
+	return [self deployBuiltDeployments:deployments withdrawingOthers:YES error:error];
+}
+
+- (NSArray<WFDeployment *> *)deployBuiltDeployments:(NSArray<WFBuiltDeployment *> *)deployments
+                                  withdrawingOthers:(BOOL)withdrawing
+                                              error:(NSError **)error
+{
+	WFStore *store = [self wf_store];
+	NSMutableArray *deployed = nil;
+	NSError *failure = nil;
+	/* All in one save; run again when another launch saved first. */
+	for (NSUInteger attempt = 0; attempt < 10 && deployed == nil; attempt++) {
+		NSMutableArray *stored = [NSMutableArray array];
+		BOOL ok = [store inDeploymentBatch:^BOOL(NSError **batchError) {
+			for (WFBuiltDeployment *each in deployments) {
+				WFDeployment *deployment = [self wf_deployResources:each.resources name:each.name tenantId:nil
+				                                   filterDuplicates:YES built:YES error:batchError];
+				if (deployment == nil) {
+					if (batchError != NULL && *batchError != nil) {
+						*batchError = [NSError errorWithDomain:[*batchError domain] code:[*batchError code]
+							userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"deployment %@: %@",
+								each.name, [*batchError localizedDescription]],
+							            NSUnderlyingErrorKey: *batchError }];
+					}
+					return NO;
+				}
+				[stored addObject:deployment];
+			}
+			return YES;
+		} error:&failure];
+		if (ok) {
+			deployed = stored;
+		} else if (![[failure domain] isEqualToString:WFErrorDomain] || [failure code] != WFErrorConflict) {
+			break;
+		}
+	}
+	if (deployed == nil) {
+		if (error != NULL) {
+			*error = failure;
+		}
+		return nil;
+	}
+	if (self.didStoreDeployment != nil) {
+		self.didStoreDeployment();
+	}
+	if ((withdrawing && ![self withdrawAllBut:deployments error:error])
+	    || ![self migrateInstancesFor:deployments error:error]) {
+		return nil;
+	}
+	return deployed;
+}
+
+/* What was built and is not among these any more is suspended, and
+ * withdrawn; what is among them again is activated. */
+- (BOOL)withdrawAllBut:(NSArray<WFBuiltDeployment *> *)deployments error:(NSError **)error
+{
+	WFStore *store = [self wf_store];
+	NSSet *shipped = [NSSet setWithArray:[deployments valueForKey:@"name"]];
+	for (WFDeploymentRecord *record in [store latestBuiltDeployments]) {
+		BOOL dropped = ![shipped containsObject:record.name];
+		if (dropped == record.withdrawn) {
+			continue;
+		}
+		for (WFDefinitionRecord *definition in [store definitionRecordsInDeployment:record.deploymentId]) {
+			BOOL ok = dropped ? [self suspendDefinition:definition.definitionId includeInstances:NO error:error]
+				: [self activateDefinition:definition.definitionId includeInstances:NO error:error];
+			if (!ok) {
+				return NO;
+			}
+		}
+		if (![store setWithdrawn:dropped ofDeployment:record.deploymentId error:error]) {
+			return NO;
+		}
+	}
+	return YES;
+}
+
+/* The instances of a process's older versions moved to its latest, where
+ * its deployment ships a plan for it. */
+- (BOOL)migrateInstancesFor:(NSArray<WFBuiltDeployment *> *)deployments error:(NSError **)error
+{
+	WFStore *store = [self wf_store];
+	WFRuntimeService *runtime = [self wf_engine].runtimeService;
+	for (WFBuiltDeployment *each in deployments) {
+		NSString *problem = nil;
+		NSDictionary *plans = WFMigrationPlansIn(each.resources, &problem) ?: @{};
+		for (NSString *key in [[plans allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+			WFProcessDefinition *latest = [self wf_definitionForKey:key version:0 versionTag:nil
+			                                                tenants:@[ [NSNull null] ] error:error];
+			if (latest == nil) {
+				return NO;
+			}
+			NSDictionary *spec = [plans objectForKey:key];
+			NSDictionary *running = [store runningInstancesOfOlderVersionsOf:key tenantId:nil];
+			for (NSString *definitionId in [[running allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+				WFMigrationPlan *plan = [WFMigrationPlan planFromDefinition:definitionId
+				                                               toDefinition:latest.definitionId];
+				NSDictionary *activities = [spec objectForKey:@"Activities"];
+				for (NSString *source in [[activities allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+					[plan mapActivity:source toActivity:[activities objectForKey:source]];
+				}
+				if (![[spec objectForKey:@"MapEqualActivities"] isEqual:@NO]) {
+					[plan mapEqualActivities];
+				}
+				NSError *failure = nil;
+				if (![runtime migrateProcessInstances:[running objectForKey:definitionId] plan:plan error:&failure]) {
+					WFProcessDefinition *old = [self definitionWithId:definitionId error:NULL];
+					if (error != NULL) {
+						*error = [NSError errorWithDomain:WFErrorDomain code:[failure code] userInfo:@{
+							NSLocalizedDescriptionKey: [NSString stringWithFormat:
+								@"deployment %@: migrating %@ version %ld to version %ld: %@", each.name, key,
+								(long)old.version, (long)latest.version, [failure localizedDescription]],
+							NSUnderlyingErrorKey: failure }];
+					}
+					return NO;
+				}
+			}
+		}
+	}
+	return YES;
 }
 
 - (NSArray<WFDeployment *> *)deployBuiltDeploymentsInBundle:(NSBundle *)bundle error:(NSError **)error
 {
-	NSMutableArray *deployed = [NSMutableArray array];
+	NSMutableArray *built = [NSMutableArray array];
 	NSArray *paths = [[bundle pathsForResourcesOfType:WFBuiltDeploymentExtension inDirectory:nil]
 		sortedArrayUsingSelector:@selector(compare:)];
 	for (NSString *path in paths) {
-		WFBuiltDeployment *built = [WFBuiltDeployment deploymentWithContentsOfURL:[NSURL fileURLWithPath:path] error:error];
-		WFDeployment *deployment = built != nil ? [self deployBuiltDeployment:built error:error] : nil;
-		if (deployment == nil) {
+		WFBuiltDeployment *each = [WFBuiltDeployment deploymentWithContentsOfURL:[NSURL fileURLWithPath:path] error:error];
+		if (each == nil) {
 			return nil;
 		}
-		[deployed addObject:deployment];
+		[built addObject:each];
 	}
-	return deployed;
+	return [self deployBuiltDeployments:built error:error];
 }
 
 @end
