@@ -31,13 +31,25 @@ extern NSString * const WFSoundnessTraceKey;
  * Inclusive and complex joins fire, as the engine's do, once no token can
  * still come down a flow they wait for. Event subprocesses and
  * compensation handlers stand apart and are explored as scopes of their
- * own. Each finding is an error naming its element, its message beginning
+ * own.
+ *
+ * The processes of a collaboration that message flows join are explored
+ * together, the messages between them with them: a send puts a message on
+ * each of its message flows; a receive task, a message catch or boundary
+ * event waits for one to come and takes it; a message start event starts
+ * its process when one comes, once; and an event-based gateway goes on to
+ * a message it waits for only once it has come. Their findings add a
+ * receiver waiting for ever for a message that is not sent, and a message
+ * sent but never received. Each finding is an error naming its element, its message beginning
  * with the element's id, with an example of how it comes about: in the
  * message, the elements that run; under WFSoundnessTraceKey, each state
  * on the way (WFTraceStep), for replaying it.
  */
 @interface WFSoundnessChecker : NSObject
 + (NSArray<NSError *> *)findingsOn:(WFProcessDefinition *)definition;
+/* The processes of one file: those message flows join explored together,
+ * the others each alone. */
++ (NSArray<NSError *> *)findingsOnProcesses:(NSArray<WFProcessDefinition *> *)definitions;
 /* The most states explored in a scope before it is given up on. */
 + (NSUInteger)stateLimit;
 @end

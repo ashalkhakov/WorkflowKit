@@ -329,6 +329,9 @@ or a cardinality, parallel or sequential) and a standard loop.
   own, is sound (BM-FA 2014, Definition 6, with safeness): it can always
   end, no end event is reached twice, no flow holds two tokens, and every
   element can run. Data left out, each decision may take any of its flows.
+  The processes of a collaboration that message flows join are explored
+  together, with the messages between them: a receiver waiting for a
+  message that is not sent, and a message never received, are findings.
 - **Does:** explores every state the scope's tokens can reach, breadth
   first, up to a limit, and names each finding's element with the steps
   that lead to it.

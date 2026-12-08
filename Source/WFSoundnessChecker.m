@@ -17,7 +17,11 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	/* A non-interrupting boundary event fired in its activity's run. */
 	WFPlaceFired,
 	/* An end event reached. */
-	WFPlaceEnded
+	WFPlaceEnded,
+	/* A message on a message flow, sent and not yet received. */
+	WFPlaceMessage,
+	/* A message start event that has started its process. */
+	WFPlaceStarted
 };
 
 @interface WFPlace : NSObject
@@ -25,6 +29,8 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 /* The node the token goes to, runs at, or the event fired or reached. */
 @property (nonatomic, copy) NSString *nodeId;
 @property (nonatomic, strong) WFSequenceFlow *flow;
+/* A message place's message flow. */
+@property (nonatomic, copy) NSString *messageFlowId;
 @end
 
 @implementation WFPlace
@@ -45,9 +51,11 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 @implementation WFReached
 @end
 
-/* One scope's states, explored breadth first from its beginnings. */
+/* One scope's states, explored breadth first from its beginnings; or, for
+ * a collaboration, its processes' together, with the messages between
+ * them. */
 @interface WFScopeSoundness : NSObject
-@property (nonatomic, strong) WFProcessDefinition *scope;
+@property (nonatomic, copy) NSArray<WFProcessDefinition *> *scopes;
 @property (nonatomic, copy) NSString *scopeId;
 @property (nonatomic, strong) NSMutableArray<NSError *> *findings;
 @property (nonatomic, strong) NSMutableArray<WFPlace *> *places;
@@ -56,6 +64,11 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *activePlaces;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *firedPlaces;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *endedPlaces;
+/* A message start event's started place. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *startedPlaces;
+/* The message places a node sends on, and those a receiver waits on. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *sends;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *receives;
 /* An activity's boundary events, but for compensation's. */
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<WFEvent *> *> *boundaries;
 /* For each flow an inclusive or complex gateway waits on, the places from
@@ -76,6 +89,8 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
  * end event reached twice. */
 @property (nonatomic, copy) NSString *overflow;
 @property (nonatomic) BOOL endedTwice;
+/* More messages on a message flow than are counted. */
+@property (nonatomic) BOOL messagesOverflow;
 @property (nonatomic, strong) NSMutableArray<NSString *> *ran;
 @end
 
@@ -131,13 +146,81 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 - (NSArray<WFFlowNode *> *)nodes
 {
 	NSMutableArray *nodes = [NSMutableArray array];
-	for (NSString *nodeId in [[self.scope.nodes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-		WFFlowNode *node = [self.scope.nodes objectForKey:nodeId];
+	for (WFProcessDefinition *scope in self.scopes) {
+		[nodes addObjectsFromArray:[self nodesOf:scope]];
+	}
+	return nodes;
+}
+
+- (NSArray<WFFlowNode *> *)nodesOf:(WFProcessDefinition *)scope
+{
+	NSMutableArray *nodes = [NSMutableArray array];
+	for (NSString *nodeId in [[scope.nodes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		WFFlowNode *node = [scope.nodes objectForKey:nodeId];
 		if (![self standsApart:node]) {
 			[nodes addObject:node];
 		}
 	}
 	return nodes;
+}
+
+- (WFFlowNode *)nodeWithId:(NSString *)nodeId
+{
+	for (WFProcessDefinition *scope in self.scopes) {
+		WFFlowNode *node = [scope.nodes objectForKey:nodeId];
+		if (node != nil) {
+			return node;
+		}
+	}
+	return nil;
+}
+
+- (WFProcessDefinition *)scopeOf:(NSString *)nodeId
+{
+	for (WFProcessDefinition *scope in self.scopes) {
+		if ([scope.nodes objectForKey:nodeId] != nil) {
+			return scope;
+		}
+	}
+	return nil;
+}
+
+- (NSArray<WFSequenceFlow *> *)incomingTo:(NSString *)nodeId
+{
+	return [[self scopeOf:nodeId] incomingFlowsTo:nodeId] ?: @[];
+}
+
+- (NSArray<WFSequenceFlow *> *)outgoingFrom:(NSString *)nodeId
+{
+	return [[self scopeOf:nodeId] outgoingFlowsFrom:nodeId] ?: @[];
+}
+
+/* A receiver: what waits for a message on its message flows. */
+- (BOOL)isReceiver:(WFFlowNode *)node
+{
+	if ([node isKindOfClass:[WFTask class]]) {
+		return [(WFTask *)node kind] == WFTaskKindReceive;
+	}
+	return [node isKindOfClass:[WFEvent class]] && [(WFEvent *)node trigger] == WFEventTriggerMessage
+		&& [(WFEvent *)node kind] != WFEventKindEnd && [(WFEvent *)node kind] != WFEventKindIntermediateThrow;
+}
+
+/* A start event a message on a message flow starts its process at. */
+- (BOOL)isMessageStart:(WFFlowNode *)node
+{
+	return [self node:node is:WFEventKindStart] && [self.receives objectForKey:node.elementId] != nil;
+}
+
+/* The message places a receiver waits on that hold a message. */
+- (NSArray<NSNumber *> *)messagesFor:(NSString *)nodeId in:(NSData *)counts
+{
+	NSMutableArray *present = [NSMutableArray array];
+	for (NSNumber *place in [self.receives objectForKey:nodeId]) {
+		if ([self count:[place unsignedIntegerValue] in:counts] > 0) {
+			[present addObject:place];
+		}
+	}
+	return present;
 }
 
 - (NSUInteger)addPlace:(WFPlaceKind)kind node:(NSString *)nodeId flow:(WFSequenceFlow *)flow
@@ -150,14 +233,39 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	return [self.places count] - 1;
 }
 
-/* The scope's beginnings: each start event, each instantiating task
- * without a flow in; in a scope with none, every node without a flow in at
- * once. */
+/* Where the scopes begin together: one of each scope's beginnings, of
+ * those that begin without a message. */
 - (NSArray<NSArray<WFFlowNode *> *> *)beginnings
 {
+	NSMutableArray *product = [NSMutableArray arrayWithObject:@[]];
+	for (WFProcessDefinition *scope in self.scopes) {
+		NSMutableArray *own = [NSMutableArray array];
+		for (NSArray *beginning in [self beginningsOf:scope]) {
+			if (!([beginning count] == 1 && [self isMessageStart:[beginning firstObject]])) {
+				[own addObject:beginning];
+			}
+		}
+		if ([own count] == 0) {
+			continue;
+		}
+		NSMutableArray *next = [NSMutableArray array];
+		for (NSArray *sofar in product) {
+			for (NSArray *beginning in own) {
+				[next addObject:[sofar arrayByAddingObjectsFromArray:beginning]];
+			}
+		}
+		product = next;
+	}
+	return [product isEqualToArray:@[@[]]] ? @[] : product;
+}
+
+/* A scope's beginnings: each start event, each instantiating task without
+ * a flow in; in a scope with none, every node without a flow in at once. */
+- (NSArray<NSArray<WFFlowNode *> *> *)beginningsOf:(WFProcessDefinition *)scope
+{
 	NSMutableArray *each = [NSMutableArray array], *together = [NSMutableArray array];
-	for (WFFlowNode *node in [self nodes]) {
-		if ([[self.scope incomingFlowsTo:node.elementId] count] > 0 || [self node:node is:WFEventKindBoundary]) {
+	for (WFFlowNode *node in [self nodesOf:scope]) {
+		if ([[self incomingTo:node.elementId] count] > 0 || [self node:node is:WFEventKindBoundary]) {
 			continue;
 		}
 		if ([self node:node is:WFEventKindStart]
@@ -181,18 +289,24 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	self.activePlaces = [NSMutableDictionary dictionary];
 	self.firedPlaces = [NSMutableDictionary dictionary];
 	self.endedPlaces = [NSMutableDictionary dictionary];
+	self.startedPlaces = [NSMutableDictionary dictionary];
+	self.sends = [NSMutableDictionary dictionary];
+	self.receives = [NSMutableDictionary dictionary];
 	self.boundaries = [NSMutableDictionary dictionary];
 	NSArray *nodes = [self nodes];
 	NSMutableSet *kept = [NSMutableSet set];
 	for (WFFlowNode *node in nodes) {
 		[kept addObject:node.elementId];
 	}
-	for (NSString *flowId in self.scope.flowOrder) {
-		WFSequenceFlow *flow = [self.scope.flows objectForKey:flowId];
-		if ([kept containsObject:flow.sourceId] && [kept containsObject:flow.targetId]) {
-			[self.flowPlaces setObject:@([self addPlace:WFPlaceFlow node:flow.targetId flow:flow]) forKey:flowId];
+	for (WFProcessDefinition *scope in self.scopes) {
+		for (NSString *flowId in scope.flowOrder) {
+			WFSequenceFlow *flow = [scope.flows objectForKey:flowId];
+			if ([kept containsObject:flow.sourceId] && [kept containsObject:flow.targetId]) {
+				[self.flowPlaces setObject:@([self addPlace:WFPlaceFlow node:flow.targetId flow:flow]) forKey:flowId];
+			}
 		}
 	}
+	[self buildMessagePlaces:kept];
 	for (NSArray *beginning in [self beginnings]) {
 		for (WFFlowNode *node in beginning) {
 			if ([self.readyPlaces objectForKey:node.elementId] == nil) {
@@ -226,11 +340,79 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	[self buildFeeding];
 }
 
+/* A place for each message flow between the scopes' nodes to a receiver,
+ * or to a pool with message start events: what sends on it and what waits
+ * for it. */
+- (void)buildMessagePlaces:(NSSet<NSString *> *)kept
+{
+	if ([self.scopes count] < 2) {
+		return;
+	}
+	for (WFProcessDefinition *scope in self.scopes) {
+		for (WFMessageFlow *message in scope.messageFlows) {
+			if (![kept containsObject:message.sourceId]) {
+				continue;
+			}
+			NSMutableArray *receivers = [NSMutableArray array];
+			if (message.targetId != nil) {
+				WFFlowNode *target = [self nodeWithId:message.targetId];
+				if ([kept containsObject:message.targetId] && [self isReceiver:target]) {
+					[receivers addObject:target];
+				}
+			} else {
+				for (WFProcessDefinition *other in self.scopes) {
+					if (![other.processId isEqualToString:message.targetProcessKey]) {
+						continue;
+					}
+					for (WFFlowNode *node in [self nodesOf:other]) {
+						if ([self node:node is:WFEventKindStart] && [(WFEvent *)node trigger] == WFEventTriggerMessage
+						    && (message.messageName == nil || [(WFEvent *)node messageName] == nil
+						        || [[(WFEvent *)node messageName] isEqualToString:message.messageName])) {
+							[receivers addObject:node];
+						}
+					}
+				}
+			}
+			if ([receivers count] == 0) {
+				continue;
+			}
+			NSUInteger index = [self addPlace:WFPlaceMessage node:[[receivers firstObject] elementId] flow:nil];
+			[[self.places objectAtIndex:index] setMessageFlowId:message.flowId];
+			NSMutableArray *sends = [self.sends objectForKey:message.sourceId];
+			if (sends == nil) {
+				sends = [NSMutableArray array];
+				[self.sends setObject:sends forKey:message.sourceId];
+			}
+			[sends addObject:@(index)];
+			for (WFFlowNode *receiver in receivers) {
+				NSMutableArray *waits = [self.receives objectForKey:receiver.elementId];
+				if (waits == nil) {
+					waits = [NSMutableArray array];
+					[self.receives setObject:waits forKey:receiver.elementId];
+				}
+				[waits addObject:@(index)];
+				if ([self node:receiver is:WFEventKindStart] && [self.startedPlaces objectForKey:receiver.elementId] == nil) {
+					[self.startedPlaces setObject:@([self addPlace:WFPlaceStarted node:receiver.elementId flow:nil])
+					                       forKey:receiver.elementId];
+				}
+			}
+		}
+	}
+}
+
+/* A node's run sends its messages. */
+- (void)send:(NSString *)nodeId in:(WFStep *)step
+{
+	for (NSNumber *place in [self.sends objectForKey:nodeId]) {
+		[self put:[place unsignedIntegerValue] in:step];
+	}
+}
+
 /* The flows a node's run puts tokens on, whichever it takes. */
 - (NSArray<WFSequenceFlow *> *)flowsOutOf:(NSString *)nodeId
 {
 	NSMutableArray *flows = [NSMutableArray array];
-	for (WFSequenceFlow *flow in [self.scope outgoingFlowsFrom:nodeId]) {
+	for (WFSequenceFlow *flow in [self outgoingFrom:nodeId]) {
 		if ([self.flowPlaces objectForKey:flow.elementId] != nil) {
 			[flows addObject:flow];
 		}
@@ -262,7 +444,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 			[nodeIds addObject:boundary.elementId];
 		}
 	} else if (place.kind == WFPlaceFlow || place.kind == WFPlaceReady) {
-		WFFlowNode *node = [self.scope.nodes objectForKey:place.nodeId];
+		WFFlowNode *node = [self nodeWithId:place.nodeId];
 		NSNumber *active = [self.activePlaces objectForKey:place.nodeId];
 		if (active != nil) {
 			return @[active];
@@ -274,6 +456,15 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 				[nodeIds addObject:catch.elementId];
 			}
 		}
+	} else if (place.kind == WFPlaceMessage) {
+		/* A message starts its process at its message start events. */
+		[nodeIds removeAllObjects];
+		for (NSString *receiver in [self.receives allKeys]) {
+			if ([self isMessageStart:[self nodeWithId:receiver]]
+			    && [[self.receives objectForKey:receiver] containsObject:@(index)]) {
+				[nodeIds addObject:receiver];
+			}
+		}
 	} else {
 		return after;
 	}
@@ -281,6 +472,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 		for (WFSequenceFlow *flow in [self flowsOutOf:nodeId]) {
 			[after addObject:[self.flowPlaces objectForKey:flow.elementId]];
 		}
+		[after addObjectsFromArray:[self.sends objectForKey:nodeId] ?: @[]];
 	}
 	return after;
 }
@@ -297,7 +489,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 			continue;
 		}
 		NSMutableIndexSet *ownIn = [NSMutableIndexSet indexSet];
-		for (WFSequenceFlow *flow in [self.scope incomingFlowsTo:node.elementId]) {
+		for (WFSequenceFlow *flow in [self incomingTo:node.elementId]) {
 			NSNumber *place = [self.flowPlaces objectForKey:flow.elementId];
 			if (place != nil) {
 				[ownIn addIndex:[place unsignedIntegerValue]];
@@ -347,6 +539,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	copy.elementId = step.elementId;
 	copy.overflow = step.overflow;
 	copy.endedTwice = step.endedTwice;
+	copy.messagesOverflow = step.messagesOverflow;
 	copy.ran = [step.ran mutableCopy];
 	return copy;
 }
@@ -362,8 +555,10 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 - (void)put:(NSUInteger)place in:(WFStep *)step
 {
 	uint8_t *bytes = [step.counts mutableBytes];
-	if (bytes[place] > 0 && step.overflow == nil) {
-		WFPlace *at = [self.places objectAtIndex:place];
+	WFPlace *at = [self.places objectAtIndex:place];
+	if (at.kind == WFPlaceMessage) {
+		step.messagesOverflow = step.messagesOverflow || bytes[place] >= 2;
+	} else if (bytes[place] > 0 && step.overflow == nil) {
 		step.overflow = at.kind == WFPlaceFlow ? at.flow.elementId : at.nodeId;
 	}
 	if (bytes[place] < 2) {
@@ -442,11 +637,20 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 		}
 		return steps;
 	}
+	[self send:node.elementId in:step];
 	NSMutableArray *steps = [NSMutableArray array];
+	BOOL waitsForEvents = [node isKindOfClass:[WFGateway class]] && [(WFGateway *)node kind] == WFGatewayKindEventBased;
 	for (NSArray *way in [self waysOutOf:node]) {
 		WFStep *next = [self copyStep:step];
 		for (WFSequenceFlow *flow in way) {
 			[self put:[[self.flowPlaces objectForKey:flow.elementId] unsignedIntegerValue] in:next];
+		}
+		/* An event-based gateway goes to a message it waits for only once
+		 * the message has come. */
+		WFSequenceFlow *flow = [way firstObject];
+		if (waitsForEvents && flow != nil && [self.receives objectForKey:flow.targetId] != nil
+		    && [[self messagesFor:flow.targetId in:next.counts] count] == 0) {
+			continue;
 		}
 		[steps addObject:next];
 	}
@@ -469,10 +673,14 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 			step.endedTwice = YES;
 		}
 		bytes[ended] = 1;
+		[self send:node.elementId in:step];
+		bytes = [step.counts mutableBytes];
 		WFEventTrigger trigger = [(WFEvent *)node trigger];
 		if (trigger == WFEventTriggerTerminate || trigger == WFEventTriggerError || trigger == WFEventTriggerCancel) {
 			for (NSUInteger index = 0; index < [self.places count]; index++) {
-				if ([[self.places objectAtIndex:index] kind] != WFPlaceEnded) {
+				WFPlaceKind kind = [[self.places objectAtIndex:index] kind];
+				if (kind != WFPlaceEnded && kind != WFPlaceMessage && kind != WFPlaceStarted
+				    && [self scopeOf:[[self.places objectAtIndex:index] nodeId]] == [self scopeOf:node.elementId]) {
 					bytes[index] = 0;
 				}
 			}
@@ -486,7 +694,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
  * flows, and none that can still come down another. */
 - (BOOL)joinMayFire:(WFGateway *)gateway in:(NSData *)counts
 {
-	NSArray *incoming = [self.scope incomingFlowsTo:gateway.elementId];
+	NSArray *incoming = [self incomingTo:gateway.elementId];
 	NSMutableIndexSet *waiting = [NSMutableIndexSet indexSet];
 	for (WFSequenceFlow *flow in incoming) {
 		NSNumber *place = [self.flowPlaces objectForKey:flow.elementId];
@@ -519,7 +727,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 			continue;
 		}
 		WFPlace *place = [self.places objectAtIndex:index];
-		WFFlowNode *node = [self.scope.nodes objectForKey:place.nodeId];
+		WFFlowNode *node = [self nodeWithId:place.nodeId];
 		if (place.kind == WFPlaceActive) {
 			/* It completes, or one of its boundary events fires. */
 			WFStep *done = [self stepFrom:counts element:node.elementId];
@@ -533,6 +741,11 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 			[steps addObjectsFromArray:[self leave:node from:done]];
 			for (WFEvent *boundary in [self.boundaries objectForKey:node.elementId]) {
 				NSNumber *fired = [self.firedPlaces objectForKey:boundary.elementId];
+				NSArray *messages = [self.receives objectForKey:boundary.elementId] != nil
+					? [self messagesFor:boundary.elementId in:counts] : nil;
+				if (messages != nil && [messages count] == 0) {
+					continue;
+				}
 				WFStep *step;
 				if (fired == nil) {
 					step = [self stepFrom:done.counts element:boundary.elementId];
@@ -542,11 +755,39 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 				} else {
 					continue;
 				}
+				if (messages != nil) {
+					[self take:[[messages firstObject] unsignedIntegerValue] in:step];
+				}
 				[steps addObjectsFromArray:[self arrive:boundary from:step]];
 			}
 			continue;
 		}
+		if (place.kind == WFPlaceMessage) {
+			/* A message starts a process, once, at a message start event. */
+			for (NSString *receiver in [[self.receives allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+				NSUInteger started = [[self.startedPlaces objectForKey:receiver] unsignedIntegerValue];
+				if (![self isMessageStart:[self nodeWithId:receiver]] || [self count:started in:counts] > 0
+				    || ![[self.receives objectForKey:receiver] containsObject:@(index)]) {
+					continue;
+				}
+				WFStep *step = [self stepFrom:counts element:receiver];
+				[self take:index in:step];
+				((uint8_t *)[step.counts mutableBytes])[started] = 1;
+				[steps addObjectsFromArray:[self leave:[self nodeWithId:receiver] from:step]];
+			}
+			continue;
+		}
 		if (place.kind != WFPlaceFlow && place.kind != WFPlaceReady) {
+			continue;
+		}
+		if ([self.receives objectForKey:node.elementId] != nil) {
+			/* A receiver takes a message, when one has come. */
+			for (NSNumber *message in [self messagesFor:node.elementId in:counts]) {
+				WFStep *step = [self stepFrom:counts element:node.elementId];
+				[self take:index in:step];
+				[self take:[message unsignedIntegerValue] in:step];
+				[steps addObjectsFromArray:[self arrive:node from:step]];
+			}
 			continue;
 		}
 		if ([node isKindOfClass:[WFGateway class]] && place.kind == WFPlaceFlow) {
@@ -560,7 +801,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 				[joined addObject:gateway.elementId];
 				WFStep *step = [self stepFrom:counts element:gateway.elementId];
 				BOOL ready = YES;
-				for (WFSequenceFlow *flow in [self.scope incomingFlowsTo:gateway.elementId]) {
+				for (WFSequenceFlow *flow in [self incomingTo:gateway.elementId]) {
 					NSNumber *in = [self.flowPlaces objectForKey:flow.elementId];
 					if (in == nil) {
 						continue;
@@ -589,7 +830,9 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 - (BOOL)isEnd:(NSData *)counts
 {
 	for (NSUInteger index = 0; index < [self.places count]; index++) {
-		if ([[self.places objectAtIndex:index] kind] != WFPlaceEnded && [self count:index in:counts] > 0) {
+		WFPlaceKind kind = [[self.places objectAtIndex:index] kind];
+		if (kind != WFPlaceEnded && kind != WFPlaceMessage && kind != WFPlaceStarted && kind != WFPlaceFired
+		    && [self count:index in:counts] > 0) {
 			return NO;
 		}
 	}
@@ -621,11 +864,12 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	NSMutableArray *tokens = [NSMutableArray array];
 	for (NSUInteger index = 0; index < [self.places count]; index++) {
 		WFPlace *place = [self.places objectAtIndex:index];
-		if (place.kind == WFPlaceFired || place.kind == WFPlaceEnded) {
+		if (place.kind == WFPlaceFired || place.kind == WFPlaceEnded || place.kind == WFPlaceStarted) {
 			continue;
 		}
 		for (uint8_t n = 0; n < [self count:index in:counts]; n++) {
-			[tokens addObject:place.kind == WFPlaceFlow ? place.flow.elementId : place.nodeId];
+			[tokens addObject:place.kind == WFPlaceFlow ? place.flow.elementId
+			                  : place.kind == WFPlaceMessage ? place.messageFlowId : place.nodeId];
 		}
 	}
 	return tokens;
@@ -692,6 +936,10 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 					[self traceTo:(NSInteger)at]];
 				continue;
 			}
+			if (step.messagesOverflow) {
+				state.cut = YES;
+				continue;
+			}
 			if (step.endedTwice) {
 				state.cut = YES;
 				[self say:step.elementId trace:[self statesTo:(NSInteger)at then:step] format:@"is reached twice in one instance (after %@); the branches that "
@@ -710,7 +958,8 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	NSMutableArray *waiting = [NSMutableArray array];
 	for (NSUInteger index = 0; index < [self.places count]; index++) {
 		WFPlace *place = [self.places objectAtIndex:index];
-		if (place.kind != WFPlaceEnded && place.kind != WFPlaceFired && [self count:index in:counts] > 0
+		if (place.kind != WFPlaceEnded && place.kind != WFPlaceFired && place.kind != WFPlaceMessage
+		    && place.kind != WFPlaceStarted && [self count:index in:counts] > 0
 		    && ![waiting containsObject:place.nodeId]) {
 			[waiting addObject:place.nodeId];
 		}
@@ -753,6 +1002,20 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 			}
 		}];
 	}
+	/* Ended with a message no one took. */
+	for (NSUInteger index = 0; index < count; index++) {
+		WFReached *state = [self.reached objectAtIndex:index];
+		if (state.cut || ![self isEnd:state.counts]) {
+			continue;
+		}
+		for (NSUInteger place = 0; place < [self.places count]; place++) {
+			WFPlace *message = [self.places objectAtIndex:place];
+			if (message.kind == WFPlaceMessage && [self count:place in:state.counts] > 0) {
+				[self say:message.messageFlowId trace:[self statesTo:(NSInteger)index then:nil] format:@"its message "
+					@"is sent but never received: everything has ended (after %@)", [self traceTo:(NSInteger)index]];
+			}
+		}
+	}
 	BOOL stuck = NO;
 	for (NSUInteger index = 0; index < count; index++) {
 		WFReached *state = [self.reached objectAtIndex:index];
@@ -761,10 +1024,13 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 		}
 		stuck = YES;
 		for (NSString *nodeId in [self waitingIn:state.counts]) {
-			WFFlowNode *node = [self.scope.nodes objectForKey:nodeId];
+			WFFlowNode *node = [self nodeWithId:nodeId];
 			if ([node isKindOfClass:[WFGateway class]] && [(WFGateway *)node kind] == WFGatewayKindParallel) {
 				[self say:nodeId trace:[self statesTo:(NSInteger)index then:nil] format:@"waits for ever for a flow no token comes down (after %@); a parallel join "
 					@"closes a parallel split, an exclusive merge an exclusive one", [self traceTo:(NSInteger)index]];
+			} else if ([self.receives objectForKey:nodeId] != nil) {
+				[self say:nodeId trace:[self statesTo:(NSInteger)index then:nil] format:@"waits for ever for a message "
+					@"that is not sent (after %@)", [self traceTo:(NSInteger)index]];
 			} else {
 				[self say:nodeId trace:[self statesTo:(NSInteger)index then:nil] format:@"a token stops here and the instance cannot end (after %@)",
 					[self traceTo:(NSInteger)index]];
@@ -804,7 +1070,7 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 				[onAPath addObject:boundary.elementId];
 			}
 		}
-		WFFlowNode *node = [self.scope.nodes objectForKey:place.nodeId];
+		WFFlowNode *node = [self nodeWithId:place.nodeId];
 		if ([self node:node is:WFEventKindIntermediateThrow] && [(WFEvent *)node trigger] == WFEventTriggerLink) {
 			for (WFEvent *catch in [self catchesOf:(WFEvent *)node]) {
 				[onAPath addObject:catch.elementId];
@@ -828,30 +1094,73 @@ typedef NS_ENUM(NSInteger, WFPlaceKind) {
 	return 20000;
 }
 
-+ (void)check:(WFProcessDefinition *)scope scopeId:(NSString *)scopeId into:(NSMutableArray *)findings
++ (void)explore:(NSArray<WFProcessDefinition *> *)scopes scopeId:(NSString *)scopeId into:(NSMutableArray *)findings
 {
-	if (!scope.adHoc) {
-		WFScopeSoundness *soundness = [[WFScopeSoundness alloc] init];
-		soundness.scope = scope;
-		soundness.scopeId = scopeId;
-		soundness.findings = findings;
-		soundness.said = [NSMutableSet set];
-		[soundness buildPlaces];
-		[soundness explore];
-		[soundness judge];
+	WFScopeSoundness *soundness = [[WFScopeSoundness alloc] init];
+	soundness.scopes = scopes;
+	soundness.scopeId = scopeId;
+	soundness.findings = findings;
+	soundness.said = [NSMutableSet set];
+	[soundness buildPlaces];
+	[soundness explore];
+	[soundness judge];
+}
+
+/* A scope's own, then each subprocess's, as scopes of their own. */
++ (void)check:(WFProcessDefinition *)scope scopeId:(NSString *)scopeId alone:(BOOL)alone into:(NSMutableArray *)findings
+{
+	if (alone && !scope.adHoc) {
+		[self explore:@[scope] scopeId:scopeId into:findings];
 	}
 	for (NSString *nodeId in [[scope.nodes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
 		WFFlowNode *node = [scope.nodes objectForKey:nodeId];
 		if ([node isKindOfClass:[WFSubProcess class]]) {
-			[self check:[(WFSubProcess *)node innerDefinition] scopeId:nodeId into:findings];
+			[self check:[(WFSubProcess *)node innerDefinition] scopeId:nodeId alone:YES into:findings];
 		}
 	}
 }
 
 + (NSArray<NSError *> *)findingsOn:(WFProcessDefinition *)definition
 {
+	return [self findingsOnProcesses:@[definition]];
+}
+
++ (NSArray<NSError *> *)findingsOnProcesses:(NSArray<WFProcessDefinition *> *)definitions
+{
+	/* The processes that message flows join, each group explored together. */
+	NSMutableDictionary *group = [NSMutableDictionary dictionary];
+	for (WFProcessDefinition *definition in definitions) {
+		[group setObject:[NSMutableSet setWithObject:definition.processId] forKey:definition.processId];
+	}
+	for (WFProcessDefinition *definition in definitions) {
+		for (WFMessageFlow *message in definition.messageFlows) {
+			NSMutableSet *from = [group objectForKey:definition.processId];
+			NSMutableSet *to = message.targetProcessKey != nil ? [group objectForKey:message.targetProcessKey] : nil;
+			if (to == nil || to == from) {
+				continue;
+			}
+			[from unionSet:to];
+			for (NSString *processId in to) {
+				[group setObject:from forKey:processId];
+			}
+		}
+	}
 	NSMutableArray *findings = [NSMutableArray array];
-	[self check:definition scopeId:definition.processId into:findings];
+	NSMutableSet *explored = [NSMutableSet set];
+	for (WFProcessDefinition *definition in definitions) {
+		NSSet *members = [group objectForKey:definition.processId];
+		if ([members count] > 1 && ![explored containsObject:definition.processId]) {
+			NSMutableArray *scopes = [NSMutableArray array];
+			for (WFProcessDefinition *member in definitions) {
+				if ([members containsObject:member.processId] && !member.adHoc) {
+					[scopes addObject:member];
+				}
+			}
+			[explored unionSet:members];
+			[self explore:scopes scopeId:definition.processId into:findings];
+		}
+		[self check:definition scopeId:definition.processId alone:[members count] == 1 into:findings];
+	}
 	return findings;
 }
 

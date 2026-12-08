@@ -272,12 +272,13 @@ WFByPlace(id a, id b, void *context)
 			/* Advice on what would be taken as it is. */
 			if (advice && [located count] == 0) {
 				NSMutableArray *notes = [NSMutableArray array];
+				NSMutableArray *said = [NSMutableArray array];
 				for (WFProcessDefinition *definition in definitions) {
-					NSMutableArray *said = [[WFStructureAdvisor adviceOn:definition] mutableCopy];
-					[said addObjectsFromArray:[WFSoundnessChecker findingsOn:definition]];
-					for (NSError *note in said) {
-						[self add:note resource:name text:text to:notes].isAdvice = YES;
-					}
+					[said addObjectsFromArray:[WFStructureAdvisor adviceOn:definition]];
+				}
+				[said addObjectsFromArray:[WFSoundnessChecker findingsOnProcesses:definitions]];
+				for (NSError *note in said) {
+					[self add:note resource:name text:text to:notes].isAdvice = YES;
 				}
 				[notes sortUsingFunction:WFByPlace context:NULL];
 				[advised addObjectsFromArray:notes];

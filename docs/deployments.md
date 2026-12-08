@@ -58,6 +58,8 @@ build: one start and one end event, splits and merges in blocks, every
 element on a path from start to end (`WFStructureAdvisor.h`); and where it
 is not sound: a token stuck at a join, a loop with no way out, two tokens
 on one flow, an end event reached twice, an element that can never run,
+and, between a collaboration's pools, a receiver waiting for a message
+that is not sent or a message never received,
 each with the steps that lead there (`WFSoundnessChecker.h`). The
 designer shows the same advice as warnings in UDCode's issues.
 

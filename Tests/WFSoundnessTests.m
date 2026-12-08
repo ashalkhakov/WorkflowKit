@@ -38,6 +38,7 @@ static NSArray<NSString *> *
 WFSoundnessPhrases(void)
 {
 	return @[@"can never run", @"two tokens can be on it", @"waits for ever", @"a token stops here",
+		@"never received",
 		@"for ever without ending", @"is reached twice", @"states to explore"];
 }
 
@@ -268,6 +269,109 @@ WFSoundnessPhrases(void)
 		stringByAppendingString:WFFlows(@"s>inner inner>e")]);
 	[self assertFindingsOn:xml contain:@"ijoin" saying:@"waits for ever"];
 	XCTAssertEqual([[self findingsOn:xml] count], 2u, @"%@", [self findingsOn:xml]);
+}
+
+/* Two pools, a buyer and a supplier, joined by the message flows given:
+ * each written "source>target". */
+static NSString *
+WFCollaboration(NSString *buyer, NSString *supplier, NSString *messages)
+{
+	NSMutableString *flows = [NSMutableString string];
+	NSUInteger n = 0;
+	for (NSString *message in [messages componentsSeparatedByString:@" "]) {
+		NSArray *ends = [message componentsSeparatedByString:@">"];
+		[flows appendFormat:@"    <messageFlow id=\"message%lu\" sourceRef=\"%@\" targetRef=\"%@\"/>\n",
+			(unsigned long)++n, [ends objectAtIndex:0], [ends objectAtIndex:1]];
+	}
+	return [NSString stringWithFormat:
+		@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		@"<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">\n"
+		@"  <message id=\"Order\" name=\"Order\"/><message id=\"Answer\" name=\"Answer\"/>\n"
+		@"  <message id=\"Refusal\" name=\"Refusal\"/>\n"
+		@"  <collaboration id=\"c\">\n"
+		@"    <participant id=\"buyerPool\" processRef=\"buyer\"/>\n"
+		@"    <participant id=\"supplierPool\" processRef=\"supplier\"/>\n%@  </collaboration>\n"
+		@"  <process id=\"buyer\" isExecutable=\"true\">\n%@  </process>\n"
+		@"  <process id=\"supplier\" isExecutable=\"true\">\n%@  </process>\n"
+		@"</definitions>\n", flows, buyer, supplier];
+}
+
+/* The pools of a collaboration explored together: an order sent, a
+ * message start, an answer awaited and sent. */
+- (void)testAConversationIsSound
+{
+	NSString *xml = WFCollaboration(
+		[@"    <startEvent id=\"s\"/><sendTask id=\"order\" messageRef=\"Order\"/>"
+			@"<receiveTask id=\"wait\" messageRef=\"Answer\"/><endEvent id=\"e\"/>\n"
+			stringByAppendingString:WFFlows(@"s>order order>wait wait>e")],
+		[@"    <startEvent id=\"got\"><messageEventDefinition messageRef=\"Order\"/></startEvent>"
+			@"<userTask id=\"check\"/><endEvent id=\"answered\"><messageEventDefinition messageRef=\"Answer\"/></endEvent>\n"
+			stringByAppendingString:[WFFlows(@"got>check check>answered")
+				stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]],
+		@"order>got answered>wait");
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+/* An answer sent on one branch only: the buyer may wait for ever. */
+- (void)testAReceiverWaitsForAMessageThatIsNotSent
+{
+	NSString *xml = WFCollaboration(
+		[@"    <startEvent id=\"s\"/><sendTask id=\"order\" messageRef=\"Order\"/>"
+			@"<receiveTask id=\"wait\" messageRef=\"Answer\"/><endEvent id=\"e\"/>\n"
+			stringByAppendingString:WFFlows(@"s>order order>wait wait>e")],
+		[@"    <startEvent id=\"got\"><messageEventDefinition messageRef=\"Order\"/></startEvent>"
+			@"<exclusiveGateway id=\"x\"/><sendTask id=\"answer\" messageRef=\"Answer\"/>"
+			@"<exclusiveGateway id=\"m\"/><endEvent id=\"done\"/>\n"
+			stringByAppendingString:[WFFlows(@"got>x x>answer x>m answer>m m>done")
+				stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]],
+		@"order>got answer>wait");
+	[self assertFindingsOn:xml contain:@"wait" saying:@"waits for ever for a message that is not sent (after s, order, got, x"];
+}
+
+/* Each waiting for the other first: neither moves. */
+- (void)testPoolsWaitingForEachOtherAreStuck
+{
+	NSString *xml = WFCollaboration(
+		[@"    <startEvent id=\"s\"/><receiveTask id=\"wait\" messageRef=\"Answer\"/>"
+			@"<sendTask id=\"order\" messageRef=\"Order\"/><endEvent id=\"e\"/>\n"
+			stringByAppendingString:WFFlows(@"s>wait wait>order order>e")],
+		[@"    <startEvent id=\"t\"/><receiveTask id=\"get\" messageRef=\"Order\"/>"
+			@"<sendTask id=\"answer\" messageRef=\"Answer\"/><endEvent id=\"done\"/>\n"
+			stringByAppendingString:[WFFlows(@"t>get get>answer answer>done")
+				stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]],
+		@"order>get answer>wait");
+	[self assertFindingsOn:xml contain:@"wait" saying:@"waits for ever for a message"];
+	[self assertFindingsOn:xml contain:@"get" saying:@"waits for ever for a message"];
+}
+
+/* An event-based gateway waits for whichever message comes; a timer that
+ * wins leaves the answer unreceived. */
+- (void)testAnEventBasedGatewayWaitsForTheMessageThatComes
+{
+	NSString *supplier = [@"    <startEvent id=\"got\"><messageEventDefinition messageRef=\"Order\"/></startEvent>"
+		@"<exclusiveGateway id=\"x\"/><sendTask id=\"accept\" messageRef=\"Answer\"/>"
+		@"<sendTask id=\"refuse\" messageRef=\"Refusal\"/><exclusiveGateway id=\"m\"/><endEvent id=\"done\"/>\n"
+		stringByAppendingString:[WFFlows(@"got>x x>accept x>refuse accept>m refuse>m m>done")
+			stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]];
+	NSString *buyer = [@"    <startEvent id=\"s\"/><sendTask id=\"order\" messageRef=\"Order\"/>"
+		@"<eventBasedGateway id=\"which\"/>"
+		@"<intermediateCatchEvent id=\"accepted\"><messageEventDefinition messageRef=\"Answer\"/></intermediateCatchEvent>"
+		@"<intermediateCatchEvent id=\"refused\"><messageEventDefinition messageRef=\"Refusal\"/></intermediateCatchEvent>"
+		@"<exclusiveGateway id=\"bm\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>order order>which which>accepted which>refused accepted>bm refused>bm bm>e")];
+	XCTAssertEqualObjects([self findingsOn:WFCollaboration(buyer, supplier,
+		@"order>got accept>accepted refuse>refused")], @[]);
+
+	/* A buyer that stops waiting after a day: the answer may come to no one. */
+	NSString *impatient = [buyer stringByReplacingOccurrencesOfString:
+		@"<messageEventDefinition messageRef=\"Refusal\"/></intermediateCatchEvent>"
+		withString:@"<timerEventDefinition><timeDuration>P1D</timeDuration></timerEventDefinition></intermediateCatchEvent>"];
+	NSString *accepting = [@"    <startEvent id=\"got\"><messageEventDefinition messageRef=\"Order\"/></startEvent>"
+		@"<sendTask id=\"accept\" messageRef=\"Answer\"/><endEvent id=\"done\"/>\n"
+		stringByAppendingString:[WFFlows(@"got>accept accept>done")
+			stringByReplacingOccurrencesOfString:@"flow" withString:@"sflow"]];
+	[self assertFindingsOn:WFCollaboration(impatient, accepting, @"order>got accept>accepted")
+	               contain:@"message2" saying:@"is sent but never received"];
 }
 
 /* Every example deployment is sound. */
