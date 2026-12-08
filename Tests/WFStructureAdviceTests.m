@@ -133,6 +133,12 @@ WFFlows(NSString *flows)
 		@"    <exclusiveGateway id=\"more\"/><endEvent id=\"e\"/>\n"
 		stringByAppendingString:WFFlows(@"s>again again>a a>more more>again more>e")]);
 	XCTAssertEqualObjects([self messagesOf:loop], @[]);
+	/* Back through a task, and from an event-based gateway, as customer
+	 * onboarding's weekly reminder comes back. */
+	NSString *through = WFProcess([@"    <startEvent id=\"s\"/><exclusiveGateway id=\"again\"/><userTask id=\"a\"/>\n"
+		@"    <exclusiveGateway id=\"more\"/><userTask id=\"remind\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>again again>a a>more more>remind remind>again more>e")]);
+	XCTAssertEqualObjects([self messagesOf:through], @[]);
 	NSString *wrong = [loop stringByReplacingOccurrencesOfString:@"<exclusiveGateway id=\"again\"/>"
 	                                                  withString:@"<parallelGateway id=\"again\"/>"];
 	[self assertAdviceOn:wrong contains:@"again" saying:@"merges flows that no parallel gateway split"];
@@ -156,11 +162,15 @@ WFFlows(NSString *flows)
 		@"    <userTask id=\"chase\"/><endEvent id=\"e\"/><endEvent id=\"gaveUp\"/>\n"
 		stringByAppendingString:WFFlows(@"s>a a>e late>chase chase>gaveUp")]);
 	[self assertAdviceOn:apart contains:@"a" saying:@"does not merge back"];
-	NSString *alongside = [apart stringByReplacingOccurrencesOfString:@"attachedToRef=\"a\""
-	                                                       withString:@"attachedToRef=\"a\" cancelActivity=\"false\""];
-	for (NSString *message in [self messagesOf:alongside]) {
-		XCTAssertFalse([message hasPrefix:@"a: "], @"%@", message);
-	}
+	/* A non-interrupting one is a thread beside the flow: inside a block, it
+	 * leaves the block as it is, and its end is not one of the flow's. */
+	NSString *alongside = WFProcess([@"    <startEvent id=\"s\"/><parallelGateway id=\"fork\"/><userTask id=\"a\"/>\n"
+		@"    <boundaryEvent id=\"late\" attachedToRef=\"a\" cancelActivity=\"false\"><timerEventDefinition>"
+		@"<timeDuration>PT1H</timeDuration></timerEventDefinition></boundaryEvent>\n"
+		@"    <userTask id=\"b\"/><userTask id=\"chase\"/><parallelGateway id=\"join\"/><endEvent id=\"e\"/>\n"
+		@"    <endEvent id=\"chased\"/>\n"
+		stringByAppendingString:WFFlows(@"s>fork fork>a fork>b a>join b>join join>e late>chase chase>chased")]);
+	XCTAssertEqualObjects([self messagesOf:alongside], @[]);
 }
 
 /* Definition 4 (6): every element on a path from the start to the end. */

@@ -19,6 +19,11 @@ static NSString *const WFExit = @"\x01exit";
 @property (nonatomic, strong) NSMutableArray<NSString *> *nodeIds;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *successors;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *predecessors;
+/* An activity's edges to its non-interrupting boundary events: a thread of
+ * its own beside the flow, on its paths but outside its blocks. */
+@property (nonatomic, strong) NSMutableSet<NSString *> *sideEdges;
+/* Whether the walks leave the side edges out. */
+@property (nonatomic) BOOL withoutSides;
 @end
 
 @implementation WFScopeAdvice
@@ -74,6 +79,37 @@ static NSString *const WFExit = @"\x01exit";
 	return [[self.scope outgoingFlowsFrom:node.elementId] count];
 }
 
+/* What follows the node, and what goes before it, as the walk sees them. */
+- (NSArray<NSString *> *)after:(NSString *)nodeId
+{
+	NSArray *all = [self.successors objectForKey:nodeId];
+	if (!self.withoutSides) {
+		return all;
+	}
+	NSMutableArray *kept = [NSMutableArray array];
+	for (NSString *next in all) {
+		if (![self.sideEdges containsObject:[NSString stringWithFormat:@"%@>%@", nodeId, next]]) {
+			[kept addObject:next];
+		}
+	}
+	return kept;
+}
+
+- (NSArray<NSString *> *)before:(NSString *)nodeId
+{
+	NSArray *all = [self.predecessors objectForKey:nodeId];
+	if (!self.withoutSides) {
+		return all;
+	}
+	NSMutableArray *kept = [NSMutableArray array];
+	for (NSString *previous in all) {
+		if (![self.sideEdges containsObject:[NSString stringWithFormat:@"%@>%@", previous, nodeId]]) {
+			[kept addObject:previous];
+		}
+	}
+	return kept;
+}
+
 - (void)edgeFrom:(NSString *)from to:(NSString *)to
 {
 	if ([[self.successors objectForKey:from] containsObject:to]) {
@@ -100,6 +136,7 @@ static NSString *const WFExit = @"\x01exit";
 	self.nodeIds = [NSMutableArray arrayWithObjects:WFEntry, WFExit, nil];
 	self.successors = [NSMutableDictionary dictionary];
 	self.predecessors = [NSMutableDictionary dictionary];
+	self.sideEdges = [NSMutableSet set];
 	NSArray<WFFlowNode *> *nodes = [self nodes];
 	for (WFFlowNode *node in nodes) {
 		[self.nodeIds addObject:node.elementId];
@@ -122,6 +159,9 @@ static NSString *const WFExit = @"\x01exit";
 			NSString *host = [(WFEvent *)node attachedToId];
 			if ([self.successors objectForKey:host] != nil) {
 				[self edgeFrom:host to:node.elementId];
+				if (![(WFEvent *)node isInterrupting]) {
+					[self.sideEdges addObject:[NSString stringWithFormat:@"%@>%@", host, node.elementId]];
+				}
 			}
 		}
 		if ([self isLink:node] && [self node:node is:WFEventKindIntermediateThrow]) {
@@ -154,7 +194,7 @@ static NSString *const WFExit = @"\x01exit";
 	while ([queue count] > 0) {
 		NSString *at = [queue lastObject];
 		[queue removeLastObject];
-		for (NSString *next in [(forwards ? self.successors : self.predecessors) objectForKey:at]) {
+		for (NSString *next in forwards ? [self after:at] : [self before:at]) {
 			if (![reached containsObject:next]) {
 				[reached addObject:next];
 				[queue addObject:next];
@@ -182,7 +222,7 @@ static NSString *const WFExit = @"\x01exit";
 				continue;
 			}
 			NSMutableSet *meet = nil;
-			for (NSString *before in [(forwards ? self.predecessors : self.successors) objectForKey:nodeId]) {
+			for (NSString *before in forwards ? [self before:nodeId] : [self after:nodeId]) {
 				if (![among containsObject:before]) {
 					continue;
 				}
@@ -258,12 +298,19 @@ WFBlockKind(WFGatewayKind kind)
 - (void)adviseOnCounts
 {
 	NSMutableArray *starts = [NSMutableArray array], *ends = [NSMutableArray array];
+	/* An end event only a non-interrupting boundary event's thread reaches
+	 * ends that thread, not the flow: it is not counted. */
+	self.withoutSides = YES;
+	NSSet *onTheFlow = [self reachedFrom:WFEntry forwards:YES];
+	self.withoutSides = NO;
+	NSSet *reached = [self reachedFrom:WFEntry forwards:YES];
 	for (WFFlowNode *node in [self nodes]) {
 		NSUInteger in = [self inCount:node], out = [self outCount:node];
 		WFEventKind kind = [self kindOf:node fallback:(WFEventKind)-1];
 		if (kind == WFEventKindStart) {
 			[starts addObject:node.elementId];
-		} else if (kind == WFEventKindEnd) {
+		} else if (kind == WFEventKindEnd
+		           && ([onTheFlow containsObject:node.elementId] || ![reached containsObject:node.elementId])) {
 			[ends addObject:node.elementId];
 		}
 		if ([node isKindOfClass:[WFGateway class]]) {
@@ -310,8 +357,47 @@ WFBlockKind(WFGatewayKind kind)
 	}
 }
 
+/* The exclusive merges dominating the node that one of its branches comes
+ * back to before the branches meet (at the node's nearest postdominator),
+ * without passing through it again. */
+- (NSArray<NSString *> *)loopMergesOf:(NSString *)nodeId dominators:(NSDictionary *)dominators
+                              meeting:(NSString *)meeting
+{
+	NSMutableArray *merges = [NSMutableArray array];
+	NSSet *before = [dominators objectForKey:nodeId];
+	for (NSString *after in [self after:nodeId]) {
+		if ([after isEqualToString:meeting ?: @""]) {
+			continue;
+		}
+		NSMutableSet *seen = [NSMutableSet setWithObjects:nodeId, after, nil];
+		if (meeting != nil) {
+			[seen addObject:meeting];
+		}
+		NSMutableArray *queue = [NSMutableArray arrayWithObject:after];
+		while ([queue count] > 0) {
+			NSString *at = [queue lastObject];
+			[queue removeLastObject];
+			WFGateway *merge = [self gateway:at];
+			if (merge != nil && WFBlockKind(merge.kind) == WFGatewayKindExclusive && [before containsObject:at]) {
+				if (![merges containsObject:at]) {
+					[merges addObject:at];
+				}
+				continue;
+			}
+			for (NSString *next in [self after:at]) {
+				if (![seen containsObject:next]) {
+					[seen addObject:next];
+					[queue addObject:next];
+				}
+			}
+		}
+	}
+	return merges;
+}
+
 - (void)adviseOnBlocks
 {
+	self.withoutSides = YES;
 	NSSet *reached = [self reachedFrom:WFEntry forwards:YES];
 	NSSet *reaching = [self reachedFrom:WFExit forwards:NO];
 	NSMutableSet *both = [reached mutableCopy];
@@ -324,7 +410,7 @@ WFBlockKind(WFGatewayKind kind)
 			continue;
 		}
 		WFGateway *gateway = [self gateway:nodeId];
-		NSArray *next = [self.successors objectForKey:nodeId];
+		NSArray *next = [self after:nodeId];
 		/* A split: a gateway leaving by several flows, or an activity with
 		 * interrupting boundary events, which decides as an exclusive one
 		 * does. */
@@ -339,20 +425,18 @@ WFBlockKind(WFGatewayKind kind)
 			continue;
 		}
 		WFGatewayKind kind = gateway != nil ? WFBlockKind(gateway.kind) : WFGatewayKindExclusive;
-		/* A decision looping back to an exclusive merge before it. */
+		/* A decision looping back, along one of its branches, to an
+		 * exclusive merge before it that leads to it. */
 		BOOL loops = NO;
-		for (NSString *after in next) {
-			WFGateway *merge = [self gateway:after];
-			if (kind == WFGatewayKindExclusive && merge != nil && WFBlockKind(merge.kind) == WFGatewayKindExclusive
-			    && [[dominators objectForKey:nodeId] containsObject:after]) {
-				loops = YES;
-				[closed addObject:after];
-			}
+		NSString *meeting = [self immediateOf:nodeId in:postdominators];
+		for (NSString *back in kind == WFGatewayKindExclusive
+		                       ? [self loopMergesOf:nodeId dominators:dominators meeting:meeting] : @[]) {
+			loops = YES;
+			[closed addObject:back];
 		}
 		if (loops) {
 			continue;
 		}
-		NSString *meeting = [self immediateOf:nodeId in:postdominators];
 		WFGateway *merge = [self gateway:meeting];
 		BOOL entered = [[dominators objectForKey:meeting] containsObject:nodeId];
 		if (merge != nil && entered && [self inCount:merge] > 1 && WFBlockKind(merge.kind) == kind) {
@@ -379,7 +463,7 @@ WFBlockKind(WFGatewayKind kind)
 		/* Merging what no split of its scope opened: an exclusive merge an
 		 * exclusive split before it loops back to is a loop. */
 		BOOL opened = NO;
-		for (NSString *before in [self.predecessors objectForKey:nodeId]) {
+		for (NSString *before in [self before:nodeId]) {
 			opened = opened || ([[dominators objectForKey:before] containsObject:nodeId]
 			                    && WFBlockKind(gateway.kind) == WFGatewayKindExclusive);
 		}
@@ -391,6 +475,7 @@ WFBlockKind(WFGatewayKind kind)
 
 - (void)adviseOnPaths
 {
+	self.withoutSides = NO;
 	NSSet *reached = [self reachedFrom:WFEntry forwards:YES];
 	NSSet *reaching = [self reachedFrom:WFExit forwards:NO];
 	for (WFFlowNode *node in [self nodes]) {

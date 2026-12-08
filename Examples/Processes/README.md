@@ -145,7 +145,9 @@ needs.
 ![Customer onboarding](../../docs/examples/customer-onboarding.png)
 
 - An event-based gateway between a message (`documents-received`) and a
-  timer (`P7D`), in a loop: the customer is reminded every week.
+  timer (`P7D`), in a loop: the customer is reminded every week. The
+  reminder comes back through an exclusive merge before the gateway, so
+  the gateway only splits and the loop is plain to see.
 - An inclusive split and join: only the checks whose conditions hold run
   (`expectedVolume > 100000`, `not(country in ["DE", "FR", "NL"])`).
 - A non-interrupting timer boundary (`P2D`) that chases someone while the
