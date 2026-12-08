@@ -1,4 +1,5 @@
 #import "WFBuiltDeployment.h"
+#import <CoreData/CoreData.h>
 #import "WFDeployment+Internal.h"
 #import "WFBpmn.h"
 #import "WFDecision.h"
@@ -306,7 +307,10 @@ WFHasNode(WFProcessDefinition *scope, NSString *nodeId)
 	WFStore *store = [self wf_store];
 	NSMutableArray *deployed = nil;
 	NSError *failure = nil;
-	/* All in one save; run again when another launch saved first. */
+	/* All in one save; run again when another launch saved first, or when
+	 * the database gave the batch up to let another finish -- a deadlock
+	 * between two launches' saves, reported only as a failed statement. A
+	 * failure that lasts is the answer after the last attempt. */
 	for (NSUInteger attempt = 0; attempt < 10 && deployed == nil; attempt++) {
 		NSMutableArray *stored = [NSMutableArray array];
 		BOOL ok = [store inDeploymentBatch:^BOOL(NSError **batchError) {
@@ -328,7 +332,9 @@ WFHasNode(WFProcessDefinition *scope, NSString *nodeId)
 		} error:&failure];
 		if (ok) {
 			deployed = stored;
-		} else if (![[failure domain] isEqualToString:WFErrorDomain] || [failure code] != WFErrorConflict) {
+		} else if (!([[failure domain] isEqualToString:WFErrorDomain] && [failure code] == WFErrorConflict)
+		           && !([[failure domain] isEqualToString:NSCocoaErrorDomain]
+		                && [failure code] == NSPersistentStoreOperationError)) {
 			break;
 		}
 	}
