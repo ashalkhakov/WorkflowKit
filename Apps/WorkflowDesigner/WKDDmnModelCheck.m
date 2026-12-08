@@ -16,6 +16,7 @@ WKDColumnDifference(WKDDmnColumn *column, WKDDmnColumn *read)
 	if (!WKDSame(column.expression, read.expression)) return @"expression";
 	if (!WKDSame(column.inputVariable, read.inputVariable)) return @"input variable";
 	if (!WKDSame(column.name, read.name)) return @"name";
+	if (!WKDSame(column.outputValues, read.outputValues)) return @"output values";
 	return nil;
 }
 

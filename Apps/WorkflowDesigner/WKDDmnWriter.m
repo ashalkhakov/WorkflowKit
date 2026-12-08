@@ -406,6 +406,18 @@ WKDOwner(WKDDmnElement *element)
 	if (column.output) {
 		WKDWrite(journal, clause, @"name", WKDNonEmpty(column.name));
 		WKDWrite(journal, clause, @"typeRef", WKDNonEmpty(column.typeRef));
+		NSXMLElement *values = WKDChild(clause, self.dmn, @"outputValues");
+		if ([column.outputValues length] == 0) {
+			if (values != nil) {
+				WKDLogDetach(journal, values);
+			}
+		} else {
+			if (values == nil) {
+				values = [self newElement:@"outputValues" withId:nil];
+				WKDLogInsert(journal, clause, values, 0);
+			}
+			[self writeText:column.outputValues of:values];
+		}
 		return;
 	}
 	if (column.expressionElement == nil) {

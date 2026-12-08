@@ -1,16 +1,17 @@
 #import "WFDecision.h"
 #import "WFDecision+Repository.h"
-#import "WFFeel.h"
-#import "WFFeelInternal.h"
+#import "WFDmnInternal.h"
 
 static NSString * const WFDmnNamespaces[] = {
+	@"https://www.omg.org/spec/DMN/20230324/MODEL/",
+	@"https://www.omg.org/spec/DMN/20211108/MODEL/",
 	@"https://www.omg.org/spec/DMN/20191111/MODEL/",
 	@"http://www.omg.org/spec/DMN/20180521/MODEL/",
 	@"http://www.omg.org/spec/DMN/20151101/dmn.xsd",
 };
 static NSString * const WFCamundaDmnNamespace = @"http://camunda.org/schema/1.0/dmn";
 
-static NSError *
+NSError *
 WFDmnError(WFErrorCode code, NSString *format, ...)
 {
 	va_list args;
@@ -183,25 +184,6 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 
 @end
 
-@interface WFDecisionDefinition ()
-@property (nonatomic, readwrite, copy) NSString *key;
-@property (nonatomic, readwrite, copy) NSString *name;
-@property (nonatomic, readwrite, copy) NSString *versionTag;
-@property (nonatomic, readwrite) NSInteger version;
-@property (nonatomic, readwrite, copy) NSString *definitionId;
-@property (nonatomic, readwrite, copy) NSString *deploymentId;
-@property (nonatomic, readwrite, copy) NSString *resourceName;
-@property (nonatomic, readwrite, copy) NSString *tenantId;
-@property (nonatomic, readwrite, strong) WFDecisionTable *table;
-@property (nonatomic, readwrite, strong) WFFeelExpression *literalExpression;
-@property (nonatomic, readwrite, copy) NSString *literalVariable;
-@property (nonatomic, readwrite, copy) NSString *literalTypeRef;
-@property (nonatomic, readwrite, copy) NSArray<NSString *> *requiredDecisionKeys;
-/* The decisions it requires themselves, from the same file. */
-@property (nonatomic, copy) NSArray<WFDecisionDefinition *> *requiredDecisions;
-- (instancetype)initEmpty;
-@end
-
 @implementation WFDecisionDefinition
 
 - (instancetype)initEmpty
@@ -225,6 +207,11 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 	copy.literalTypeRef = self.literalTypeRef;
 	copy.requiredDecisionKeys = self.requiredDecisionKeys;
 	copy.requiredDecisions = self.requiredDecisions;
+	copy.boxed = self.boxed;
+	copy.boxedTypeRef = self.boxedTypeRef;
+	copy.variableName = self.variableName;
+	copy.requiredKnowledge = self.requiredKnowledge;
+	copy.service = self.service;
 	copy.version = version;
 	copy.definitionId = definitionId;
 	copy.deploymentId = deploymentId;
@@ -242,17 +229,27 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 	return WFDmnError(WFErrorDecision, @"decision %@: %@", self.key, message);
 }
 
-/* The variables with what the required decisions give. */
-- (NSDictionary *)variablesWithRequired:(NSDictionary *)variables error:(NSError **)error
+/* The variables with what the required decisions give -- each output by
+ * name, and the decision's value by its variable's name -- and the
+ * functions of the knowledge it requires. A required decision whose key
+ * is given is not evaluated: its value is a variable already. */
+- (NSDictionary *)variablesWithRequired:(NSDictionary *)variables given:(NSSet *)givenKeys error:(NSError **)error
 {
 	if ([self.requiredDecisions count] == 0) {
-		return variables;
+		return WFDmnScopeWithKnowledge(variables, self.requiredKnowledge);
 	}
 	NSMutableDictionary *merged = [variables mutableCopy];
 	for (WFDecisionDefinition *required in self.requiredDecisions) {
-		WFDecisionResult *result = [required evaluateWithVariables:variables inputs:nil error:error];
+		if ([givenKeys containsObject:required.key]) {
+			continue;
+		}
+		WFDecisionResult *result = [required evaluateWithVariables:variables given:givenKeys inputs:nil error:error];
 		if (result == nil) {
 			return nil;
+		}
+		if (required.variableName != nil && [result.resultList count] <= 1
+		    && [[result.resultList firstObject] objectForKey:required.variableName] == nil) {
+			[merged setObject:WFFeelPublicValue([required valueOfResult:result]) forKey:required.variableName];
 		}
 		if ([result.resultList count] == 1) {
 			[merged addEntriesFromDictionary:[result.resultList firstObject]];
@@ -266,16 +263,39 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 			[merged setObject:[result collectEntries:name] forKey:name];
 		}
 	}
-	return merged;
+	return WFDmnScopeWithKnowledge(merged, self.requiredKnowledge);
 }
 
 - (WFDecisionResult *)evaluateWithVariables:(NSDictionary *)variables
                                      inputs:(NSMutableDictionary *)inputs
                                       error:(NSError **)error
 {
-	NSDictionary *scope = [self variablesWithRequired:variables ?: @{} error:error];
+	return [self evaluateWithVariables:variables given:nil inputs:inputs error:error];
+}
+
+- (WFDecisionResult *)evaluateWithVariables:(NSDictionary *)variables
+                                      given:(NSSet<NSString *> *)givenKeys
+                                     inputs:(NSMutableDictionary *)inputs
+                                      error:(NSError **)error
+{
+	if (self.service != nil) {
+		/* A decision service: its parameters from the variables of their
+		 * names, its output decisions' values its one result. */
+		NSMutableDictionary *arguments = [NSMutableDictionary dictionary];
+		for (NSString *parameter in self.service.parameters) {
+			[arguments setObject:[variables objectForKey:parameter] ?: [NSNull null] forKey:parameter];
+		}
+		NSDictionary *outputs = [self.service serviceOutputs:arguments error:error];
+		return outputs != nil ? [[WFDecisionResult alloc] initWithResultList:@[ outputs ]] : nil;
+	}
+	NSDictionary *scope = [self variablesWithRequired:variables ?: @{} given:givenKeys error:error];
 	if (scope == nil) {
 		return nil;
+	}
+	if (self.boxed != nil) {
+		id value = WFDmnCoerce(WFFeelPublicValue([self.boxed valueIn:scope]), self.boxedTypeRef,
+			[NSString stringWithFormat:@"decision %@: %@", self.key, self.variableName], error);
+		return value != nil ? [[WFDecisionResult alloc] initWithResultList:@[ @{ self.variableName: value } ]] : nil;
 	}
 	if (self.table == nil) {
 		id value = WFDmnCoerce([self.literalExpression valueWithVariables:scope], self.literalTypeRef,
@@ -365,7 +385,65 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 	if (table.hitPolicy == WFHitPolicyCollect && table.aggregation != WFCollectAggregationNone) {
 		return [self aggregate:table.aggregation of:matched output:[table.outputs firstObject] error:error];
 	}
+	if (table.hitPolicy == WFHitPolicyPriority || table.hitPolicy == WFHitPolicyOutputOrder) {
+		[self sortByPriority:matched table:table];
+		if (table.hitPolicy == WFHitPolicyPriority && [matched count] > 1) {
+			[matched removeObjectsInRange:NSMakeRange(1, [matched count] - 1)];
+		}
+	}
 	return [[WFDecisionResult alloc] initWithResultList:matched];
+}
+
+/* An output's priority: where its value is in the output's values, first
+ * the highest; a value not among them after all that are. */
+static NSUInteger
+WFDmnRank(WFDecisionOutput *output, NSDictionary *result)
+{
+	id value = [result objectForKey:output.name ?: output.outputId];
+	NSArray *values = output.outputValues;
+	for (NSUInteger i = 0; i < [values count]; i++) {
+		if ([WFFeelValuesEqual(value, [values objectAtIndex:i]) isEqual:@YES]) {
+			return i;
+		}
+	}
+	return [values count];
+}
+
+/* By the outputs' priorities, the first output's first: stable, so rules
+ * of the same priority keep the table's order. */
+- (void)sortByPriority:(NSMutableArray *)matched table:(WFDecisionTable *)table
+{
+	NSArray *sorted = [matched sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(id x, id y) {
+		for (WFDecisionOutput *output in table.outputs) {
+			NSUInteger a = WFDmnRank(output, x), b = WFDmnRank(output, y);
+			if (a != b) {
+				return a < b ? NSOrderedAscending : NSOrderedDescending;
+			}
+		}
+		return NSOrderedSame;
+	}];
+	[matched setArray:sorted];
+}
+
+- (id)valueOfResult:(WFDecisionResult *)result
+{
+	NSArray *list = result.resultList;
+	if (self.table == nil) {
+		NSDictionary *only = [list firstObject];
+		return [only count] == 1 ? [[only allValues] firstObject] : (only ?: (id)[NSNull null]);
+	}
+	NSMutableArray *values = [NSMutableArray array];
+	for (NSDictionary *each in list) {
+		[values addObject:[self.table.outputs count] == 1 ? ([[each allValues] firstObject] ?: [NSNull null]) : each];
+	}
+	WFHitPolicy policy = self.table.hitPolicy;
+	BOOL single = policy == WFHitPolicyUnique || policy == WFHitPolicyFirst || policy == WFHitPolicyAny
+		|| policy == WFHitPolicyPriority
+		|| (policy == WFHitPolicyCollect && self.table.aggregation != WFCollectAggregationNone);
+	if (single) {
+		return [values firstObject] ?: [NSNull null];
+	}
+	return values;
 }
 
 /* A matching rule's outputs by name; an empty output entry gives none. */
@@ -431,12 +509,6 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 @end
 
 #pragma mark - Reader
-
-@interface WFDmnReadContext : NSObject
-@property (nonatomic, copy) NSString *namespace;
-@property (nonatomic, copy) NSString *expressionLanguage;
-@property (nonatomic, strong) NSError *error;
-@end
 
 @implementation WFDmnReadContext
 @end
@@ -524,9 +596,10 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 		return [self fail:context message:@"%@: expression language %@ is not supported; use FEEL",
 			what, [self attr:@"expressionLanguage" of:element] ?: context.expressionLanguage];
 	} else if (unaryTests) {
-		expression = [WFFeelExpression unaryTestsWithString:text error:&parseError];
+		expression = [WFFeelExpression unaryTestsWithString:text knownNames:context.knownNames error:&parseError];
 	} else {
 		expression = [WFFeelExpression expressionWithString:[text hasPrefix:@"="] ? [text substringFromIndex:1] : text
+		                                         knownNames:context.knownNames
 		                                              error:&parseError];
 	}
 	if (expression == nil) {
@@ -556,18 +629,31 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 		return nil;
 	}
 	context.expressionLanguage = [self attr:@"expressionLanguage" of:root];
+	context.knownNames = [self namesIn:root];
 
 	NSMutableArray *decisions = [NSMutableArray array];
 	NSMutableDictionary *byKey = [NSMutableDictionary dictionary];
 	NSMutableDictionary *requirements = [NSMutableDictionary dictionary];
+	NSMutableDictionary *knowledgeRequirements = [NSMutableDictionary dictionary];
+	NSMutableDictionary *knowledgeById = [NSMutableDictionary dictionary];
+	NSMutableDictionary *inputDataNames = [NSMutableDictionary dictionary];
 	for (NSXMLElement *element in [self children:root context:context]) {
 		NSString *name = [element localName];
+		if ([name isEqualToString:@"inputData"] && [self attr:@"id" of:element] != nil) {
+			[inputDataNames setObject:[self attr:@"name" of:[self child:element named:@"variable" context:context]]
+				?: [self attr:@"name" of:element] ?: [self attr:@"id" of:element] forKey:[self attr:@"id" of:element]];
+			continue;
+		}
 		if ([name isEqualToString:@"businessKnowledgeModel"] || [name isEqualToString:@"decisionService"]) {
-			[self fail:context message:@"%@ %@ is not supported", name, [self attr:@"id" of:element]];
-			break;
+			WFDmnKnowledge *knowledge = [self knowledge:element context:context];
+			if (knowledge == nil) {
+				break;
+			}
+			[knowledgeById setObject:knowledge forKey:knowledge.knowledgeId];
+			continue;
 		}
 		if (![name isEqualToString:@"decision"]) {
-			/* inputData, knowledgeSource, textAnnotation, association, ... */
+			/* knowledgeSource, textAnnotation, association, ... */
 			continue;
 		}
 		NSMutableArray *required = [NSMutableArray array];
@@ -582,6 +668,40 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 		[decisions addObject:decision];
 		[byKey setObject:decision forKey:decision.key];
 		[requirements setObject:required forKey:decision.key];
+		[knowledgeRequirements setObject:[self knowledgeIdsOf:element context:context] forKey:decision.key];
+	}
+	if (context.error == nil) {
+		[self resolveKnowledge:knowledgeById decisions:byKey inputData:inputDataNames context:context];
+	}
+	for (WFDecisionDefinition *decision in decisions) {
+		NSMutableArray *knowledge = [NSMutableArray array];
+		for (NSString *knowledgeId in [knowledgeRequirements objectForKey:decision.key]) {
+			WFDmnKnowledge *found = [knowledgeById objectForKey:knowledgeId];
+			if (found == nil && context.error == nil) {
+				[self fail:context message:@"decision %@ requires knowledge %@, which the file does not define",
+					decision.key, knowledgeId];
+			}
+			if (found != nil) {
+				[knowledge addObject:found];
+			}
+		}
+		decision.requiredKnowledge = knowledge;
+	}
+	/* A decision service is a decision of its own too, by its id. */
+	for (WFDmnKnowledge *knowledge in [knowledgeById allValues]) {
+		if (knowledge.isService && context.error == nil) {
+			if ([byKey objectForKey:knowledge.knowledgeId] != nil) {
+				[self fail:context message:@"decision %@ is defined twice", knowledge.knowledgeId];
+				break;
+			}
+			WFDecisionDefinition *service = [[WFDecisionDefinition alloc] initEmpty];
+			service.key = knowledge.knowledgeId;
+			service.name = knowledge.variableName;
+			service.variableName = knowledge.variableName;
+			service.service = knowledge;
+			service.requiredDecisionKeys = @[];
+			[decisions addObject:service];
+		}
 	}
 	for (WFDecisionDefinition *decision in decisions) {
 		if (context.error != nil) {
@@ -617,6 +737,108 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 	return decisions;
 }
 
++ (NSString *)idOfHref:(NSString *)href
+{
+	NSRange hash = [href rangeOfString:@"#" options:NSBackwardsSearch];
+	return hash.location != NSNotFound ? [href substringFromIndex:NSMaxRange(hash)] : href;
+}
+
+/* Every name the file gives a variable, a parameter, an entry, a column or
+ * an iterator. */
++ (NSArray<NSString *> *)namesIn:(NSXMLElement *)root
+{
+	NSMutableSet *names = [NSMutableSet set];
+	NSMutableArray *pending = [NSMutableArray arrayWithObject:root];
+	NSSet *named = [NSSet setWithObjects:@"variable", @"formalParameter", @"parameter", @"column", @"inputData",
+		@"decision", @"businessKnowledgeModel", @"decisionService", nil];
+	while ([pending count] > 0) {
+		NSXMLElement *element = [pending lastObject];
+		[pending removeLastObject];
+		NSString *name = [element localName];
+		if ([named containsObject:name] && [self attr:@"name" of:element] != nil) {
+			[names addObject:[self attr:@"name" of:element]];
+		}
+		if ([self attr:@"iteratorVariable" of:element] != nil) {
+			[names addObject:[self attr:@"iteratorVariable" of:element]];
+		}
+		for (NSXMLNode *child in [element children]) {
+			if ([child kind] == NSXMLElementKind) {
+				[pending addObject:child];
+			}
+		}
+	}
+	return [names allObjects];
+}
+
++ (NSArray<NSString *> *)knowledgeIdsOf:(NSXMLElement *)element context:(WFDmnReadContext *)context
+{
+	NSMutableArray *ids = [NSMutableArray array];
+	for (NSXMLElement *child in [self children:element context:context]) {
+		if ([[child localName] isEqualToString:@"knowledgeRequirement"]) {
+			NSString *href = [self attr:@"href" of:[self child:child named:@"requiredKnowledge" context:context]];
+			if (href != nil) {
+				[ids addObject:[self idOfHref:href]];
+			}
+		}
+	}
+	return ids;
+}
+
+/* Each knowledge model's requirements, and each decision service's
+ * decisions and parameters: its input data's names, then its input
+ * decisions' variables. */
++ (void)resolveKnowledge:(NSDictionary *)knowledgeById
+               decisions:(NSDictionary *)decisionsByKey
+               inputData:(NSDictionary *)inputDataNames
+                 context:(WFDmnReadContext *)context
+{
+	for (WFDmnKnowledge *knowledge in [knowledgeById allValues]) {
+		NSMutableArray *required = [NSMutableArray array];
+		for (NSString *knowledgeId in knowledge.requiredKnowledgeIds) {
+			WFDmnKnowledge *found = [knowledgeById objectForKey:knowledgeId];
+			if (found == nil) {
+				[self fail:context message:@"%@ requires knowledge %@, which the file does not define",
+					knowledge.knowledgeId, knowledgeId];
+				return;
+			}
+			[required addObject:found];
+		}
+		knowledge.requiredKnowledge = required;
+		if (!knowledge.isService) {
+			continue;
+		}
+		NSMutableArray *outputs = [NSMutableArray array];
+		NSMutableArray *inputs = [NSMutableArray array];
+		NSMutableArray *parameters = [NSMutableArray array];
+		for (NSString *dataId in knowledge.inputDataIds) {
+			NSString *name = [inputDataNames objectForKey:dataId];
+			if (name == nil) {
+				[self fail:context message:@"decision service %@: input data %@ is not in the file",
+					knowledge.knowledgeId, dataId];
+				return;
+			}
+			[parameters addObject:name];
+		}
+		for (NSArray *pair in @[ @[ knowledge.outputDecisionIds, outputs ], @[ knowledge.inputDecisionIds, inputs ] ]) {
+			for (NSString *decisionId in [pair objectAtIndex:0]) {
+				WFDecisionDefinition *decision = [decisionsByKey objectForKey:decisionId];
+				if (decision == nil) {
+					[self fail:context message:@"decision service %@: decision %@ is not in the file",
+						knowledge.knowledgeId, decisionId];
+					return;
+				}
+				[[pair objectAtIndex:1] addObject:decision];
+			}
+		}
+		for (WFDecisionDefinition *input in inputs) {
+			[parameters addObject:input.variableName];
+		}
+		knowledge.outputDecisions = outputs;
+		knowledge.inputDecisions = inputs;
+		knowledge.parameters = parameters;
+	}
+}
+
 + (BOOL)requires:(WFDecisionDefinition *)decision itself:(WFDecisionDefinition *)start seen:(NSMutableSet *)seen
 {
 	for (WFDecisionDefinition *required in decision.requiredDecisions) {
@@ -645,6 +867,8 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 	decision.key = key;
 	decision.name = [self attr:@"name" of:element] ?: key;
 	decision.versionTag = [self camunda:@"versionTag" of:element];
+	NSXMLElement *variableElement = [self child:element named:@"variable" context:context];
+	decision.variableName = [self attr:@"name" of:variableElement] ?: decision.name;
 	for (NSXMLElement *child in [self children:element context:context]) {
 		NSString *name = [child localName];
 		if ([name isEqualToString:@"informationRequirement"]) {
@@ -653,8 +877,6 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 			if (href != nil) {
 				[required addObject:[href hasPrefix:@"#"] ? [href substringFromIndex:1] : href];
 			}
-		} else if ([name isEqualToString:@"knowledgeRequirement"]) {
-			return [self fail:context message:@"decision %@: knowledge requirements are not supported", key];
 		} else if ([name isEqualToString:@"decisionTable"]) {
 			decision.table = [self table:child decision:key context:context];
 			if (decision.table == nil) {
@@ -674,12 +896,16 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 			if (decision.literalExpression == nil) {
 				return nil;
 			}
-		} else if ([@[ @"context", @"invocation", @"relation", @"list", @"functionDefinition" ] containsObject:name]) {
-			return [self fail:context message:@"decision %@: %@ is not supported", key, name];
+		} else if ([self isBoxed:child]) {
+			decision.boxed = [self boxed:child what:[NSString stringWithFormat:@"decision %@", key] context:context];
+			decision.boxedTypeRef = [self attr:@"typeRef" of:variableElement] ?: [self attr:@"typeRef" of:child];
+			if (decision.boxed == nil) {
+				return nil;
+			}
 		}
 	}
-	if (decision.table == nil && decision.literalExpression == nil) {
-		return [self fail:context message:@"decision %@ has neither a decision table nor a literal expression", key];
+	if (decision.table == nil && decision.literalExpression == nil && decision.boxed == nil) {
+		return [self fail:context message:@"decision %@ has no decision logic", key];
 	}
 	return decision;
 }
@@ -688,7 +914,8 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 {
 	WFDecisionTable *table = [[WFDecisionTable alloc] init];
 	NSDictionary *policies = @{ @"UNIQUE": @(WFHitPolicyUnique), @"FIRST": @(WFHitPolicyFirst),
-		@"ANY": @(WFHitPolicyAny), @"RULE ORDER": @(WFHitPolicyRuleOrder), @"COLLECT": @(WFHitPolicyCollect) };
+		@"ANY": @(WFHitPolicyAny), @"RULE ORDER": @(WFHitPolicyRuleOrder), @"COLLECT": @(WFHitPolicyCollect),
+		@"PRIORITY": @(WFHitPolicyPriority), @"OUTPUT ORDER": @(WFHitPolicyOutputOrder) };
 	NSString *policy = [self attr:@"hitPolicy" of:element] ?: @"UNIQUE";
 	if ([policies objectForKey:policy] == nil) {
 		return [self fail:context message:@"decision %@: hit policy %@ is not supported", key, policy];
@@ -735,6 +962,18 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 			output.name = [self attr:@"name" of:child];
 			output.label = [self attr:@"label" of:child];
 			output.typeRef = [self attr:@"typeRef" of:child];
+			NSString *values = [self textOf:[self child:child named:@"outputValues" context:context] context:context];
+			if (values != nil) {
+				/* "high","medium","low": the values, highest priority first. */
+				WFFeelExpression *list = [WFFeelExpression expressionWithString:
+					[NSString stringWithFormat:@"[%@]", values] error:NULL];
+				id parsed = [list valueWithVariables:@{}];
+				if (![parsed isKindOfClass:[NSArray class]]) {
+					return [self fail:context message:@"decision %@: output %@'s values are not a list of values: %@",
+						key, childId, values];
+				}
+				output.outputValues = parsed;
+			}
 			[outputs addObject:output];
 		} else if ([name isEqualToString:@"rule"]) {
 			WFDecisionRule *rule = [self rule:child id:childId decision:key context:context];
@@ -753,6 +992,16 @@ WFDmnCoerce(id value, NSString *typeRef, NSString *what, NSError **error)
 				return [self fail:context message:@"decision %@: output %@ needs a name, as the table has several",
 					key, output.outputId];
 			}
+		}
+	}
+	if (table.hitPolicy == WFHitPolicyPriority || table.hitPolicy == WFHitPolicyOutputOrder) {
+		BOOL ranked = NO;
+		for (WFDecisionOutput *output in outputs) {
+			ranked = ranked || output.outputValues != nil;
+		}
+		if (!ranked) {
+			return [self fail:context message:@"decision %@: hit policy %@ needs an output's values to rank by",
+				key, policy];
 		}
 	}
 	if (table.aggregation != WFCollectAggregationNone && [outputs count] != 1) {

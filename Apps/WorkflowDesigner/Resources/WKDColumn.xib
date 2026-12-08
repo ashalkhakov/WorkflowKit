@@ -20,6 +20,8 @@
                 <outlet property="typePopup" destination="WKDco-type" id="WKDco-o-typePopup"/>
                 <outlet property="variableLabel" destination="WKDco-varlabel" id="WKDco-o-variableLabel"/>
                 <outlet property="inputVariableField" destination="WKDco-var" id="WKDco-o-inputVariableField"/>
+                <outlet property="valuesLabel" destination="WKDco-valueslabel" id="WKDco-o-valuesLabel"/>
+                <outlet property="outputValuesField" destination="WKDco-values" id="WKDco-o-outputValuesField"/>
             </connections>
         </customObject>
         <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
@@ -132,6 +134,27 @@
                     </textFieldCell>
                     <connections>
                         <action selector="columnVariableChanged:" target="-2" id="WKDco-var-action"/>
+                    </connections>
+                </textField>
+                <textField focusRingType="none" verticalHuggingPriority="750" id="WKDco-valueslabel">
+                    <rect key="frame" x="652" y="11" width="52" height="16"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMinX="YES" flexibleMinY="YES"/>
+                    <textFieldCell key="cell" controlSize="small" lineBreakMode="truncatingTail" alignment="right" title="Values" id="WKDco-valueslabel-cell">
+                        <font key="font" metaFont="smallSystem"/>
+                        <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="controlColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                </textField>
+                <textField focusRingType="none" verticalHuggingPriority="750" id="WKDco-values">
+                    <rect key="frame" x="708" y="8" width="92" height="22"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMinX="YES" flexibleMinY="YES"/>
+                    <textFieldCell key="cell" controlSize="small" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" borderStyle="bezel" placeholderString="&quot;high&quot;,&quot;low&quot;" drawsBackground="YES" id="WKDco-values-cell">
+                        <font key="font" metaFont="smallSystem"/>
+                        <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                    <connections>
+                        <action selector="columnValuesChanged:" target="-2" id="WKDco-values-action"/>
                     </connections>
                 </textField>
             </subviews>

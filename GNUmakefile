@@ -49,6 +49,7 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFBpmnWriter.m \
 	Source/WFBpmnReader.m \
 	Source/WFDmn.m \
+	Source/WFDmnBoxed.m \
 	Source/WFCmmn.m \
 	Source/WFEntities.m \
 	Source/WFCommandContext.m \

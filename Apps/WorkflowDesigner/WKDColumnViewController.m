@@ -67,7 +67,7 @@ WKDChosenType(NSPopUpButton *popup)
 	WKDDmnColumn *column = [self column];
 	for (NSView *view in @[ self.labelLabel, self.labelField, self.expressionLabel, self.expressionField, self.nameLabel,
 	                        self.outputNameField, self.typeLabel, self.typePopup, self.variableLabel,
-	                        self.inputVariableField ]) {
+	                        self.inputVariableField, self.valuesLabel, self.outputValuesField ]) {
 		[view setHidden:column == nil];
 	}
 	if (column == nil) {
@@ -87,9 +87,12 @@ WKDChosenType(NSPopUpButton *popup)
 	[self.inputVariableField setHidden:output];
 	[self.nameLabel setHidden:!output];
 	[self.outputNameField setHidden:!output];
+	[self.valuesLabel setHidden:!output];
+	[self.outputValuesField setHidden:!output];
 	[self.labelField setStringValue:column.label ?: @""];
 	if (output) {
 		[self.outputNameField setStringValue:column.name ?: @""];
+		[self.outputValuesField setStringValue:column.outputValues ?: @""];
 	} else {
 		if (![[self.expressionField stringValue] isEqualToString:column.expression ?: @""]) {
 			self.expressionField.stringValue = column.expression ?: @"";
@@ -149,6 +152,11 @@ WKDChosenType(NSPopUpButton *popup)
 - (IBAction)columnVariableChanged:(id)sender
 {
 	[self setColumnProperty:@"inputVariable" to:[self.inputVariableField stringValue]];
+}
+
+- (IBAction)columnValuesChanged:(id)sender
+{
+	[self setColumnProperty:@"outputValues" to:[self.outputValuesField stringValue]];
 }
 
 /* The expression being typed: what the engine says of it. */

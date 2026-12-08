@@ -50,6 +50,7 @@ extern NSString * const WKDDmnDINamespace;
 @property (nonatomic, readwrite, copy) NSString *expression;
 @property (nonatomic, readwrite, copy) NSString *inputVariable;
 @property (nonatomic, readwrite, copy) NSString *name;
+@property (nonatomic, readwrite, copy) NSString *outputValues;
 /* An input's inputExpression, and its id. */
 @property (nonatomic, strong) NSXMLElement *expressionElement;
 @property (nonatomic, copy) NSString *expressionId;

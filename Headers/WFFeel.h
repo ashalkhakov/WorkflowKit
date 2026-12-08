@@ -10,16 +10,19 @@
  * An expression in FEEL, the expression language of DMN, parsed once and
  * evaluated over variables.
  *
- * The engine implements FEEL's core: null, boolean, number (decimal),
- * string, list, context and range values, dates, dates and times and
- * both kinds of duration (@"2020-01-01", @"P1D"); names, paths (a.b), filters
- * and indexes (list[item > 1], list[1]); arithmetic, comparison,
- * between, in with unary tests (x in [1..10], x in (< 5, > 10)), and and
- * or with FEEL's three-valued logic; if/then/else, for/return,
- * some/every/satisfies; and the built-in functions for strings, lists and
- * numbers. Names are single words; the built-ins' own names may have
- * spaces (string length). Errors are null, as FEEL has it: a missing
- * variable, a comparison across types, a division by zero.
+ * The engine implements FEEL: null, boolean, number (decimal), string,
+ * list, context, range and function values, dates, times of day, dates
+ * and times (with an offset or a time zone, @"2020-01-01T10:00:00@Europe/Paris")
+ * and both kinds of duration (@"2020-01-01", @"10:30:00", @"P1D"); names,
+ * paths (a.b), filters and indexes (list[item > 1], list[1]); arithmetic,
+ * comparison, between, in with unary tests (x in [1..10], x in (< 5, > 10)),
+ * instance of, and and or with FEEL's three-valued logic; if/then/else,
+ * for/return, some/every/satisfies; function definitions
+ * (function(a, b) a + b) and calls with positional or named arguments; and
+ * the built-in functions for strings, lists, numbers and time. Words that
+ * follow each other are one name (Customer Age). Errors are null, as FEEL
+ * has it: a missing variable, a comparison across types, a division by
+ * zero.
  *
  * Camunda 7 files write `${...}`; what is inside is read as a small
  * subset: literals (single- or double-quoted strings), names and paths,
@@ -63,11 +66,17 @@ WORKFLOWKIT_EXPORT NSString * const WFExpressionTokenInvalid;   /* a character t
 + (instancetype)expressionWithString:(NSString *)text error:(NSError **)error;
 /* The inside of a Camunda 7 `${...}`. */
 + (instancetype)expressionWithCamunda7String:(NSString *)text error:(NSError **)error;
+/* FEEL in which the names given are read whole wherever they are
+ * written: names with words FEEL reserves or characters such as - or /
+ * (Loan-to-value, Applicant age in years). */
++ (instancetype)expressionWithString:(NSString *)text knownNames:(NSArray<NSString *> *)names
+                               error:(NSError **)error;
 
 /* The value over the variables: NSNull for null, an NSDecimalNumber for a
  * number, a boolean NSNumber, an NSString, an NSArray for a list, an
  * NSDictionary for a context; an NSDate for a date and time, and for a
- * date its midnight in UTC; a duration as its ISO-8601 text, P1DT2H. */
+ * date its midnight in UTC; a duration or a time of day as its ISO-8601
+ * text, P1DT2H, 10:30:00. */
 - (id)valueWithVariables:(NSDictionary *)variables;
 
 /* Canonical FEEL: parsing it gives the same expression. */

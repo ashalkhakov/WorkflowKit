@@ -78,9 +78,11 @@ WFFeelIsReserved(NSString *word)
 	case WFFeelNodeFor:
 	case WFFeelNodeSome:
 	case WFFeelNodeEvery:
+	case WFFeelNodeFunction:
 		return 1;
 	case WFFeelNodeBetween:
 	case WFFeelNodeIn:
+	case WFFeelNodeInstanceOf:
 		return 4;
 	case WFFeelNodeNegate:
 		/* Looser than **: -2 ** 2 is -(2 ** 2). */
@@ -125,6 +127,20 @@ WFFeelKeyText(NSString *key)
 	return plain ? key : WFFeelLiteralText(key);
 }
 
+/* A call's arguments, named when they were. */
+- (NSString *)argumentsText:(NSArray<WFFeelNode *> *)arguments
+{
+	NSMutableArray *parts = [NSMutableArray array];
+	for (NSUInteger i = 0; i < [arguments count]; i++) {
+		NSString *text = [[arguments objectAtIndex:i] description];
+		if (self.names != nil) {
+			text = [NSString stringWithFormat:@"%@: %@", [self.names objectAtIndex:i], text];
+		}
+		[parts addObject:text];
+	}
+	return [parts componentsJoinedByString:@", "];
+}
+
 - (NSString *)iterationText:(NSString *)keyword
 {
 	NSMutableArray *parts = [NSMutableArray array];
@@ -150,8 +166,16 @@ WFFeelKeyText(NSString *key)
 		return [NSString stringWithFormat:@"%@[%@]", WFFeelOperand([c objectAtIndex:0], 9),
 			[c objectAtIndex:1]];
 	case WFFeelNodeCall:
-		return [NSString stringWithFormat:@"%@(%@)", self.name,
-			[[c valueForKey:@"description"] componentsJoinedByString:@", "]];
+		return [NSString stringWithFormat:@"%@(%@)", self.name, [self argumentsText:c]];
+	case WFFeelNodeInvoke:
+		return [NSString stringWithFormat:@"%@(%@)", WFFeelOperand([c objectAtIndex:0], 9),
+			[self argumentsText:[c subarrayWithRange:NSMakeRange(1, [c count] - 1)]]];
+	case WFFeelNodeFunction:
+		return [NSString stringWithFormat:@"function(%@) %@",
+			[self.names componentsJoinedByString:@", "], [c objectAtIndex:0]];
+	case WFFeelNodeInstanceOf:
+		return [NSString stringWithFormat:@"%@ instance of %@", WFFeelOperand([c objectAtIndex:0], 5),
+			self.name];
 	case WFFeelNodeNegate:
 		return [@"-" stringByAppendingString:WFFeelOperand([c objectAtIndex:0], 7)];
 	case WFFeelNodeBinary: {
@@ -230,6 +254,8 @@ WFFeelKeyText(NSString *key)
 /* Parsing a range's end, where [ closes the range (1..10[) rather than
  * filtering the end. */
 @property (nonatomic) BOOL inRangeEnd;
+/* Names to read whole wherever they are written, longest first. */
+@property (nonatomic, copy) NSArray<NSString *> *knownNames;
 - (WFFeelNode *)parse;
 @end
 
@@ -331,6 +357,9 @@ WFFeelKeyText(NSString *key)
 		return [WFFeelNode literal:[NSNull null]];
 	}
 	if (!self.camunda7) {
+		if ([self isWord:@"function"] && [self peekAhead:1].kind == WFFeelTokenLParen) {
+			return [self parseFunctionDefinition];
+		}
 		if ([self matchWord:@"if"]) {
 			WFFeelNode *node = [WFFeelNode node:WFFeelNodeIf];
 			WFFeelNode *condition = [self parseExpression];
@@ -368,6 +397,89 @@ WFFeelKeyText(NSString *key)
 		}
 	}
 	return [self parseDisjunction];
+}
+
+/* function(a, b: number) body: the parameters' types are not checked. */
+- (WFFeelNode *)parseFunctionDefinition
+{
+	[self eat];
+	[self eat];
+	NSMutableArray *parameters = [NSMutableArray array];
+	if (![self match:WFFeelTokenRParen]) {
+		do {
+			NSString *parameter = [self wordsName];
+			if (parameter == nil) {
+				return [self fail:@"a parameter's name"];
+			}
+			[parameters addObject:parameter];
+			if ([self match:WFFeelTokenColon]) {
+				[self typeName];
+			}
+		} while ([self match:WFFeelTokenComma]);
+		[self expect:WFFeelTokenRParen what:@"')'"];
+	}
+	if ([self isWord:@"external"]) {
+		return [self fail:@"a FEEL body (external functions are not run)"];
+	}
+	WFFeelNode *node = [WFFeelNode node:WFFeelNodeFunction];
+	node.names = parameters;
+	node.children = @[ [self parseExpression] ];
+	return node;
+}
+
+/* Words that follow each other and are not reserved, as one name; nil
+ * when there is none here. */
+- (NSString *)wordsName
+{
+	NSMutableArray *words = [NSMutableArray array];
+	while ([self peek].kind == WFFeelTokenName && !WFFeelIsReserved([self peek].text)) {
+		[words addObject:[self eat].text];
+		if (self.camunda7) {
+			break;
+		}
+	}
+	return [words count] > 0 ? [words componentsJoinedByString:@" "] : nil;
+}
+
+/* A type after instance of or a parameter's colon: date and time,
+ * list<number>, context<a: number>. */
+- (NSString *)typeName
+{
+	NSArray *multiWord = @[ @"years and months duration", @"days and time duration", @"date and time" ];
+	for (NSString *name in multiWord) {
+		NSArray *words = [name componentsSeparatedByString:@" "];
+		NSUInteger k = 0;
+		while (k < [words count] && [self peekAhead:k].kind == WFFeelTokenName
+		       && [[self peekAhead:k].text isEqualToString:[words objectAtIndex:k]]) {
+			k++;
+		}
+		if (k == [words count]) {
+			self.i += k;
+			return name;
+		}
+	}
+	WFFeelToken *token = [self peek];
+	if (token.kind != WFFeelTokenName) {
+		[self fail:@"a type"];
+		return @"Any";
+	}
+	NSString *name = [self eat].text;
+	if ([self match:WFFeelTokenLess]) {
+		/* list<T>, range<T>, context<k: T, ...>, function<T> -> T. */
+		NSMutableArray *parts = [NSMutableArray array];
+		do {
+			if ([self peek].kind == WFFeelTokenName && [self peekAhead:1].kind == WFFeelTokenColon) {
+				NSString *key = [self eat].text;
+				[self eat];
+				[parts addObject:[NSString stringWithFormat:@"%@: %@", key, [self typeName]]];
+			} else {
+				[parts addObject:[self typeName]];
+			}
+		} while ([self match:WFFeelTokenComma]);
+		[self expect:WFFeelTokenGreater what:@"'>'"];
+		name = [NSString stringWithFormat:@"%@<%@>", name, [parts componentsJoinedByString:@", "]];
+	}
+	return name;
 }
 
 - (NSString *)variableName
@@ -448,6 +560,17 @@ WFFeelKeyText(NSString *key)
 	if ([self matchWord:@"in"]) {
 		WFFeelNode *node = [WFFeelNode node:WFFeelNodeIn];
 		node.children = [@[ left ] arrayByAddingObjectsFromArray:[self parseUnaryTests]];
+		return node;
+	}
+	if ([self isWord:@"instance"] && [[self peekAhead:1].text isEqualToString:@"of"]) {
+		self.i += 2;
+		WFFeelNode *node = [WFFeelNode node:WFFeelNodeInstanceOf];
+		NSString *type = [self typeName];
+		if (self.error == nil && !WFFeelIsTypeName(type)) {
+			return [self fail:@"a type FEEL has"];
+		}
+		node.name = type;
+		node.children = @[ left ];
 		return node;
 	}
 	return left;
@@ -591,9 +714,17 @@ WFFeelKeyText(NSString *key)
 			if (token.kind != WFFeelTokenName) {
 				return [self fail:@"a name after '.'"];
 			}
-			path.name = [self eat].text;
+			path.name = [self knownNameHere] ?: [self wordsName] ?: [self eat].text;
 			path.children = @[ node ];
 			node = path;
+		} else if (!self.camunda7 && [self peek].kind == WFFeelTokenLParen) {
+			/* A function value called: f(1), ctx.f(1), (function(x) x)(1). */
+			WFFeelNode *invoke = [WFFeelNode node:WFFeelNodeInvoke];
+			NSArray *names = nil;
+			NSArray *arguments = [self parseArguments:&names];
+			invoke.children = [@[ node ] arrayByAddingObjectsFromArray:arguments];
+			invoke.names = names;
+			node = invoke;
 		} else if (!self.camunda7 && !self.inRangeEnd && [self match:WFFeelTokenLBracket]) {
 			WFFeelNode *filter = [WFFeelNode node:WFFeelNodeFilter];
 			filter.children = @[ node, [self parseExpression] ];
@@ -630,16 +761,73 @@ WFFeelKeyText(NSString *key)
 {
 	WFFeelNode *call = [WFFeelNode node:WFFeelNodeCall];
 	call.name = name;
+	NSArray *names = nil;
+	call.children = [self parseArguments:&names];
+	call.names = names;
+	return call;
+}
+
+/* (a, b) or (x: a, y z: b): the arguments, and their names when named --
+ * all of them or none. */
+- (NSArray<WFFeelNode *> *)parseArguments:(NSArray<NSString *> **)names
+{
 	[self expect:WFFeelTokenLParen what:@"'('"];
 	NSMutableArray *arguments = [NSMutableArray array];
+	NSMutableArray *argumentNames = [NSMutableArray array];
+	BOOL named = NO;
 	if (![self match:WFFeelTokenRParen]) {
 		do {
+			NSUInteger k = 0;
+			while ([self peekAhead:k].kind == WFFeelTokenName) {
+				k++;
+			}
+			BOOL thisNamed = k > 0 && [self peekAhead:k].kind == WFFeelTokenColon;
+			if ([arguments count] > 0 && thisNamed != named) {
+				[self fail:@"arguments all named or all positional"];
+				break;
+			}
+			named = thisNamed;
+			if (named) {
+				NSMutableArray *words = [NSMutableArray array];
+				for (NSUInteger w = 0; w < k; w++) {
+					[words addObject:[self eat].text];
+				}
+				[self eat];
+				[argumentNames addObject:[words componentsJoinedByString:@" "]];
+			}
 			[arguments addObject:[self parseExpression]];
 		} while ([self match:WFFeelTokenComma]);
 		[self expect:WFFeelTokenRParen what:@"')'"];
 	}
-	call.children = arguments;
-	return call;
+	*names = named ? argumentNames : nil;
+	return arguments;
+}
+
+/* A name the caller knows that is written here, with its tokens eaten. */
+- (NSString *)knownNameHere
+{
+	if ([self.knownNames count] == 0) {
+		return nil;
+	}
+	NSUInteger start = [self peek].range.location;
+	for (NSString *name in self.knownNames) {
+		NSUInteger end = start + [name length];
+		if (end > [self.text length]
+		    || ![[self.text substringWithRange:NSMakeRange(start, [name length])] isEqualToString:name]) {
+			continue;
+		}
+		/* It must end where a token does. */
+		NSUInteger k = 0;
+		while (NSMaxRange([self peekAhead:k].range) < end && [self peekAhead:k].kind != WFFeelTokenEnd) {
+			k++;
+		}
+		if (NSMaxRange([self peekAhead:k].range) != end) {
+			continue;
+		}
+		self.i += k + 1;
+		return name;
+	}
+	return nil;
 }
 
 - (WFFeelNode *)finishRangeFrom:(WFFeelNode *)start startIncluded:(BOOL)startIncluded
@@ -745,14 +933,17 @@ WFFeelKeyText(NSString *key)
 		return [WFFeelNode literal:[NSNull null]];
 	}
 	if (!self.camunda7) {
+		NSString *known = [self knownNameHere];
+		if (known != nil) {
+			WFFeelNode *name = [WFFeelNode node:WFFeelNodeName];
+			name.name = known;
+			return name;
+		}
 		NSString *multiWord = [self matchMultiWordCall];
 		if (multiWord != nil) {
 			return [self parseCall:multiWord];
 		}
-		if ([self peekAhead:1].kind == WFFeelTokenLParen) {
-			if (!WFFeelIsBuiltin(word)) {
-				return [self fail:@"a function FEEL has"];
-			}
+		if ([self peekAhead:1].kind == WFFeelTokenLParen && WFFeelIsBuiltin(word)) {
 			[self eat];
 			return [self parseCall:word];
 		}
@@ -760,9 +951,9 @@ WFFeelKeyText(NSString *key)
 	if (WFFeelIsReserved(word)) {
 		return [self fail:@"a value"];
 	}
-	[self eat];
 	WFFeelNode *name = [WFFeelNode node:WFFeelNodeName];
-	name.name = word;
+	/* Customer Age: words that follow each other are one name. */
+	name.name = [self wordsName];
 	return name;
 }
 
@@ -801,12 +992,22 @@ WFFeelKeyText(NSString *key)
 
 @end
 
-WFFeelNode *
-WFFeelParse(NSString *text, BOOL camunda7, NSError **error)
+static NSArray<NSString *> *
+WFFeelLongestFirst(NSArray<NSString *> *names)
+{
+	return [names sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
+		return [x length] > [y length] ? NSOrderedAscending
+			: [x length] < [y length] ? NSOrderedDescending : [x compare:y];
+	}];
+}
+
+static WFFeelNode *
+WFFeelParseText(NSString *text, BOOL camunda7, NSArray<NSString *> *knownNames, NSError **error)
 {
 	WFFeelParser *parser = [[WFFeelParser alloc] init];
 	parser.text = text ?: @"";
 	parser.camunda7 = camunda7;
+	parser.knownNames = WFFeelLongestFirst(knownNames ?: @[]);
 	parser.tokens = [[[WFFeelLexer alloc] initWithString:parser.text camunda7:camunda7] tokens];
 	WFFeelNode *node = nil;
 	if ([parser peek].kind == WFFeelTokenEnd) {
@@ -821,7 +1022,25 @@ WFFeelParse(NSString *text, BOOL camunda7, NSError **error)
 }
 
 WFFeelNode *
+WFFeelParse(NSString *text, BOOL camunda7, NSError **error)
+{
+	return WFFeelParseText(text, camunda7, nil, error);
+}
+
+WFFeelNode *
+WFFeelParseWithNames(NSString *text, NSArray<NSString *> *knownNames, NSError **error)
+{
+	return WFFeelParseText(text, NO, knownNames, error);
+}
+
+WFFeelNode *
 WFFeelParseUnaryTests(NSString *text, NSError **error)
+{
+	return WFFeelParseUnaryTestsWithNames(text, nil, error);
+}
+
+WFFeelNode *
+WFFeelParseUnaryTestsWithNames(NSString *text, NSArray<NSString *> *knownNames, NSError **error)
 {
 	NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 	if ([trimmed length] == 0 || [trimmed isEqualToString:@"-"]) {
@@ -829,6 +1048,7 @@ WFFeelParseUnaryTests(NSString *text, NSError **error)
 	}
 	WFFeelParser *parser = [[WFFeelParser alloc] init];
 	parser.text = trimmed;
+	parser.knownNames = WFFeelLongestFirst(knownNames ?: @[]);
 	parser.tokens = [[[WFFeelLexer alloc] initWithString:parser.text camunda7:NO] tokens];
 	WFFeelNode *node = [parser parseUnaryTestsEntry];
 	if (node == nil && error != NULL) {

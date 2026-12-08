@@ -292,8 +292,10 @@ evaluated first. A requirement that would make a cycle is refused.
 A **decision table** is a grid laid out as DMN draws one: a row per rule,
 the inputs' columns, then the outputs' (marked →), then the rule's
 annotation. The hit policy is chosen above the grid, and its letter
-heads the rule numbers: U, F, A, R, C, and C+, C<, C>, C# for COLLECT's
-aggregations. These are the policies the engine evaluates.
+heads the rule numbers: U, F, A, P, R, O, C, and C+, C<, C>, C# for
+COLLECT's aggregations. These are the policies the engine evaluates.
+PRIORITY and OUTPUT ORDER rank the matching rules by an output's
+**Values**, which the Column inspector edits.
 
 - Double-click a cell to type in it. Return or leaving the cell writes it.
   An input's entry is unary tests (`< 10`, `[1..5]`, `"a","b"`,
@@ -307,7 +309,8 @@ aggregations. These are the policies the engine evaluates.
 - Click a column's heading or one of its cells, and the **Column**
   inspector edits it. An input has a label, the expression whose value the
   entries test, a type and its input variable (`cellInput` unless set). An
-  output has a label, a name and a type. **+ Input** and **+ Output** add a
+  output has a label, a name, a type and its values (`"high","low"`), in
+the order PRIORITY and OUTPUT ORDER rank them. **+ Input** and **+ Output** add a
   column after the current one of their kind, **− Column** removes it, and
   the Editor menu moves it among its kind. A rule's entries move, come and
   go with their columns.

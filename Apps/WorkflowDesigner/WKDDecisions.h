@@ -54,8 +54,8 @@ extern NSString * const WKDDmnEditorWillRenameNotification;
  * taken or not an XML name. */
 - (BOOL)renameDecision:(NSString *)decisionId to:(NSString *)newId error:(NSString **)reason;
 - (void)setName:(NSString *)name of:(NSString *)decisionId;
-/* UNIQUE, FIRST, ANY, RULE ORDER, COLLECT, and for COLLECT an aggregation
- * or nil. */
+/* UNIQUE, FIRST, ANY, RULE ORDER, COLLECT, PRIORITY or OUTPUT ORDER, and
+ * for COLLECT an aggregation or nil. */
 - (void)setHitPolicy:(NSString *)hitPolicy aggregation:(NSString *)aggregation of:(NSString *)decisionId;
 /* The decisions it requires, which are evaluated first. NO, with why, for
  * one the file does not define, or one that requires it in turn. */
@@ -72,8 +72,8 @@ extern NSString * const WKDDmnEditorWillRenameNotification;
 - (void)deleteColumn:(NSUInteger)column of:(NSString *)decisionId;
 /* The column to the index among the columns, among its own kind. */
 - (void)moveColumn:(NSUInteger)column to:(NSUInteger)index of:(NSString *)decisionId;
-/* A column's label, expression, typeRef, inputVariable or name; nil or
- * empty for none. */
+/* A column's label, expression, typeRef, inputVariable, or an output's
+ * name or outputValues; nil or empty for none. */
 - (void)setColumn:(NSUInteger)column property:(NSString *)property to:(NSString *)value of:(NSString *)decisionId;
 
 /* A rule of empty entries -- any input, no output -- at the index. */

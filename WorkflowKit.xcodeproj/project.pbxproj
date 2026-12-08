@@ -393,6 +393,7 @@
 		DECEC687F2880913C2FAE80B /* WFJobScheduler.m in WorkflowKit */ = { isa = PBXBuildFile; fileRef = D17750603559D834C0E42723 /* WFJobScheduler.m */; };
 		DEE2459FB558A9092E587151 /* WKDProperties.m in WorkflowDesigner */ = { isa = PBXBuildFile; fileRef = 2FD5AA5F8F1536B20EB87CCC /* WKDProperties.m */; };
 		DEF6659AA183ABC05B2F3083 /* WKDEditor+Types.m in WKUTests */ = { isa = PBXBuildFile; fileRef = 566A3393AB2C2FDD5A9F2289 /* WKDEditor+Types.m */; };
+		DFCB480FB38BA0627277A109 /* WFDmnBoxed.m in WorkflowKit */ = { isa = PBXBuildFile; fileRef = 1123DB50E464EF72C8034422 /* WFDmnBoxed.m */; };
 		E072A4F861AED46DD3E26589 /* WKDLayoutTests.m in WorkflowDesignerTests */ = { isa = PBXBuildFile; fileRef = E429B6036062E322C41BF768 /* WKDLayoutTests.m */; };
 		E09C7FA5C6871248BF479D82 /* WKUProcessEditorViewController.m in WorkflowDesigner */ = { isa = PBXBuildFile; fileRef = 7902A6B9097122605CBF3AFF /* WKUProcessEditorViewController.m */; };
 		E1B0A8841E361F28215352A0 /* WKDRowTable.xib in WorkflowDesigner */ = { isa = PBXBuildFile; fileRef = 1F8F96C24069B2C825350CFE /* WKDRowTable.xib */; };
@@ -590,6 +591,7 @@
 		0FE395E00ECEDFAAD2E5175F /* WFExpressionTextTests.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFExpressionTextTests.m; sourceTree = "<group>"; };
 		10068EAE79443A3858DCF10D /* WKDInspectorViewController.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WKDInspectorViewController.h; sourceTree = "<group>"; };
 		11089C4E623038990A14FC0E /* WKDNotation.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WKDNotation.h; sourceTree = "<group>"; };
+		1123DB50E464EF72C8034422 /* WFDmnBoxed.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFDmnBoxed.m; sourceTree = "<group>"; };
 		1289DE37EC202E36DE9793B1 /* WFTaskQuery.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WFTaskQuery.h; sourceTree = "<group>"; };
 		12C1B245DC037D9C42AF9837 /* WFBuiltDeployment.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFBuiltDeployment.m; sourceTree = "<group>"; };
 		12F1728DC8C53FC608096CEB /* WDSockets-posix.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "WDSockets-posix.m"; sourceTree = "<group>"; };
@@ -1496,6 +1498,7 @@
 				9B2EB4FEA20D061E714C1767 /* WFBpmnWriter.m */,
 				5181B8F8925F13EA729ED7E1 /* WFBpmnReader.m */,
 				14623503F8D06CC9A54D2436 /* WFDmn.m */,
+				1123DB50E464EF72C8034422 /* WFDmnBoxed.m */,
 				98EE11E08AD9EF77BEA1D6E4 /* WFCmmn.m */,
 				46562FCAF74704E8DA28E482 /* WFEntities.m */,
 				73088BE5CB96B1B9B60C9199 /* WFCommandContext.m */,
@@ -2249,6 +2252,7 @@
 				28E314855ECA0CA212529FA1 /* WFBpmnWriter.m in WorkflowKit */,
 				A9FEBE3FA86229512B02F6F2 /* WFBpmnReader.m in WorkflowKit */,
 				E491A232D003FCF2C247FE19 /* WFDmn.m in WorkflowKit */,
+				DFCB480FB38BA0627277A109 /* WFDmnBoxed.m in WorkflowKit */,
 				E2168C33AA8A231A8F2FD6A4 /* WFCmmn.m in WorkflowKit */,
 				9B2109DA4FA38D78E47C4F18 /* WFEntities.m in WorkflowKit */,
 				6E1AA21AE7EA28F91B1ECDD1 /* WFCommandContext.m in WorkflowKit */,

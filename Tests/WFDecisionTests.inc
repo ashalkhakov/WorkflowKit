@@ -71,6 +71,33 @@ WFRetaggedDmn(NSData *dmn, NSString *key, NSString *versionTag)
 	return [engine.historyService historicVariablesForProcessInstance:instance.processInstanceId];
 }
 
+/* A decision service deploys as a decision of its own: a business rule
+ * task calls it by its key, and it calls a business knowledge model. */
+- (void)testABusinessRuleTaskCallsADecisionService
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSString *dmn =
+		@"<definitions xmlns=\"https://www.omg.org/spec/DMN/20191111/MODEL/\" id=\"d\" name=\"D\" namespace=\"n\">"
+		@"<inputData id=\"amountData\" name=\"amount\"><variable name=\"amount\"/></inputData>"
+		@"<businessKnowledgeModel id=\"limit\" name=\"Limit\"><variable name=\"Limit\"/>"
+		@"<encapsulatedLogic><formalParameter name=\"tier\"/>"
+		@"<literalExpression><text>if tier = \"gold\" then 5000 else 1000</text></literalExpression>"
+		@"</encapsulatedLogic></businessKnowledgeModel>"
+		@"<decision id=\"outcome\" name=\"outcome\"><variable name=\"outcome\"/>"
+		@"<knowledgeRequirement><requiredKnowledge href=\"#limit\"/></knowledgeRequirement>"
+		@"<literalExpression><text>if amount &lt;= Limit(\"gold\") then \"approved\" else \"review\"</text>"
+		@"</literalExpression></decision>"
+		@"<decisionService id=\"approval\" name=\"Approval\"><outputDecision href=\"#outcome\"/>"
+		@"<inputData href=\"#amountData\"/></decisionService></definitions>";
+	[self deploy:@{ @"approval.dmn": [dmn dataUsingEncoding:NSUTF8StringEncoding],
+	                @"deciding.bpmn": [self decidingProcess:nil] }
+	      engine:engine name:@"service"];
+	XCTAssertEqualObjects([[self decide:@{ @"amount": @3000 } engine:engine] objectForKey:@"result"],
+		(@{ @"outcome": @"approved" }));
+	XCTAssertEqualObjects([[self decide:@{ @"amount": @9000 } engine:engine] objectForKey:@"result"],
+		(@{ @"outcome": @"review" }));
+}
+
 - (void)testDeploysDecisionsBesideProcesses
 {
 	WFProcessEngine *engine = [self engineWithHandler:nil];

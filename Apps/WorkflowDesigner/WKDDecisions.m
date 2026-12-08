@@ -14,7 +14,8 @@ WKDDmnHitPolicies(void)
 	return @[ @[ @"UNIQUE", @"", @"Unique" ], @[ @"FIRST", @"", @"First" ], @[ @"ANY", @"", @"Any" ],
 	          @[ @"RULE ORDER", @"", @"Rule order" ], @[ @"COLLECT", @"", @"Collect" ],
 	          @[ @"COLLECT", @"SUM", @"Collect (sum)" ], @[ @"COLLECT", @"MIN", @"Collect (min)" ],
-	          @[ @"COLLECT", @"MAX", @"Collect (max)" ], @[ @"COLLECT", @"COUNT", @"Collect (count)" ] ];
+	          @[ @"COLLECT", @"MAX", @"Collect (max)" ], @[ @"COLLECT", @"COUNT", @"Collect (count)" ],
+	          @[ @"PRIORITY", @"", @"Priority" ], @[ @"OUTPUT ORDER", @"", @"Output order" ] ];
 }
 
 static NSString *
@@ -353,17 +354,20 @@ static BOOL WKDDmnChecksAgreement = NO;
 		return;
 	}
 	NSDictionary *actions = @{ @"label": @"Label", @"expression": @"Input Expression", @"typeRef": @"Type",
-	                           @"inputVariable": @"Input Variable", @"name": @"Output Name" };
+	                           @"inputVariable": @"Input Variable", @"name": @"Output Name",
+	                           @"outputValues": @"Output Values" };
 	if ([actions objectForKey:property] == nil || (output && ([property isEqualToString:@"expression"]
 	                                                         || [property isEqualToString:@"inputVariable"]))
-	    || (!output && [property isEqualToString:@"name"])) {
+	    || (!output && ([property isEqualToString:@"name"] || [property isEqualToString:@"outputValues"]))) {
 		return;
 	}
 	[self change:[actions objectForKey:property] of:decisionId with:^(WKDDmnDecision *changed) {
 		WKDDmnColumn *clause = [changed.columns objectAtIndex:column];
 		[clause willChange];
-		if ([property isEqualToString:@"expression"]) {
-			clause.expression = WKDTrimmed(value);
+		if ([property isEqualToString:@"expression"] || [property isEqualToString:@"outputValues"]) {
+			[clause setValue:[property isEqualToString:@"expression"] ? WKDTrimmed(value)
+			                                                          : WKDNonEmpty(WKDTrimmed(value))
+			          forKey:property];
 		} else {
 			[clause setValue:WKDNonEmpty(value) forKey:property];
 		}

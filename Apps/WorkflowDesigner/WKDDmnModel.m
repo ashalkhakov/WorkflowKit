@@ -77,7 +77,7 @@ NSString * const WKDDmnDINamespace = @"http://www.omg.org/spec/DMN/20180521/DI/"
 {
 	return [[super journalKeys] arrayByAddingObjectsFromArray:@[
 		@"decision", @"columnId", @"output", @"label", @"typeRef", @"expression", @"inputVariable", @"name",
-		@"expressionElement", @"expressionId" ]];
+		@"outputValues", @"expressionElement", @"expressionId" ]];
 }
 
 - (NSString *)title

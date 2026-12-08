@@ -100,6 +100,10 @@ WFFeelLiteralText(id value)
 	if (WFFeelIsTemporal(value)) {
 		return [NSString stringWithFormat:@"@\"%@\"", WFFeelTemporalText(value)];
 	}
+	if ([value isKindOfClass:[WFFeelFunctionValue class]]) {
+		return [NSString stringWithFormat:@"function(%@)",
+			[[value parameters] componentsJoinedByString:@", "]];
+	}
 	if ([value isKindOfClass:[NSArray class]]) {
 		NSMutableArray *items = [NSMutableArray array];
 		for (id item in value) {
@@ -116,6 +120,71 @@ WFFeelLiteralText(id value)
 		return [NSString stringWithFormat:@"{%@}", [entries componentsJoinedByString:@", "]];
 	}
 	return [value description];
+}
+
+@implementation WFFeelFunctionValue
+{
+	id (^_body)(NSArray *arguments);
+}
+
++ (instancetype)functionWithParameters:(NSArray<NSString *> *)parameters
+                                  body:(id (^)(NSArray *arguments))body
+{
+	WFFeelFunctionValue *function = [[self alloc] init];
+	function->_parameters = [parameters copy] ?: @[];
+	function->_body = [body copy];
+	return function;
+}
+
+- (id)applyTo:(NSArray *)arguments
+{
+	if ([arguments count] > [self.parameters count]) {
+		return [NSNull null];
+	}
+	NSMutableArray *padded = [NSMutableArray arrayWithArray:arguments ?: @[]];
+	while ([padded count] < [self.parameters count]) {
+		[padded addObject:[NSNull null]];
+	}
+	/* A function that calls itself without end is null, not a crash. */
+	static __thread int depth = 0;
+	if (depth >= 500) {
+		return [NSNull null];
+	}
+	depth++;
+	id result = _body(padded);
+	depth--;
+	return result ?: [NSNull null];
+}
+
+- (NSString *)description
+{
+	return WFFeelLiteralText(self);
+}
+
+@end
+
+id
+WFFeelApply(id function, NSArray *arguments, NSArray<NSString *> *names)
+{
+	if (![function isKindOfClass:[WFFeelFunctionValue class]]) {
+		return [NSNull null];
+	}
+	WFFeelFunctionValue *f = function;
+	if (names == nil) {
+		return [f applyTo:arguments];
+	}
+	NSMutableArray *positional = [NSMutableArray array];
+	for (NSUInteger i = 0; i < [f.parameters count]; i++) {
+		[positional addObject:[NSNull null]];
+	}
+	for (NSUInteger i = 0; i < [names count]; i++) {
+		NSUInteger at = [f.parameters indexOfObject:[names objectAtIndex:i]];
+		if (at == NSNotFound) {
+			return [NSNull null];
+		}
+		[positional replaceObjectAtIndex:at withObject:[arguments objectAtIndex:i]];
+	}
+	return [f applyTo:positional];
 }
 
 @implementation WFFeelRange
@@ -146,10 +215,6 @@ WFFeelOrder(id a, id b, NSComparisonResult *result)
 	}
 	if ([a isKindOfClass:[NSString class]] && [b isKindOfClass:[NSString class]]) {
 		*result = [(NSString *)a compare:b options:NSLiteralSearch];
-		return YES;
-	}
-	if ([a isKindOfClass:[NSDate class]] && [b isKindOfClass:[NSDate class]]) {
-		*result = [(NSDate *)a compare:b];
 		return YES;
 	}
 	return WFFeelTemporalOrder(a, b, result);
@@ -626,8 +691,30 @@ WFFeelEval(WFFeelNode *node, WFFeelScope *scope)
 		for (WFFeelNode *argument in c) {
 			[arguments addObject:WFFeelEval(argument, scope)];
 		}
-		return WFFeelCall(node.name, arguments);
+		return node.names != nil ? WFFeelCallNamed(node.name, arguments, node.names)
+			: WFFeelCall(node.name, arguments);
 	}
+	case WFFeelNodeInvoke: {
+		id callee = WFFeelEval([c objectAtIndex:0], scope);
+		NSMutableArray *arguments = [NSMutableArray array];
+		for (NSUInteger i = 1; i < [c count]; i++) {
+			[arguments addObject:WFFeelEval([c objectAtIndex:i], scope)];
+		}
+		return WFFeelApply(callee, arguments, node.names);
+	}
+	case WFFeelNodeFunction: {
+		/* A closure: its body sees its parameters, then the names where it
+		 * was defined -- a context's later entries too, so it may call
+		 * itself by its entry's name. */
+		NSArray *parameters = node.names;
+		WFFeelNode *body = [c objectAtIndex:0];
+		return [WFFeelFunctionValue functionWithParameters:parameters body:^id(NSArray *arguments) {
+			NSDictionary *bindings = [NSDictionary dictionaryWithObjects:arguments forKeys:parameters];
+			return WFFeelEval(body, [WFFeelScope scope:bindings parent:scope]);
+		}];
+	}
+	case WFFeelNodeInstanceOf:
+		return WFFeelBool(WFFeelIsInstanceOf(WFFeelEval([c objectAtIndex:0], scope), node.name));
 	case WFFeelNodeNegate: {
 		id value = WFFeelEval([c objectAtIndex:0], scope);
 		return WFFeelTemporalNegate(value)

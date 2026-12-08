@@ -38,8 +38,10 @@
  * name its entries see the value under besides ?. */
 @property (nonatomic, readonly, copy) NSString *expression;
 @property (nonatomic, readonly, copy) NSString *inputVariable;
-/* An output's. */
+/* An output's, and its outputValues' text, the values it may have,
+ * highest priority first ("high","medium","low"); nil for none. */
 @property (nonatomic, readonly, copy) NSString *name;
+@property (nonatomic, readonly, copy) NSString *outputValues;
 /* What the column is called: its label, else its expression or name. */
 @property (nonatomic, readonly, copy) NSString *title;
 @end

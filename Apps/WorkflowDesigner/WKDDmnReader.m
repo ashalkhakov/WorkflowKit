@@ -126,6 +126,8 @@ WKDFindLocal(NSXMLElement *element, NSString *local)
 			column.label = WKDAttribute(output, @"label");
 			column.typeRef = WKDAttribute(output, @"typeRef");
 			column.name = WKDAttribute(output, @"name");
+			NSXMLElement *values = WKDChild(output, dmn, @"outputValues");
+			column.outputValues = values != nil && [WKDDmnText(values) length] > 0 ? WKDDmnText(values) : nil;
 			[decision.outputList addObject:column];
 		}
 		for (NSXMLElement *carrier in WKDChildren(table, dmn, @"rule")) {
