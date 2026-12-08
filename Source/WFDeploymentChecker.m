@@ -5,6 +5,7 @@
 #import "WFCase.h"
 #import "WFFlowElements.h"
 #import "WFTimers.h"
+#import "WFStructureAdvisor.h"
 
 BOOL
 WFIsBpmnResource(NSString *name)
@@ -117,6 +118,7 @@ WFErrorNamingElement(NSError *error)
 @property (nonatomic, readwrite, copy) NSString *message;
 @property (nonatomic, readwrite) NSUInteger line;
 @property (nonatomic, readwrite) NSUInteger column;
+@property (nonatomic, readwrite) BOOL isAdvice;
 @end
 
 @implementation WFProblem
@@ -134,7 +136,7 @@ WFErrorNamingElement(NSError *error)
 	if (self.line > 0) {
 		[text appendFormat:@":%lu:%lu", (unsigned long)self.line, (unsigned long)self.column];
 	}
-	[text appendFormat:@": error: %@", self.message];
+	[text appendFormat:@": %@: %@", self.isAdvice ? @"warning" : @"error", self.message];
 	return text;
 }
 
@@ -191,7 +193,7 @@ WFByPlace(id a, id b, void *context)
 
 @implementation WFDeploymentChecker
 
-+ (void)add:(NSError *)error resource:(NSString *)name text:(NSString *)text to:(NSMutableArray *)problems
++ (WFProblem *)add:(NSError *)error resource:(NSString *)name text:(NSString *)text to:(NSMutableArray *)problems
 {
 	error = WFErrorNamingElement(error);
 	WFProblem *problem = [[WFProblem alloc] init];
@@ -203,10 +205,17 @@ WFByPlace(id a, id b, void *context)
 	problem.line = line;
 	problem.column = column;
 	[problems addObject:problem];
+	return problem;
 }
 
 + (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources
 {
+	return [self problemsInResources:resources advice:NO];
+}
+
++ (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources advice:(BOOL)advice
+{
+	NSMutableArray *advised = [NSMutableArray array];
 	NSMutableArray *problems = [NSMutableArray array];
 	NSMutableSet *processKeys = [NSMutableSet set], *decisionKeys = [NSMutableSet set];
 	NSMutableSet *caseKeys = [NSMutableSet set];
@@ -234,6 +243,17 @@ WFByPlace(id a, id b, void *context)
 			}
 			[located sortUsingFunction:WFByPlace context:NULL];
 			[problems addObjectsFromArray:located];
+			/* Advice on what would be taken as it is. */
+			if (advice && [located count] == 0) {
+				NSMutableArray *notes = [NSMutableArray array];
+				for (WFProcessDefinition *definition in definitions) {
+					for (NSError *note in [WFStructureAdvisor adviceOn:definition]) {
+						[self add:note resource:name text:text to:notes].isAdvice = YES;
+					}
+				}
+				[notes sortUsingFunction:WFByPlace context:NULL];
+				[advised addObjectsFromArray:notes];
+			}
 		} else if (WFIsDmnResource(name)) {
 			NSError *error = nil;
 			NSArray *decisions = [WFDmnReader decisionsFromData:data error:&error];
@@ -266,6 +286,7 @@ WFByPlace(id a, id b, void *context)
 			}
 		}
 	}
+	[problems addObjectsFromArray:advised];
 	return problems;
 }
 

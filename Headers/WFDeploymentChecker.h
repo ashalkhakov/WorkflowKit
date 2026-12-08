@@ -6,8 +6,9 @@
 #define WORKFLOWKIT_EXPORT FOUNDATION_EXPORT
 #endif
 
-/* Something the engine would refuse a deployment for: in which resource,
- * about which element, where in the file it is. */
+/* Something the engine would refuse a deployment for -- or, as advice,
+ * something about a process's structure that it runs as it is: in which
+ * resource, about which element, where in the file it is. */
 @interface WFProblem : NSObject
 /* The resource it is in; nil for the deployment as a whole (a process
  * defined twice). */
@@ -20,7 +21,12 @@
  * problem is not an element's or the element is not found. */
 @property (nonatomic, readonly) NSUInteger line;
 @property (nonatomic, readonly) NSUInteger column;
-/* As compilers say it: "order.bpmn:12:5: error: ship: no outgoing flow". */
+/* Advice rather than a refusal: where a process is not well-formed
+ * (WFStructureAdvisor's conditions: one start and one end event, splits
+ * and merges in blocks, ...). It does not stop a deployment. */
+@property (nonatomic, readonly) BOOL isAdvice;
+/* As compilers say it: "order.bpmn:12:5: error: ship: no outgoing flow",
+ * and "warning:" for advice. */
 @property (nonatomic, readonly, copy) NSString *description;
 @end
 
@@ -30,7 +36,11 @@
  * resource's decisions, the forms the processes name, keys defined twice.
  * An empty list is a deployment the repository takes. For the designer's
  * problems and for building processes with an application (wf-build).
+ * With advice, each process the repository would take is also checked for
+ * being well-formed, and what is not comes after the refusals as advice,
+ * which a deployment is taken with.
  */
 @interface WFDeploymentChecker : NSObject
 + (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources;
++ (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources advice:(BOOL)advice;
 @end

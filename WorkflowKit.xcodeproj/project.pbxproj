@@ -170,6 +170,7 @@
 		55542E6A407A07D7165486BC /* WFHistoryRecorder.m in WorkflowKit */ = { isa = PBXBuildFile; fileRef = 7024E5B4A6E885436E737655 /* WFHistoryRecorder.m */; };
 		561A3C7BB1DA6F88E987CFFD /* WFFeelTemporal.m in WorkflowKit */ = { isa = PBXBuildFile; fileRef = 005AA8ED835C0C66AD59D791 /* WFFeelTemporal.m */; };
 		5634609D48FEA78525FD3DE5 /* WKDOutlineView.xib in WKUTests */ = { isa = PBXBuildFile; fileRef = 750E391529FEDAAF2C462FCE /* WKDOutlineView.xib */; };
+		56524AD581BAA681F2842644 /* WFStructureAdviceTests.m in WorkflowKitTests */ = { isa = PBXBuildFile; fileRef = E26EF7AFEF9CA39B7650F528 /* WFStructureAdviceTests.m */; };
 		57914A4623D9657FD204A738 /* WKDRowExpression.xib in WorkflowDesigner */ = { isa = PBXBuildFile; fileRef = DB0A599E899E5FC88218F565 /* WKDRowExpression.xib */; };
 		57EB1C7FC3D61FE59FC5D400 /* WKDEditor+Lanes.m in WKUTests */ = { isa = PBXBuildFile; fileRef = 8106FE300C5479A2FB0A9A8C /* WKDEditor+Lanes.m */; };
 		58762952055BC69CC7491F28 /* WKDDmnModel.m in WKUTests */ = { isa = PBXBuildFile; fileRef = E482A3CDB0308BA1BE8D4F09 /* WKDDmnModel.m */; };
@@ -427,6 +428,7 @@
 		EE3DDAADB8B80006467BBF74 /* WKDRowTable.xib in WKUTests */ = { isa = PBXBuildFile; fileRef = 1F8F96C24069B2C825350CFE /* WKDRowTable.xib */; };
 		F075D76F1C8E3337FF7DDAE6 /* LSPKit.framework in WKUTests */ = { isa = PBXBuildFile; fileRef = CDE4B85AD8B40D63AD13133B /* LSPKit.framework */; };
 		F083120F0F557B362261C63F /* WKDDmnModelCheck.m in WorkflowDesignerTests */ = { isa = PBXBuildFile; fileRef = 912A9427198EF5133995155F /* WKDDmnModelCheck.m */; };
+		F2FCB5E955677ADA1EF3726C /* WFStructureAdvisor.m in WorkflowKit */ = { isa = PBXBuildFile; fileRef = BA3CB2E0E7A0B084851DB51D /* WFStructureAdvisor.m */; };
 		F416088620E26E1CFEFB72F3 /* WorkflowKit.xcdatamodeld in WorkflowKit */ = { isa = PBXBuildFile; fileRef = EBA0AA6EBDB0FF2CB12DC371 /* WorkflowKit.xcdatamodeld */; };
 		F44365E5D09B43DAE9E14077 /* WKDEditor+Clipboard.m in WorkflowDesigner */ = { isa = PBXBuildFile; fileRef = A2885CA43D32F55CA8C20B40 /* WKDEditor+Clipboard.m */; };
 		F497F54A53ABBAC67075FF28 /* WKDRuleGrid.xib in WKUTests */ = { isa = PBXBuildFile; fileRef = 02638565AD70B0C372C8C3F4 /* WKDRuleGrid.xib */; };
@@ -848,6 +850,7 @@
 		B8D0A5DE018222258DFD43FC /* WDFormWindowController.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WDFormWindowController.m; sourceTree = "<group>"; };
 		B910567C320CC2B6AF4CD8B1 /* WKDColumnViewController.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WKDColumnViewController.h; sourceTree = "<group>"; };
 		B9FFDB8C59135A98D2CE7D30 /* ODataIncrementalStore.xcframework */ = { isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ODataIncrementalStore.xcframework; path = .deps/ODataIncrementalStore.xcframework; sourceTree = SOURCE_ROOT; };
+		BA3CB2E0E7A0B084851DB51D /* WFStructureAdvisor.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFStructureAdvisor.m; sourceTree = "<group>"; };
 		BB3E30CFFF5F9194CAD32487 /* WDDiagramView.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WDDiagramView.h; sourceTree = "<group>"; };
 		BB442E5B170F8CCB7680C9C5 /* WKDBpmnWriter.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WKDBpmnWriter.m; sourceTree = "<group>"; };
 		BBB5AB7273C12ED407ADBA3F /* WKDPalette.xib */ = { isa = PBXFileReference; lastKnownFileType = file.xib; path = WKDPalette.xib; sourceTree = "<group>"; };
@@ -891,6 +894,7 @@
 		DFF205533B80545D72F2CF22 /* WKDDecisions.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WKDDecisions.h; sourceTree = "<group>"; };
 		E019399656F10AACD6743EB4 /* WFFlowElements.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFFlowElements.m; sourceTree = "<group>"; };
 		E1D81AEC76F2D4CF11A1C7E6 /* WFTaskQueryTests.inc */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFTaskQueryTests.inc; sourceTree = "<group>"; };
+		E26EF7AFEF9CA39B7650F528 /* WFStructureAdviceTests.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFStructureAdviceTests.m; sourceTree = "<group>"; };
 		E2958DF9414D98CDEFD7803D /* WKDDecisionDetail.xib */ = { isa = PBXFileReference; lastKnownFileType = file.xib; path = WKDDecisionDetail.xib; sourceTree = "<group>"; };
 		E2B4B237BDA002E05DD8C104 /* WFFeelTests.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WFFeelTests.m; sourceTree = "<group>"; };
 		E330EEBB009E22B269CF3D4F /* Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -1221,6 +1225,7 @@
 				870953E3EF7EFEA7B4D9036A /* WFDmnTests.m */,
 				ED17C04AF79781B0AECFF36C /* WFCmmnTests.m */,
 				9029EDBF1DF0E8D21381BBA3 /* WFDeploymentCheckerTests.m */,
+				E26EF7AFEF9CA39B7650F528 /* WFStructureAdviceTests.m */,
 				35FF4FE6D5E73F21CE6C7862 /* WFBuiltDeploymentTests.m */,
 				ECCB17D2C3CAB41308A3DB4D /* WFInMemoryTests.m */,
 				82A4864EAEF5AEB472FAF8F3 /* WFSQLiteTests.m */,
@@ -1490,6 +1495,7 @@
 				2092E6C210C24A4CEEBB280A /* WFStore.m */,
 				E395F9BB0612F9119F6D7D37 /* WFRepositoryService.m */,
 				41597E948C47566906022324 /* WFDeploymentChecker.m */,
+				BA3CB2E0E7A0B084851DB51D /* WFStructureAdvisor.m */,
 				91178EC71190EE2CF1057D6F /* WFModelForms.m */,
 				300F7222C2722FB666347D04 /* WFModelFormHandler.m */,
 				12C1B245DC037D9C42AF9837 /* WFBuiltDeployment.m */,
@@ -2219,6 +2225,7 @@
 				023798B39F8F5E26E29B7ED1 /* WFDmnTests.m in WorkflowKitTests */,
 				4E797515789DA63C2B993F69 /* WFCmmnTests.m in WorkflowKitTests */,
 				FF8C9902A3FE663C0CE9D978 /* WFDeploymentCheckerTests.m in WorkflowKitTests */,
+				56524AD581BAA681F2842644 /* WFStructureAdviceTests.m in WorkflowKitTests */,
 				0A68AD28531270F757435EB2 /* WFBuiltDeploymentTests.m in WorkflowKitTests */,
 				C5A73C8F288F127A73DEACDA /* WFInMemoryTests.m in WorkflowKitTests */,
 				9680E7E0B664F918E2163DB9 /* WFSQLiteTests.m in WorkflowKitTests */,
@@ -2244,6 +2251,7 @@
 				19D0DC221431404CE4BCA2DA /* WFStore.m in WorkflowKit */,
 				1AA46029452D46D7C9069E3B /* WFRepositoryService.m in WorkflowKit */,
 				A1BE9728E25E7087266B9168 /* WFDeploymentChecker.m in WorkflowKit */,
+				F2FCB5E955677ADA1EF3726C /* WFStructureAdvisor.m in WorkflowKit */,
 				24BCDB3A372F95CEB68702E6 /* WFModelForms.m in WorkflowKit */,
 				AFE73EFC134E4B6DE6A13FD9 /* WFModelFormHandler.m in WorkflowKit */,
 				2E5AD432877520D9B702C4BB /* WFBuiltDeployment.m in WorkflowKit */,

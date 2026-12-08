@@ -12,6 +12,20 @@
 @interface WKDProcessEditorTests : XCTestCase
 @end
 
+static NSString *const WKDTwoEndsFile =
+	@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	@"<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"d\">\n"
+	@"  <bpmn:process id=\"order\" isExecutable=\"true\">\n"
+	@"    <bpmn:startEvent id=\"s\"/>\n"
+	@"    <bpmn:exclusiveGateway id=\"x\"/>\n"
+	@"    <bpmn:endEvent id=\"yes\"/>\n"
+	@"    <bpmn:endEvent id=\"no\"/>\n"
+	@"    <bpmn:sequenceFlow id=\"f1\" sourceRef=\"s\" targetRef=\"x\"/>\n"
+	@"    <bpmn:sequenceFlow id=\"f2\" sourceRef=\"x\" targetRef=\"yes\"/>\n"
+	@"    <bpmn:sequenceFlow id=\"f3\" sourceRef=\"x\" targetRef=\"no\"/>\n"
+	@"  </bpmn:process>\n"
+	@"</bpmn:definitions>\n";
+
 @implementation WKDProcessEditorTests
 
 - (WKDProcessEditor *)modeller
@@ -107,7 +121,8 @@
 	/* review's outgoing flow gone: it ends nowhere. */
 	[editor.editor deleteElements:@[ @"f2" ]];
 	[editor checkNow];
-	XCTAssertGreaterThan([editor.problems count], [before count], @"%@", editor.problems);
+	XCTAssertEqualObjects([before valueForKey:@"isAdvice"], (@[ @YES, @YES ]), @"only advice before: %@", before);
+	XCTAssertFalse([[editor.problems firstObject] isAdvice], @"%@", editor.problems);
 	XCTAssertTrue([[editor.problems valueForKey:@"elementId"] containsObject:@"review"], @"%@", editor.problems);
 	XCTAssertEqualObjects([[editor.problems firstObject] resourceName], @"order.bpmn");
 	XCTAssertNotNil(editor.problem);
@@ -115,6 +130,23 @@
 	[editor checkNow];
 	XCTAssertEqual(told, (NSUInteger)1, @"the same problems are no news");
 	[[NSNotificationCenter defaultCenter] removeObserver:observer];
+}
+
+/* Advice on the structure comes after the problems, and does not make the
+ * process one the engine refuses. */
+- (void)testAdviceIsNoProblem
+{
+	NSError *error = nil;
+	WKDProcessEditor *editor = [[WKDProcessEditor alloc] initWithData:[WKDTwoEndsFile dataUsingEncoding:NSUTF8StringEncoding]
+	                                                      undoManager:nil error:&error];
+	XCTAssertNotNil(editor, @"%@", error);
+	[editor checkNow];
+	XCTAssertEqual([editor.problems count], (NSUInteger)2, @"two end events, a decision closed by no merge: %@",
+	               editor.problems);
+	for (WFProblem *problem in editor.problems) {
+		XCTAssertTrue(problem.isAdvice, @"%@", problem);
+	}
+	XCTAssertNil(editor.problem, @"the engine runs it");
 }
 
 @end

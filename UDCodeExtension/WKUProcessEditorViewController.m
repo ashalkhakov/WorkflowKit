@@ -305,6 +305,14 @@ static const CGFloat WKUOutlineMinimum = 160;
 		}
 		[parts addObject:problem == nil ? @"The engine runs this process."
 		                                : [NSString stringWithFormat:@"Not runnable: %@", problem]];
+		NSUInteger advice = 0;
+		for (WFProblem *each in self.processEditor.problems) {
+			advice += each.isAdvice ? 1 : 0;
+		}
+		if (problem == nil && advice > 0) {
+			[parts addObject:[NSString stringWithFormat:@"%lu note%@ on its structure", (unsigned long)advice,
+				advice == 1 ? @"" : @"s"]];
+		}
 		if (selected > 1) {
 			[parts addObject:[NSString stringWithFormat:@"%lu selected", (unsigned long)selected]];
 		}

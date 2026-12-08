@@ -160,7 +160,7 @@ WKDReadProcess(NSData *data, NSUndoManager *undoManager, BOOL *laidOut, NSError 
 	NSMutableDictionary *resources = [NSMutableDictionary dictionaryWithDictionary:
 		self.resourcesBeside != nil ? self.resourcesBeside() ?: @{} : @{}];
 	[resources setObject:[self data] forKey:self.fileName ?: @"process.bpmn"];
-	NSArray *problems = [WFDeploymentChecker problemsInResources:resources];
+	NSArray *problems = [WFDeploymentChecker problemsInResources:resources advice:YES];
 	if ([[problems valueForKey:@"description"] isEqualToArray:[_problems valueForKey:@"description"]]) {
 		return;
 	}
@@ -171,7 +171,12 @@ WKDReadProcess(NSData *data, NSUndoManager *undoManager, BOOL *laidOut, NSError 
 
 - (NSString *)problem
 {
-	return [[_problems firstObject] message];
+	for (WFProblem *problem in _problems) {
+		if (!problem.isAdvice) {
+			return problem.message;
+		}
+	}
+	return nil;
 }
 
 @end

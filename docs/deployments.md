@@ -40,7 +40,7 @@ for: what the next step would fail on.
 the engine would take it, writes it as a `.wfdeployment`:
 
 ```sh
-wf-build [-name NAME] [-o OUTPUT.wfdeployment] DIRECTORY
+wf-build [-advice] [-name NAME] [-o OUTPUT.wfdeployment] DIRECTORY
 ```
 
 The name is the directory's, without an extension, unless `-name` gives
@@ -50,6 +50,16 @@ links each one to its line:
 
 ```
 loan-application.bpmn:42:7: error: underwrite: form underwrite.xhtml is not in the deployment
+```
+
+With `-advice` (`WF_ADVICE=yes` in the make fragment) it also says where a
+process it takes is not well-formed, as warnings that do not stop the
+build: one start and one end event, splits and merges in blocks, every
+element on a path from start to end (`WFStructureAdvisor.h`). The
+designer shows the same advice as warnings in UDCode's issues.
+
+```
+order-fulfilment.bpmn:13:5: warning: inStock: opens no block: its branches do not meet again at one exclusive gateway
 ```
 
 A `.wfdeployment` is a directory (`WFBuiltDeployment.h`): `Deployment.plist`,

@@ -55,7 +55,9 @@ WKUIssueKey(NSInteger line, NSString *message)
 		                    && ![problem.resourceName isEqualToString:fileName]
 			? [NSString stringWithFormat:@"%@: %@", problem.resourceName, problem.message] : problem.message;
 		[items addObject:[[UDDiagnosticItem alloc] initWithLine:line column:0 message:message
-		                                               severity:UDDiagnosticSeverityError source:_source]];
+		                                               severity:problem.isAdvice ? UDDiagnosticSeverityWarning
+		                                                                          : UDDiagnosticSeverityError
+		                                                 source:_source]];
 		if (problem.elementId != nil) {
 			[_elements setObject:problem.elementId forKey:WKUIssueKey(line, message)];
 		}

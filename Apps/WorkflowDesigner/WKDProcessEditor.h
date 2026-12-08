@@ -46,9 +46,11 @@ extern NSString * const WKDProcessEditorProblemsDidChangeNotification;
  * decisions beside it -- as deploying it would be. */
 @property (nonatomic, copy) NSString *fileName;
 @property (nonatomic, copy) NSDictionary<NSString *, NSData *> *(^resourcesBeside)(void);
-/* What the engine finds wrong, in the file's order; empty when nothing. */
+/* What the engine finds wrong, in the file's order, then its advice on the
+ * process's structure (WFProblem.isAdvice); empty when nothing. */
 @property (nonatomic, readonly, copy) NSArray<WFProblem *> *problems;
-/* The first problem's message, or nil: what a status line says. */
+/* The first problem's message, advice aside, or nil: what a status line
+ * says. */
 @property (nonatomic, readonly, copy) NSString *problem;
 /* Checked now, rather than a moment after the last change. */
 - (void)checkNow;

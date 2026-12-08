@@ -106,8 +106,10 @@ cancel and retry ([its README](Apps/WorkflowDesk/README.md)).
 **The designer** is UDCode's BPMN and DMN extension. It edits `.bpmn`
 and `.dmn` files as part of an application's project: canvas, outline,
 inspector, palette, decision tables, and the forms beside them. Its
-Issues navigator shows, as you edit, everything the engine would refuse
-([docs/UDCODE.md](docs/UDCODE.md)).
+Issues navigator shows, as you edit, everything the engine would refuse,
+and as warnings where a process is not well-formed: one start and one
+end event, splits and merges in blocks, every element on a path from
+start to end (`wf-build -advice` says the same) ([docs/UDCODE.md](docs/UDCODE.md)).
 
 ## What works
 

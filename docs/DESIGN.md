@@ -13,7 +13,7 @@ objects carry out.
 |---|---|
 | **Information holder** | Knows and answers facts: the flow elements, a definition, a decision, the public values the services answer (`WFProcessInstance`, `WFJob`, `WFHistoric*`), the Core Data entities. |
 | **Structurer** | Keeps objects in relation and answers questions about the structure: `WFProcessDefinition` (nodes, flows, scopes, reach), the execution tree (`WFExecutionEntity`). |
-| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFDefinitionValidator`, `WFJobScheduler`, `WFConditionWatcher`, `WFMessageCorrelation`, `WFCompensation`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`. |
+| **Service provider** | Does one kind of work on request: `WFHistoryRecorder`, `WFDefinitionValidator`, `WFJobScheduler`, `WFConditionWatcher`, `WFMessageCorrelation`, `WFCompensation`, `WFMigration`, the readers and writers, the FEEL parser and evaluator, `WFDeploymentChecker`, `WFStructureAdvisor`. |
 | **Coordinator** | Hands work to others and keeps them in step without deciding it: `WFCommandContext`, `WFProcessEngine`. |
 | **Controller** | Decides what happens and directs others: the behaviours of the flow nodes (gateways, tasks, call activities, events, subprocesses, multi-instance bodies), a thrown error or escalation, a modification's instructions. |
 | **Interfacer** | Translates at a boundary: the services (the engine's API), `WFStore` (Core Data), `WFODataService` (HTTP), `WFBpmnReader`/`WFBpmnWriter` (XML). |
@@ -306,7 +306,21 @@ or a cardinality, parallel or sequential) and a standard loop.
 ### WFDeploymentChecker — service provider
 
 - **Decides:** what deploying the resources would find wrong, all of it,
-  without a store.
+  without a store; asked for advice, adds where a process it would take is
+  not well-formed, as advice that stops nothing.
+- **Collaborates with:** the readers, `WFModelForms`, `WFStructureAdvisor`.
+
+### WFStructureAdvisor — service provider
+
+- **Decides:** where a process, and each subprocess as a scope of its own,
+  is not well-formed, as El-Saber and Boronat define it (BM-FA 2014,
+  Definitions 3 and 4): one start and one end event; one flow out of a
+  start or boundary event and into an end event; one flow into and out of
+  an activity or intermediate event; a gateway that either splits or
+  merges; splits closed by merges of their kind in blocks of one entry and
+  one exit (dominators and postdominators of the scope's flow graph),
+  exclusive loops and interrupting boundary events merging back allowed;
+  every element on a path from the start to an end.
 
 ### WFStore — interfacer
 

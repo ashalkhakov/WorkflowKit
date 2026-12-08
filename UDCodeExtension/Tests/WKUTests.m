@@ -26,6 +26,11 @@
 #import "WKDDecisionListViewController.h"
 #import "WKDRuleGridViewController.h"
 #import "WKDFixtures.h"
+#if __has_include(<WorkflowKit/WorkflowKit.h>)
+#import <WorkflowKit/WorkflowKit.h>
+#else
+#import "WorkflowKit.h"
+#endif
 
 /* The window's side of what a tab asks of it: what it was asked to show,
  * and a DMN file's tab made for a URL shown, as UDCode's would be. */
@@ -315,6 +320,29 @@
 	tab.processEditor.selection.selectedIds = @[];
 	[tab revealDiagnostic:issue];
 	XCTAssertEqualObjects(tab.processEditor.selection.selectedIds, @[ @"review" ]);
+}
+
+/* Advice on the structure: warnings among the issues, and a note in the
+ * status line of a process the engine runs. */
+- (void)testAdviceIsAWarning
+{
+	/* The fixture ends at three end events. */
+	WKUProcessEditorViewController *tab = [self openProcess:WKDModellerFile at:nil];
+	[tab.processEditor checkNow];
+	NSArray<WFProblem *> *problems = tab.processEditor.problems;
+	NSUInteger advice = 0;
+	for (WFProblem *problem in problems) {
+		advice += problem.isAdvice ? 1 : 0;
+	}
+	XCTAssertNil(tab.processEditor.problem, @"%@", problems);
+	XCTAssertGreaterThan(advice, (NSUInteger)0, @"the fixture is not well-formed: %@", problems);
+	NSArray<UDDiagnosticItem *> *issues = _document.diagnosticStore.allDiagnostics;
+	XCTAssertEqual([issues count], [problems count]);
+	for (UDDiagnosticItem *issue in issues) {
+		XCTAssertEqual(issue.severity, UDDiagnosticSeverityWarning, @"%@", issue.message);
+	}
+	XCTAssertTrue([tab.status containsString:@"The engine runs this process."], @"%@", tab.status);
+	XCTAssertTrue([tab.status containsString:@"on its structure"], @"%@", tab.status);
 }
 
 /* The forms beside the file are checked with it, as deploying it would. */
