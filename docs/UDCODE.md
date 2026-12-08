@@ -50,7 +50,7 @@ spread over UDCode's window the way an Xcode editor's do:
 | The process's own settings | The inspector pane's next tab (P) |
 | The palette | The **Library** (View ▸ Show Library, ⇧⌘L) |
 | What the engine would refuse | The **Issues** navigator, each issue at the line of the element it is about; choosing one selects the element |
-| Where a process the engine runs is not well-formed (one start and one end event, splits and merges in blocks, every element on a path from start to end) | The **Issues** navigator, as warnings |
+| Where a process the engine runs is not well-formed (one start and one end event, splits and merges in blocks, every element on a path from start to end), and where it is not sound (a join waiting for ever, two tokens on a flow, a loop with no way out, an element that can never run) | The **Issues** navigator, as warnings |
 | Whether the engine runs the process, what the last command refused, and how many notes on its structure there are | The status line under the canvas |
 | A DMN file's decisions; the one chosen, and its decision table or literal expression | The tab |
 | The column chosen in a decision table | The inspector pane's tab after **File** (C) |

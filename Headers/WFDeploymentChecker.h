@@ -37,8 +37,8 @@
  * An empty list is a deployment the repository takes. For the designer's
  * problems and for building processes with an application (wf-build).
  * With advice, each process the repository would take is also checked for
- * being well-formed, and what is not comes after the refusals as advice,
- * which a deployment is taken with.
+ * being well-formed and sound, and what is not comes after the refusals as
+ * advice, which a deployment is taken with.
  */
 @interface WFDeploymentChecker : NSObject
 + (NSArray<WFProblem *> *)problemsInResources:(NSDictionary<NSString *, NSData *> *)resources;

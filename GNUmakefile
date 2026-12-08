@@ -42,6 +42,7 @@ WorkflowKit_OBJC_FILES = \
 	Source/WFRepositoryService.m \
 	Source/WFDeploymentChecker.m \
 	Source/WFStructureAdvisor.m \
+	Source/WFSoundnessChecker.m \
 	Source/WFModelForms.m \
 	Source/WFModelFormHandler.m \
 	Source/WFBuiltDeployment.m \

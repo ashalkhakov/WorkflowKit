@@ -13,7 +13,8 @@
  * nothing is written. It exits 0 when it wrote the deployment, 1 when the
  * deployment has problems, 2 when it was asked wrongly. With -advice it
  * also says, as warnings, where a process the deployment takes is not
- * well-formed (WFStructureAdvisor.h); they do not stop the build.
+ * well-formed (WFStructureAdvisor.h) or not sound (WFSoundnessChecker.h);
+ * they do not stop the build.
  */
 #import <Foundation/Foundation.h>
 #import "WorkflowKit.h"

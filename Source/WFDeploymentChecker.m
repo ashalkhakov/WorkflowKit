@@ -6,6 +6,7 @@
 #import "WFFlowElements.h"
 #import "WFTimers.h"
 #import "WFStructureAdvisor.h"
+#import "WFSoundnessChecker.h"
 
 BOOL
 WFIsBpmnResource(NSString *name)
@@ -247,7 +248,9 @@ WFByPlace(id a, id b, void *context)
 			if (advice && [located count] == 0) {
 				NSMutableArray *notes = [NSMutableArray array];
 				for (WFProcessDefinition *definition in definitions) {
-					for (NSError *note in [WFStructureAdvisor adviceOn:definition]) {
+					NSMutableArray *said = [[WFStructureAdvisor adviceOn:definition] mutableCopy];
+					[said addObjectsFromArray:[WFSoundnessChecker findingsOn:definition]];
+					for (NSError *note in said) {
 						[self add:note resource:name text:text to:notes].isAdvice = YES;
 					}
 				}

@@ -1,0 +1,249 @@
+#import <XCTest/XCTest.h>
+#import "WorkflowKit.h"
+
+/* The checker's findings on whether a process is sound
+ * (WFSoundnessChecker.h), found by exploring its states, as warnings that
+ * do not stop a deployment. */
+@interface WFSoundnessTests : XCTestCase
+@end
+
+@implementation WFSoundnessTests
+
+static NSString *
+WFProcess(NSString *body)
+{
+	return [NSString stringWithFormat:
+		@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		@"<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\"\n"
+		@"    xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\" id=\"d\">\n"
+		@"  <process id=\"order\" isExecutable=\"true\">\n%@  </process>\n</definitions>\n", body];
+}
+
+/* Flows written "a>b c>d", each with an id of its own: flow1, flow2, ... */
+static NSString *
+WFFlows(NSString *flows)
+{
+	NSMutableString *xml = [NSMutableString string];
+	NSUInteger n = 0;
+	for (NSString *flow in [flows componentsSeparatedByString:@" "]) {
+		NSArray *ends = [flow componentsSeparatedByString:@">"];
+		[xml appendFormat:@"    <sequenceFlow id=\"flow%lu\" sourceRef=\"%@\" targetRef=\"%@\"/>\n", (unsigned long)++n,
+			[ends objectAtIndex:0], [ends objectAtIndex:1]];
+	}
+	return xml;
+}
+
+/* What only the soundness check says. */
+static NSArray<NSString *> *
+WFSoundnessPhrases(void)
+{
+	return @[@"can never run", @"two tokens can be on it", @"waits for ever", @"a token stops here",
+		@"for ever without ending", @"is reached twice", @"states to explore"];
+}
+
+- (NSArray<NSString *> *)findingsInResources:(NSDictionary<NSString *, NSData *> *)resources
+{
+	NSMutableArray *findings = [NSMutableArray array];
+	for (WFProblem *problem in [WFDeploymentChecker problemsInResources:resources advice:YES]) {
+		XCTAssertTrue(problem.isAdvice, @"refused: %@", problem);
+		for (NSString *phrase in WFSoundnessPhrases()) {
+			if ([problem.message rangeOfString:phrase].location != NSNotFound) {
+				[findings addObject:problem.message];
+				break;
+			}
+		}
+	}
+	return findings;
+}
+
+- (NSArray<NSString *> *)findingsOn:(NSString *)xml
+{
+	return [self findingsInResources:@{ @"order.bpmn": [xml dataUsingEncoding:NSUTF8StringEncoding] }];
+}
+
+- (void)assertFindingsOn:(NSString *)xml contain:(NSString *)elementId saying:(NSString *)part
+{
+	NSArray *findings = [self findingsOn:xml];
+	for (NSString *message in findings) {
+		if ([message hasPrefix:[elementId stringByAppendingString:@": "]] && [message rangeOfString:part].location
+		    != NSNotFound) {
+			return;
+		}
+	}
+	XCTFail(@"no finding on %@ saying \"%@\" in %@", elementId, part, findings);
+}
+
+- (NSString *)example:(NSString *)path
+{
+	NSString *here = [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
+	return [NSString stringWithContentsOfFile:[here stringByAppendingPathComponent:
+		[@"../Examples/Processes" stringByAppendingPathComponent:path]] encoding:NSUTF8StringEncoding error:NULL];
+}
+
+/* The paper's own example is sound (BM-FA 2014, Section 5). */
+- (void)testTheReleaseBaselineIsSound
+{
+	NSString *xml = [self example:@"release-baseline/release-baseline.bpmn"];
+	XCTAssertNotNil(xml);
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+- (void)testBlocksAndLoopsAreSound
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><exclusiveGateway id=\"again\"/><parallelGateway id=\"fork\"/>\n"
+		@"    <userTask id=\"a\"/><userTask id=\"b\"/><parallelGateway id=\"join\"/><exclusiveGateway id=\"x\"/>\n"
+		@"    <endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>again again>fork fork>a fork>b a>join b>join join>x x>again x>e")]);
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+/* Definition 6 (i), the option to complete: a parallel join after a
+ * decision waits for the branch not taken. */
+- (void)testAJoinAfterADecisionWaitsForEver
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><exclusiveGateway id=\"x\"/><userTask id=\"a\"/>\n"
+		@"    <userTask id=\"b\"/><parallelGateway id=\"join\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>x x>a x>b a>join b>join join>e")]);
+	[self assertFindingsOn:xml contain:@"join" saying:@"waits for ever for a flow no token comes down (after s, x, "];
+	[self assertFindingsOn:xml contain:@"e" saying:@"can never run"];
+}
+
+/* A fork that loops back starts ever more tokens. */
+- (void)testAForkThatLoopsBackIsUnsafe
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><exclusiveGateway id=\"m\"/><userTask id=\"a\"/>\n"
+		@"    <parallelGateway id=\"fork\"/><userTask id=\"b\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>m m>a a>fork fork>m fork>b b>e")]);
+	NSArray *findings = [self findingsOn:xml];
+	XCTAssertTrue([[findings componentsJoinedByString:@"\n"] rangeOfString:@"two tokens can be on it at once"].location
+		!= NSNotFound, @"%@", findings);
+}
+
+- (void)testALoopThatCannotLeaveGoesOnForEver
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><parallelGateway id=\"fork\"/><exclusiveGateway id=\"m\"/>\n"
+		@"    <userTask id=\"a\"/><userTask id=\"b\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>fork fork>m m>a a>m fork>b b>e")]);
+	[self assertFindingsOn:xml contain:@"order" saying:@"can go on for ever without ending"];
+}
+
+/* Safeness: a parallel split's branches merged at an exclusive gateway
+ * run what follows twice (lack of synchronisation). */
+- (void)testAnExclusiveMergeAfterAForkIsUnsafe
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><parallelGateway id=\"fork\"/><userTask id=\"a\"/>\n"
+		@"    <userTask id=\"b\"/><exclusiveGateway id=\"merge\"/><userTask id=\"c\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>fork fork>a fork>b a>merge b>merge merge>c c>e")]);
+	[self assertFindingsOn:xml contain:@"flow6" saying:@"two tokens can be on it at once"];
+}
+
+/* Definition 6 (ii), proper completion: one end event reached by both of
+ * a fork's branches. */
+- (void)testAnEndReachedTwiceIsNotProperCompletion
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><parallelGateway id=\"fork\"/><userTask id=\"a\"/>\n"
+		@"    <userTask id=\"b\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>fork fork>a fork>b a>e b>e")]);
+	[self assertFindingsOn:xml contain:@"e" saying:@"is reached twice in one instance"];
+}
+
+/* Two end events, one for each of a fork's branches, end properly. */
+- (void)testEachBranchItsOwnEndIsSound
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><parallelGateway id=\"fork\"/><userTask id=\"a\"/>\n"
+		@"    <userTask id=\"b\"/><endEvent id=\"e1\"/><endEvent id=\"e2\"/>\n"
+		stringByAppendingString:WFFlows(@"s>fork fork>a fork>b a>e1 b>e2")]);
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+/* Inclusive joins fire once nothing more can come; a terminate end event
+ * ends the others' tokens. */
+- (void)testInclusiveBlocksAndTerminationAreSound
+{
+	NSString *xml = WFProcess(@"    <startEvent id=\"s\"/><inclusiveGateway id=\"or\" default=\"flow4\"/>\n"
+		@"    <userTask id=\"a\"/><userTask id=\"b\"/><userTask id=\"c\"/><inclusiveGateway id=\"join\"/>\n"
+		@"    <parallelGateway id=\"fork\"/><userTask id=\"d\"/><endEvent id=\"stop\"><terminateEventDefinition/></endEvent>\n"
+		@"    <userTask id=\"f\"/><endEvent id=\"e\"/>\n"
+		@"    <sequenceFlow id=\"flow1\" sourceRef=\"s\" targetRef=\"or\"/>\n"
+		@"    <sequenceFlow id=\"flow2\" sourceRef=\"or\" targetRef=\"a\"><conditionExpression>x</conditionExpression></sequenceFlow>\n"
+		@"    <sequenceFlow id=\"flow3\" sourceRef=\"or\" targetRef=\"b\"><conditionExpression>y</conditionExpression></sequenceFlow>\n"
+		@"    <sequenceFlow id=\"flow4\" sourceRef=\"or\" targetRef=\"c\"/>\n"
+		@"    <sequenceFlow id=\"flow5\" sourceRef=\"a\" targetRef=\"join\"/>\n"
+		@"    <sequenceFlow id=\"flow6\" sourceRef=\"b\" targetRef=\"join\"/>\n"
+		@"    <sequenceFlow id=\"flow7\" sourceRef=\"c\" targetRef=\"join\"/>\n"
+		@"    <sequenceFlow id=\"flow8\" sourceRef=\"join\" targetRef=\"fork\"/>\n"
+		@"    <sequenceFlow id=\"flow9\" sourceRef=\"fork\" targetRef=\"d\"/>\n"
+		@"    <sequenceFlow id=\"flow10\" sourceRef=\"fork\" targetRef=\"f\"/>\n"
+		@"    <sequenceFlow id=\"flow11\" sourceRef=\"d\" targetRef=\"stop\"/>\n"
+		@"    <sequenceFlow id=\"flow12\" sourceRef=\"f\" targetRef=\"e\"/>\n");
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+/* Boundary events: an interrupting one leaves instead of the activity, a
+ * non-interrupting one beside it; a thread it starts ends on its own. */
+- (void)testBoundaryEventsAreSound
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><userTask id=\"a\"/>\n"
+		@"    <boundaryEvent id=\"late\" attachedToRef=\"a\"><timerEventDefinition><timeDuration>PT1H</timeDuration>"
+		@"</timerEventDefinition></boundaryEvent>\n"
+		@"    <boundaryEvent id=\"nudge\" attachedToRef=\"a\" cancelActivity=\"false\"><timerEventDefinition>"
+		@"<timeDuration>PT1M</timeDuration></timerEventDefinition></boundaryEvent>\n"
+		@"    <userTask id=\"remind\"/><endEvent id=\"reminded\"/><userTask id=\"escalate\"/>\n"
+		@"    <exclusiveGateway id=\"m\"/><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>a a>m late>escalate escalate>m m>e nudge>remind remind>reminded")]);
+	XCTAssertEqualObjects([self findingsOn:xml], @[]);
+}
+
+/* A branch of a fork that may end early leaves the join waiting. */
+- (void)testABranchEndingEarlyLeavesItsJoinWaiting
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><parallelGateway id=\"fork\"/><userTask id=\"a\"/>\n"
+		@"    <userTask id=\"b\"/><parallelGateway id=\"join\"/><userTask id=\"c\"/><endEvent id=\"e\"/>\n"
+		@"    <exclusiveGateway id=\"x\"/><endEvent id=\"other\"/>\n"
+		stringByAppendingString:WFFlows(@"s>fork fork>a fork>x x>b x>other a>join b>join join>c c>e")]);
+	[self assertFindingsOn:xml contain:@"join" saying:@"waits for ever"];
+	XCTAssertEqual([[self findingsOn:xml] count], 1u, @"%@", [self findingsOn:xml]);
+}
+
+- (void)testSubprocessesAreScopesOfTheirOwn
+{
+	NSString *xml = WFProcess([@"    <startEvent id=\"s\"/><subProcess id=\"inner\">\n"
+		@"      <startEvent id=\"is\"/><exclusiveGateway id=\"ix\"/><userTask id=\"ia\"/><userTask id=\"ib\"/>\n"
+		@"      <parallelGateway id=\"ijoin\"/><endEvent id=\"ie\"/>\n"
+		@"      <sequenceFlow id=\"i1\" sourceRef=\"is\" targetRef=\"ix\"/>\n"
+		@"      <sequenceFlow id=\"i2\" sourceRef=\"ix\" targetRef=\"ia\"/>\n"
+		@"      <sequenceFlow id=\"i3\" sourceRef=\"ix\" targetRef=\"ib\"/>\n"
+		@"      <sequenceFlow id=\"i4\" sourceRef=\"ia\" targetRef=\"ijoin\"/>\n"
+		@"      <sequenceFlow id=\"i5\" sourceRef=\"ib\" targetRef=\"ijoin\"/>\n"
+		@"      <sequenceFlow id=\"i6\" sourceRef=\"ijoin\" targetRef=\"ie\"/>\n"
+		@"    </subProcess><endEvent id=\"e\"/>\n"
+		stringByAppendingString:WFFlows(@"s>inner inner>e")]);
+	[self assertFindingsOn:xml contain:@"ijoin" saying:@"waits for ever"];
+	XCTAssertEqual([[self findingsOn:xml] count], 2u, @"%@", [self findingsOn:xml]);
+}
+
+/* Every example deployment is sound. */
+- (void)testEveryExampleIsSound
+{
+	NSString *here = [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
+	NSString *examples = [here stringByAppendingPathComponent:@"../Examples/Processes"];
+	NSFileManager *manager = [NSFileManager defaultManager];
+	NSUInteger directories = 0;
+	for (NSString *name in [manager contentsOfDirectoryAtPath:examples error:NULL]) {
+		NSString *directory = [examples stringByAppendingPathComponent:name];
+		NSMutableDictionary *resources = [NSMutableDictionary dictionary];
+		for (NSString *file in [manager contentsOfDirectoryAtPath:directory error:NULL]) {
+			if (![file hasPrefix:@"."]) {
+				[resources setObject:[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:file]]
+				              forKey:file];
+			}
+		}
+		if ([resources count] > 0) {
+			directories++;
+			XCTAssertEqualObjects([self findingsInResources:resources], @[], @"%@", name);
+		}
+	}
+	XCTAssertGreaterThan(directories, 10u);
+}
+
+@end

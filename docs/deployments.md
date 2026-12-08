@@ -55,7 +55,10 @@ loan-application.bpmn:42:7: error: underwrite: form underwrite.xhtml is not in t
 With `-advice` (`WF_ADVICE=yes` in the make fragment) it also says where a
 process it takes is not well-formed, as warnings that do not stop the
 build: one start and one end event, splits and merges in blocks, every
-element on a path from start to end (`WFStructureAdvisor.h`). The
+element on a path from start to end (`WFStructureAdvisor.h`); and where it
+is not sound: a token stuck at a join, a loop with no way out, two tokens
+on one flow, an end event reached twice, an element that can never run,
+each with the steps that lead there (`WFSoundnessChecker.h`). The
 designer shows the same advice as warnings in UDCode's issues.
 
 ```
