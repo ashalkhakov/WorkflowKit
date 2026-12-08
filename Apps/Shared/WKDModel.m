@@ -240,6 +240,47 @@ WKDEndBounds(WKDNode *node, WKDLane *pool)
 
 @end
 
+@interface WKDDataAssociation ()
+@property (nonatomic, readwrite, copy) NSString *elementId;
+@property (nonatomic, readwrite, weak) WKDNode *source;
+@property (nonatomic, readwrite, weak) WKDNode *target;
+@property (nonatomic, readwrite, copy) NSArray<NSValue *> *waypoints;
+@end
+
+/* Where the line from the rectangle's centre towards the point leaves it. */
+static NSPoint
+WKDEdgeTowards(NSRect rect, NSPoint point)
+{
+	NSPoint centre = NSMakePoint(NSMidX(rect), NSMidY(rect));
+	double dx = point.x - centre.x, dy = point.y - centre.y;
+	if (dx == 0 && dy == 0) {
+		return centre;
+	}
+	double sx = dx != 0 ? (NSWidth(rect) / 2) / fabs(dx) : INFINITY;
+	double sy = dy != 0 ? (NSHeight(rect) / 2) / fabs(dy) : INFINITY;
+	double s = MIN(sx, sy);
+	return NSMakePoint(round(centre.x + dx * s), round(centre.y + dy * s));
+}
+
+@implementation WKDDataAssociation
+
+- (NSArray<NSValue *> *)routeFrom:(NSRect)source to:(NSRect)target
+{
+	NSArray *points = self.waypoints;
+	if ([points count] >= 2) {
+		NSRect near = NSInsetRect(source, -4, -4), farEnd = NSInsetRect(target, -4, -4);
+		if (NSPointInRect([[points firstObject] pointValue], near)
+		    && NSPointInRect([[points lastObject] pointValue], farEnd)) {
+			return points;
+		}
+	}
+	NSPoint from = WKDEdgeTowards(source, NSMakePoint(NSMidX(target), NSMidY(target)));
+	NSPoint to = WKDEdgeTowards(target, NSMakePoint(NSMidX(source), NSMidY(source)));
+	return @[ [NSValue valueWithPoint:from], [NSValue valueWithPoint:to] ];
+}
+
+@end
+
 @implementation WKDLane
 
 - (instancetype)init
@@ -323,6 +364,50 @@ WKDEndBounds(WKDNode *node, WKDLane *pool)
 - (WKDLane *)laneWithId:(NSString *)elementId
 {
 	return elementId != nil ? [_lanesById objectForKey:elementId] : nil;
+}
+
+- (NSArray<WKDDataAssociation *> *)dataAssociations
+{
+	NSMutableDictionary *edges = [NSMutableDictionary dictionary];
+	for (NSXMLNode *child in [self.plane children]) {
+		if (WKDIs(child, WKDBpmnDINamespace, @"BPMNEdge")) {
+			NSString *ref = WKDAttribute((NSXMLElement *)child, @"bpmnElement");
+			if (ref != nil && [edges objectForKey:ref] == nil) {
+				[edges setObject:child forKey:ref];
+			}
+		}
+	}
+	NSMutableArray *associations = [NSMutableArray array];
+	for (WKDNode *node in _nodeList) {
+		for (NSXMLElement *association in WKDChildren(node.element, WKDBpmnNamespace, nil)) {
+			BOOL input = [[association localName] isEqualToString:@"dataInputAssociation"];
+			if (!input && ![[association localName] isEqualToString:@"dataOutputAssociation"]) {
+				continue;
+			}
+			/* The reference at its far end: an input's source, an output's
+			 * target. */
+			NSString *refName = input ? @"sourceRef" : @"targetRef";
+			NSString *refId = [[WKDChild(association, WKDBpmnNamespace, refName) stringValue]
+				stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+			WKDNode *reference = [self nodeWithId:refId];
+			if (reference == nil || node == reference) {
+				continue;
+			}
+			WKDDataAssociation *drawn = [[WKDDataAssociation alloc] init];
+			drawn.elementId = WKDAttribute(association, @"id");
+			drawn.source = input ? reference : node;
+			drawn.target = input ? node : reference;
+			NSMutableArray *points = [NSMutableArray array];
+			for (NSXMLElement *waypoint in WKDChildren([edges objectForKey:drawn.elementId ?: @""], WKDDINamespace,
+			                                           @"waypoint")) {
+				[points addObject:[NSValue valueWithPoint:NSMakePoint(WKDNumber(waypoint, @"x"),
+				                                                      WKDNumber(waypoint, @"y"))]];
+			}
+			drawn.waypoints = points;
+			[associations addObject:drawn];
+		}
+	}
+	return associations;
 }
 
 - (NSArray<WKDFlow *> *)flowsOf:(WKDNode *)node
@@ -423,6 +508,13 @@ WKDEndBounds(WKDNode *node, WKDLane *pool)
 	for (WKDLane *lane in bands) {
 		if (lane.hasBounds) {
 			bounds = NSIsEmptyRect(bounds) ? lane.bounds : NSUnionRect(bounds, lane.bounds);
+		}
+	}
+	/* Flows routed around what they join. */
+	for (WKDFlow *flow in _flowList) {
+		for (NSValue *value in flow.waypoints) {
+			NSRect point = NSMakeRect([value pointValue].x, [value pointValue].y, 1, 1);
+			bounds = NSIsEmptyRect(bounds) ? point : NSUnionRect(bounds, point);
 		}
 	}
 	return bounds;

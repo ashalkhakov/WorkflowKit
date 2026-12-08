@@ -183,6 +183,28 @@ WFFlattenInto(NSMutableArray *flat, NSArray *list)
 	}
 }
 
+/* The context with the value at the path of keys, the entries on the way
+ * contexts themselves; nil where one is not. */
+static NSDictionary *
+WFContextPut(id context, NSArray *keys, id value)
+{
+	if (![context isKindOfClass:[NSDictionary class]] || [keys count] == 0
+	    || ![[keys objectAtIndex:0] isKindOfClass:[NSString class]]) {
+		return nil;
+	}
+	NSString *key = [keys objectAtIndex:0];
+	if ([keys count] > 1) {
+		value = WFContextPut([context objectForKey:key], [keys subarrayWithRange:NSMakeRange(1, [keys count] - 1)],
+		                     value);
+		if (value == nil) {
+			return nil;
+		}
+	}
+	NSMutableDictionary *copy = [context mutableCopy];
+	[copy setObject:value forKey:key];
+	return copy;
+}
+
 static NSDictionary<NSString *, WFFeelFunction> *
 WFFeelFunctions(void)
 {
@@ -494,6 +516,67 @@ WFFeelFunctions(void)
 			return flat;
 		};
 
+		/* Contexts (DMN 1.4, 10.3.4.10). */
+		f[@"get value"] = ^id(NSArray *a) {
+			if ([a count] != 2 || ![[a objectAtIndex:0] isKindOfClass:[NSDictionary class]]
+			    || ![[a objectAtIndex:1] isKindOfClass:[NSString class]]) {
+				return WFNull();
+			}
+			return [[a objectAtIndex:0] objectForKey:[a objectAtIndex:1]] ?: WFNull();
+		};
+		f[@"get entries"] = ^id(NSArray *a) {
+			if ([a count] != 1 || ![[a objectAtIndex:0] isKindOfClass:[NSDictionary class]]) {
+				return WFNull();
+			}
+			NSDictionary *context = [a objectAtIndex:0];
+			NSMutableArray *entries = [NSMutableArray array];
+			for (NSString *key in [[context allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+				[entries addObject:@{ @"key": key, @"value": [context objectForKey:key] }];
+			}
+			return entries;
+		};
+		f[@"context"] = ^id(NSArray *a) {
+			/* context(entries): a list of {key, value}; a key given twice
+			 * is null. */
+			if ([a count] != 1 || ![[a objectAtIndex:0] isKindOfClass:[NSArray class]]) {
+				return WFNull();
+			}
+			NSMutableDictionary *context = [NSMutableDictionary dictionary];
+			for (id entry in [a objectAtIndex:0]) {
+				id key = [entry isKindOfClass:[NSDictionary class]] ? [entry objectForKey:@"key"] : nil;
+				id value = [entry isKindOfClass:[NSDictionary class]] ? [entry objectForKey:@"value"] : nil;
+				if (![key isKindOfClass:[NSString class]] || value == nil || [context objectForKey:key] != nil) {
+					return WFNull();
+				}
+				[context setObject:value forKey:key];
+			}
+			return context;
+		};
+		f[@"context put"] = ^id(NSArray *a) {
+			/* context put(context, key, value), or keys, a path of them
+			 * into nested contexts (DMN 1.5). */
+			if ([a count] != 3) {
+				return WFNull();
+			}
+			id keys = [a objectAtIndex:1];
+			keys = [keys isKindOfClass:[NSString class]] ? @[ keys ] : keys;
+			return [keys isKindOfClass:[NSArray class]] ? (WFContextPut([a objectAtIndex:0], keys, [a objectAtIndex:2]) ?: WFNull())
+				: WFNull();
+		};
+		f[@"context merge"] = ^id(NSArray *a) {
+			if ([a count] != 1 || ![[a objectAtIndex:0] isKindOfClass:[NSArray class]]) {
+				return WFNull();
+			}
+			NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+			for (id context in [a objectAtIndex:0]) {
+				if (![context isKindOfClass:[NSDictionary class]]) {
+					return WFNull();
+				}
+				[merged addEntriesFromDictionary:context];
+			}
+			return merged;
+		};
+
 		/* Numbers. */
 		f[@"decimal"] = ^id(NSArray *a) {
 			long long scale = 0;
@@ -723,6 +806,10 @@ WFFeelParameters(void)
 			@"list contains": @[ @[ @"list", @"element" ] ],
 			@"index of": @[ @[ @"list", @"match" ] ],
 			@"sort": @[ @[ @"list", @"precedes" ] ],
+			@"get value": @[ @[ @"m", @"key" ] ], @"get entries": @[ @[ @"m" ] ],
+			@"context": @[ @[ @"entries" ] ],
+			@"context put": @[ @[ @"context", @"key", @"value" ], @[ @"context", @"keys", @"value" ] ],
+			@"context merge": @[ @[ @"contexts" ] ],
 			@"decimal": @[ @[ @"n", @"scale" ] ],
 			@"floor": n, @"ceiling": n, @"abs": n,
 			@"modulo": @[ @[ @"dividend", @"divisor" ] ],

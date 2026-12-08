@@ -38,6 +38,7 @@ WKDReadNodeValues(WKDNode *node)
 	NSString *interrupting = WKDAttribute(element, @"cancelActivity") ?: WKDAttribute(element, @"isInterrupting");
 	node.interrupting = ![interrupting isEqualToString:@"false"];
 	node.eventSubProcess = [WKDAttribute(element, @"triggeredByEvent") isEqualToString:@"true"];
+	node.dataState = WKDAttribute(WKDChild(element, WKDBpmnNamespace, @"dataState"), @"name");
 	NSXMLElement *loop = WKDChild(element, WKDBpmnNamespace, @"multiInstanceLoopCharacteristics");
 	node.loop = nil;
 	if (loop != nil) {
@@ -415,6 +416,7 @@ WKDReadFlowValues(WKDFlow *flow)
 		kept.interrupting = node.interrupting;
 		kept.eventSubProcess = node.eventSubProcess;
 		kept.loop = node.loop;
+		kept.dataState = node.dataState;
 		kept.parent = map(node.parent);
 		kept.process = node.process;
 		kept.host = map(node.host);

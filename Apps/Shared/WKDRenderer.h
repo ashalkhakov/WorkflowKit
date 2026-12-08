@@ -17,6 +17,8 @@
 @property (nonatomic) BOOL eventSubProcess;
 @property (nonatomic, copy) NSString *loop;
 @property (nonatomic, copy) NSString *name;
+/* A data object reference's state, shown under its name in brackets. */
+@property (nonatomic, copy) NSString *dataState;
 + (instancetype)lookOfType:(NSString *)type eventDefinition:(NSString *)eventDefinition;
 @end
 
@@ -30,6 +32,9 @@ void WKDDrawFlow(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor colo
 /* A name in a label's rectangle, as BPMN DI gives one: centred across it,
  * from its top, onto more lines than it is tall when the name needs them. */
 void WKDDrawLabel(id<DKSurface> surface, NSString *name, NSRect rect);
+/* A data object's name with its state under it, in brackets, as BPMN
+ * shows one; the name alone without a state. */
+NSString *WKDNameAndState(NSString *name, NSString *state);
 /* An association through the points in the colour: dotted, with an open
  * arrowhead when it is directed. */
 void WKDDrawAssociation(id<DKSurface> surface, NSArray<NSValue *> *points, DKColor color, BOOL directed);

@@ -47,6 +47,8 @@
 @property (nonatomic, readonly) BOOL eventSubProcess;
 /* multiInstanceLoopCharacteristics: parallel or sequential; standard; nil. */
 @property (nonatomic, readonly, copy) NSString *loop;
+/* A data object reference's dataState: the state it shows; nil for none. */
+@property (nonatomic, readonly, copy) NSString *dataState;
 /* The subprocess it is in; nil at the process's top level. */
 @property (nonatomic, readonly, weak) WKDNode *parent;
 /* The process it is in, whose pool it is drawn in. */
@@ -122,6 +124,23 @@
 @property (nonatomic, readonly) NSRect labelBounds;
 @end
 
+/*
+ * A data input or output association: what an activity or event reads
+ * from a data object or store, or writes to it. Read from the document as
+ * it is, it is drawn and not edited.
+ */
+@interface WKDDataAssociation : NSObject
+@property (nonatomic, readonly, copy) NSString *elementId;
+/* The data object or store reference read, and the element reading it; or
+ * the element writing, and the reference written. */
+@property (nonatomic, readonly, weak) WKDNode *source;
+@property (nonatomic, readonly, weak) WKDNode *target;
+@property (nonatomic, readonly, copy) NSArray<NSValue *> *waypoints;
+/* Its route between its ends where they are drawn now: its waypoints,
+ * while they still meet the ends, else straight from one to the other. */
+- (NSArray<NSValue *> *)routeFrom:(NSRect)source to:(NSRect)target;
+@end
+
 @interface WKDLane : WKDModelElement
 @property (nonatomic, readonly) NSRect bounds;
 @property (nonatomic, readonly) BOOL hasBounds;
@@ -167,6 +186,8 @@
  * error, escalation -- whose attribute (name, errorCode, escalationCode)
  * has the value; nil when there is none. */
 - (NSString *)definitionOf:(NSString *)local key:(NSString *)key value:(NSString *)value;
+/* The data associations of the nodes it holds, as the document has them. */
+@property (nonatomic, readonly) NSArray<WKDDataAssociation *> *dataAssociations;
 /* The flows into and out of the node. */
 - (NSArray<WKDFlow *> *)flowsOf:(WKDNode *)node;
 /* The nodes directly in the container (nil: the process), boundary events

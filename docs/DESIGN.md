@@ -441,14 +441,18 @@ XML is the carrier: the models are read from it and written into it.
   routes: the first process and those the collaboration's pools name,
   each node's process, each pool's process (none for a participant only)
   and its lanes, message flows between nodes or pools; a node's form and
-  decision key; a top-level definition by value.
+  decision key; a top-level definition by value; a data object
+  reference's state, and the data associations reading and writing the
+  references (`WKDDataAssociation`), derived from the document each time
+  and drawn, not edited.
 - **Decide:** what a node may become (`-typesItMayBecome`), whether a
   sequence flow may go from it to another (`-refusalToFlowTo:except:`),
   whether a message flow may join two nodes or pools
   (`-refusalOfMessageFlowFrom:to:except:`, the model's),
   what goes with it when it moves, is copied or removed
   (`idsGoingWithIt`); whether a gateway is a split, a flow directed, and
-  a flow's route between its ends' shapes.
+  a flow's route between its ends' shapes; a data association's route,
+  its waypoints while they meet its ends, else straight across.
 - **Collaborate with:** `WKDBpmnReader`, `WKDBpmnWriter` (interfacers).
 
 ### WKDEditor — controller

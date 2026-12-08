@@ -45,6 +45,7 @@ payments) and `expense-review` (the employee, finance and the reviewers).
 The engine runs a pool's process and ignores its lanes; the designer
 keeps each node listed by the lane it is drawn in. `purchasing` has two
 pools, each with a process of its own, and messages between them.
+`release-baseline` is drawn as the paper it comes from draws it.
 
 The diagrams are laid out by the designer's own Arrange, and the pictures
 are drawn by its renderer: after changing a file, run
@@ -235,3 +236,40 @@ awaits its confirmation.
   other.
 - A timer start event with a cycle (`R/P7D`), a signal end event, and a
   signal start event in another process that the signal starts.
+
+## Release baseline
+
+`release-baseline/` — configuration management releases a baseline: the
+process of Figure 2 in El-Saber and Boronat, *BPMN Formalization and
+Verification using Maude* (BM-FA 2014), made executable.
+
+![Release baseline](../../docs/examples/release-baseline.png)
+
+- Its four documents are data objects: `authorizationList`,
+  `changeRequest`, `ciDocument` and `baseline`. Each is a context with a
+  `state`, and the paper's states are the references' `dataState`s:
+  a change request goes from initial to open to closed, a CI document
+  from inUse to documented, a baseline from released to readOnly.
+- Each task sets the state it shows through a data output association
+  whose `transformation` builds the document
+  (`{number: number, approved: approved, waiting: waiting, state: "initial"}`)
+  or changes it (`context put(changeRequest, "state", "open")`). Check
+  Authorization and Retrieve CI read a document as well: input
+  associations that copy nothing and show what the task uses.
+- Exclusive gateways decide over the documents:
+  `authorizationList.state = "granted"`, `changeRequest.approved`,
+  `changeRequest.waiting > 0`.
+- A parallel split runs two loops side by side: one chooses and opens
+  change requests, the other retrieves, changes and documents the CIs
+  and closes the requests. Each loop repeats while requests wait, and the
+  join waits for both.
+- The process runs the model as the paper draws it. In the paper,
+  Retrieve CI waits until a change request is open. In the engine the
+  two loops run side by side, so a case worker finishes opening a
+  request before retrieving its CI. The soundness checks to come look
+  at what such a model allows.
+
+The test grants the authorization, then takes two change requests
+through both loops: `CR-1` with another waiting, then `CR-2`, the last
+one. The baseline is then released and made read-only. A second request,
+not authorized, goes straight to the end.

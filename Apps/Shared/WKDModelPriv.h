@@ -42,6 +42,7 @@
 @property (nonatomic, readwrite) BOOL interrupting;
 @property (nonatomic, readwrite) BOOL eventSubProcess;
 @property (nonatomic, readwrite, copy) NSString *loop;
+@property (nonatomic, readwrite, copy) NSString *dataState;
 @property (nonatomic, readwrite, weak) WKDNode *parent;
 @property (nonatomic, readwrite, strong) NSXMLElement *process;
 @property (nonatomic, readwrite, weak) WKDNode *host;

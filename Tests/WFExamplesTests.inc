@@ -585,6 +585,75 @@
 	XCTAssertEqualObjects([self active:first engine:engine], @[ @"awaitConfirmation" ]);
 }
 
+/* The Release Baseline of El-Saber and Boronat's Figure 2: its documents
+ * are data objects whose states the tasks set. Two change requests are
+ * chosen and opened while the configuration items are retrieved,
+ * changed and documented and the requests closed; then the baseline is
+ * released. A requester not authorized goes straight to the end. */
+- (void)testReleaseBaseline
+{
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	engine.jobExecutorActive = NO;
+	[self deployExample:@"release-baseline" engine:engine];
+	NSString *pid = [self startExample:@"release-baseline" businessKey:nil
+	                         variables:@{ @"requester": @"ann", @"release": @"R-2.1" } engine:engine];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"checkAuthorization" ]);
+	[self complete:@"checkAuthorization" of:pid engine:engine variables:@{ @"granted": @YES }];
+	XCTAssertEqualObjects([[self variables:pid engine:engine] objectForKey:@"authorizationList"],
+	                      (@{ @"requester": @"ann", @"state": @"granted" }));
+	XCTAssertEqualObjects([NSSet setWithArray:[self active:pid engine:engine]],
+	                      ([NSSet setWithObjects:@"chooseCR", @"retrieveCI", nil]), @"both branches");
+
+	[self complete:@"chooseCR" of:pid engine:engine
+	     variables:@{ @"number": @"CR-1", @"approved": @YES, @"waiting": @1 }];
+	XCTAssertEqualObjects([[[self variables:pid engine:engine] objectForKey:@"changeRequest"] objectForKey:@"state"],
+	                      @"initial");
+	[self complete:@"openCR" of:pid engine:engine variables:nil];
+	NSDictionary *request = [[self variables:pid engine:engine] objectForKey:@"changeRequest"];
+	XCTAssertEqualObjects([request objectForKey:@"number"], @"CR-1");
+	XCTAssertEqualObjects([request objectForKey:@"state"], @"open");
+	XCTAssertEqualObjects([NSSet setWithArray:[self active:pid engine:engine]],
+	                      ([NSSet setWithObjects:@"chooseCR", @"retrieveCI", nil]), @"another CR waits");
+
+	[self complete:@"retrieveCI" of:pid engine:engine variables:@{ @"item": @"billing-service" }];
+	XCTAssertEqualObjects([[self variables:pid engine:engine] objectForKey:@"ciDocument"],
+	                      (@{ @"item": @"billing-service", @"changeRequest": @"CR-1", @"state": @"inUse" }));
+	[self complete:@"changeCI" of:pid engine:engine variables:nil];
+	[self complete:@"documentCI" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([[[self variables:pid engine:engine] objectForKey:@"ciDocument"] objectForKey:@"state"],
+	                      @"documented");
+	[self complete:@"closeCR" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([[[self variables:pid engine:engine] objectForKey:@"changeRequest"] objectForKey:@"state"],
+	                      @"closed");
+
+	[self complete:@"chooseCR" of:pid engine:engine
+	     variables:@{ @"number": @"CR-2", @"approved": @YES, @"waiting": @0 }];
+	[self complete:@"openCR" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"retrieveCI" ], @"the join waits for the CIs");
+	[self complete:@"retrieveCI" of:pid engine:engine variables:@{ @"item": @"ledger" }];
+	[self complete:@"changeCI" of:pid engine:engine variables:nil];
+	[self complete:@"documentCI" of:pid engine:engine variables:nil];
+	[self complete:@"closeCR" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([self active:pid engine:engine], @[ @"releaseBaseline" ]);
+	[self complete:@"releaseBaseline" of:pid engine:engine variables:nil];
+	XCTAssertEqualObjects([[self variables:pid engine:engine] objectForKey:@"baseline"],
+	                      (@{ @"name": @"R-2.1", @"state": @"released" }));
+	[self complete:@"makeAvailable" of:pid engine:engine variables:nil];
+	XCTAssertTrue([self ended:pid engine:engine]);
+	NSArray *passed = [self passed:pid engine:engine];
+	NSCountedSet *counted = [NSCountedSet setWithArray:passed];
+	XCTAssertEqual([counted countForObject:@"closeCR"], (NSUInteger)2);
+	XCTAssertEqual([counted countForObject:@"openCR"], (NSUInteger)2);
+	XCTAssertEqualObjects([passed lastObject], @"ended");
+
+	NSString *declined = [self startExample:@"release-baseline" businessKey:nil
+	                              variables:@{ @"requester": @"bob", @"release": @"R-2.2" } engine:engine];
+	[self complete:@"checkAuthorization" of:declined engine:engine variables:@{ @"granted": @NO }];
+	XCTAssertTrue([self ended:declined engine:engine]);
+	XCTAssertEqualObjects([self passed:declined engine:engine],
+	                      (@[ @"requested", @"checkAuthorization", @"authorized", @"done", @"ended" ]));
+}
+
 - (BOOL)waitForTopic:(NSString *)topic handler:(WFMapHandler *)handler
 {
 	for (int i = 0; i < 100; i++) {

@@ -140,7 +140,7 @@ Issues navigator shows, as you edit, everything the engine would refuse
 - **Operations**: suspension, incidents and retries, history at four
   levels with cleanup, instance migration between versions, a stored
   model migrated as the store opens, and a span for every command.
-- **Checked**: the 9 example processes in
+- **Checked**: the 11 example deployments in
   [`Examples/Processes`](Examples/Processes/README.md) run their scenarios
   as tests, and every test runs on all four stores, on macOS, Linux and
   Windows, in CI.

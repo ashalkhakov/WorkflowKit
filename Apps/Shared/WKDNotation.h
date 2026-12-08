@@ -11,8 +11,9 @@ typedef NS_ENUM(NSInteger, WKDShapeKind) {
 	WKDShapeArtifact,
 };
 
-/* Where a node's name goes when the diagram does not say: under an event
- * or a gateway; NSZeroRect for a node that holds its name inside. */
+/* Where a node's name goes when the diagram does not say: under an event,
+ * a gateway, a data object or a data store; NSZeroRect for a node that
+ * holds its name inside. */
 NSRect WKDNodeLabelRect(NSString *type, NSRect rect);
 /* Where a flow's name goes when the diagram does not say: over the middle
  * of its middle segment. */

@@ -215,7 +215,8 @@ NSRect
 WKDNodeLabelRect(NSString *type, NSRect rect)
 {
 	WKDShapeKind kind = [WKDElementType named:type].kind;
-	if (kind != WKDShapeEvent && kind != WKDShapeGateway) {
+	BOOL data = [type isEqualToString:@"dataObjectReference"] || [type isEqualToString:@"dataStoreReference"];
+	if (kind != WKDShapeEvent && kind != WKDShapeGateway && !data) {
 		return NSZeroRect;
 	}
 	return NSMakeRect(NSMidX(rect) - 50, NSMaxY(rect) + 2, 100, 30);

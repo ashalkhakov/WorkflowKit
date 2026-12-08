@@ -185,6 +185,16 @@ WKDDrawText(id<DKSurface> surface, NSString *text, NSRect rect, double size)
 	WKDDrawLines(surface, lines, centred, font, NSHeight(centred));
 }
 
+NSString *
+WKDNameAndState(NSString *name, NSString *state)
+{
+	if ([state length] == 0) {
+		return name;
+	}
+	return [name length] > 0 ? [NSString stringWithFormat:@"%@\n[%@]", name, state]
+		: [NSString stringWithFormat:@"[%@]", state];
+}
+
 void
 WKDDrawLabel(id<DKSurface> surface, NSString *name, NSRect rect)
 {
@@ -454,6 +464,54 @@ WKDDrawNode(id<DKSurface> surface, WKDLook *look, NSRect rect, BOOL names)
 		}
 		if (names) {
 			WKDDrawText(surface, look.name, WKDNodeLabelRect(type, rect), 10);
+		}
+		return;
+	}
+	if ([type isEqualToString:@"dataObjectReference"] || [type isEqualToString:@"dataStoreReference"]) {
+		NSRect body = NSInsetRect(rect, 0.75, 0.75);
+		DKPath *outline = [DKPath path];
+		if ([type isEqualToString:@"dataObjectReference"]) {
+			/* A page with its top right corner folded down. */
+			double fold = MIN(NSWidth(body), NSHeight(body)) * 0.3;
+			[outline moveTo:NSMakePoint(NSMinX(body), NSMinY(body))];
+			[outline lineTo:NSMakePoint(NSMaxX(body) - fold, NSMinY(body))];
+			[outline lineTo:NSMakePoint(NSMaxX(body), NSMinY(body) + fold)];
+			[outline lineTo:NSMakePoint(NSMaxX(body), NSMaxY(body))];
+			[outline lineTo:NSMakePoint(NSMinX(body), NSMaxY(body))];
+			[outline close];
+			[surface fillPath:outline color:WKDPaper()];
+			WKDStroke(surface, outline, WKDInk(), 1, DKStrokeSolid);
+			DKPath *corner = [DKPath path];
+			[corner moveTo:NSMakePoint(NSMaxX(body) - fold, NSMinY(body))];
+			[corner lineTo:NSMakePoint(NSMaxX(body) - fold, NSMinY(body) + fold)];
+			[corner lineTo:NSMakePoint(NSMaxX(body), NSMinY(body) + fold)];
+			WKDStroke(surface, corner, WKDInk(), 1, DKStrokeSolid);
+		} else {
+			/* A cylinder: its top an ellipse, its sides down to a half one. */
+			double lip = MIN(NSHeight(body) * 0.2, 10);
+			NSRect top = NSMakeRect(NSMinX(body), NSMinY(body), NSWidth(body), 2 * lip);
+			NSRect bottom = NSMakeRect(NSMinX(body), NSMaxY(body) - 2 * lip, NSWidth(body), 2 * lip);
+			[surface fillPath:[DKPath pathWithRect:NSMakeRect(NSMinX(body), NSMidY(top), NSWidth(body),
+			                                                   NSMidY(bottom) - NSMidY(top))] color:WKDPaper()];
+			[surface fillPath:[DKPath pathWithOvalInRect:bottom] color:WKDPaper()];
+			[surface fillPath:[DKPath pathWithOvalInRect:top] color:WKDPaper()];
+			WKDStroke(surface, [DKPath pathWithOvalInRect:top], WKDInk(), 1, DKStrokeSolid);
+			DKPath *sides = [DKPath path];
+			[sides moveTo:NSMakePoint(NSMinX(body), NSMidY(top))];
+			[sides lineTo:NSMakePoint(NSMinX(body), NSMidY(bottom))];
+			/* The bottom ellipse's lower half, as two quarter curves. */
+			double rx = NSWidth(body) / 2, k = 0.5523, cy = NSMidY(bottom);
+			[sides curveTo:NSMakePoint(NSMidX(body), NSMaxY(body))
+			      control1:NSMakePoint(NSMinX(body), cy + k * lip)
+			      control2:NSMakePoint(NSMidX(body) - k * rx, NSMaxY(body))];
+			[sides curveTo:NSMakePoint(NSMaxX(body), cy)
+			      control1:NSMakePoint(NSMidX(body) + k * rx, NSMaxY(body))
+			      control2:NSMakePoint(NSMaxX(body), cy + k * lip)];
+			[sides lineTo:NSMakePoint(NSMaxX(body), NSMidY(top))];
+			WKDStroke(surface, sides, WKDInk(), 1, DKStrokeSolid);
+		}
+		if (names) {
+			WKDDrawText(surface, WKDNameAndState(look.name, look.dataState), WKDNodeLabelRect(type, rect), 10);
 		}
 		return;
 	}

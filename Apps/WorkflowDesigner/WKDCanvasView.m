@@ -456,6 +456,7 @@ WKDPointHandle(NSPoint point, double zoom)
 	look.eventSubProcess = shape.eventSubProcess;
 	look.loop = shape.loop;
 	look.name = shape.name;
+	look.dataState = shape.dataState;
 	return look;
 }
 
@@ -608,9 +609,16 @@ WKDPointHandle(NSPoint point, double zoom)
 			WKDDrawNode(surface, look, bounds, YES);
 		} else if (!NSIsEmptyRect(label)) {
 			WKDDrawNode(surface, [self lookOf:shape], bounds, NO);
-			WKDDrawLabel(surface, shape.name, label);
+			WKDDrawLabel(surface, WKDNameAndState(shape.name, shape.dataState), label);
 		} else {
 			WKDDrawNode(surface, [self lookOf:shape], bounds, YES);
+		}
+	}
+	for (WKDDataAssociation *association in self.model.dataAssociations) {
+		if (association.source.hasBounds && association.target.hasBounds) {
+			WKDDrawAssociation(surface, [association routeFrom:[self movedBounds:association.source]
+			                                                to:[self movedBounds:association.target]],
+			                   WKDInk(), YES);
 		}
 	}
 	for (WKDFlow *connection in self.model.flows) {

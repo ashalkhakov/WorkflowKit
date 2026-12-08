@@ -172,6 +172,17 @@
 	[self check:@"distinct values([1, 1, 2])" is:@"[1, 2]"];
 	[self check:@"flatten([1, [2, [3]]])" is:@"[1, 2, 3]"];
 	[self check:@"reverse([1, 2])" is:@"[2, 1]"];
+	[self check:@"get value({a: 1}, \"a\")" is:@"1"];
+	[self check:@"get value({a: 1}, \"b\")" is:@"null"];
+	[self check:@"get value(m: {a: 1}, key: \"a\")" is:@"1"];
+	[self check:@"get entries({b: 2, a: 1})" is:@"[{key: \"a\", value: 1}, {key: \"b\", value: 2}]"];
+	[self check:@"context([{key: \"a\", value: 1}, {key: \"b\", value: 2}])" is:@"{a: 1, b: 2}"];
+	[self check:@"context([{key: \"a\", value: 1}, {key: \"a\", value: 2}])" is:@"null"];
+	[self check:@"context put({a: 1}, \"b\", 2)" is:@"{a: 1, b: 2}"];
+	[self check:@"context put({a: 1, b: 2}, \"a\", 3)" is:@"{a: 3, b: 2}"];
+	[self check:@"context put({a: {x: 1}}, [\"a\", \"y\"], 2)" is:@"{a: {x: 1, y: 2}}"];
+	[self check:@"context put({a: 1}, [\"a\", \"y\"], 2)" is:@"null"];
+	[self check:@"context merge([{a: 1}, {a: 2, b: 3}])" is:@"{a: 2, b: 3}"];
 	[self check:@"sublist([1, 2, 3], 2)" is:@"[2, 3]"];
 	[self check:@"floor(1.5)" is:@"1"];
 	[self check:@"floor(-1.5)" is:@"-2"];
