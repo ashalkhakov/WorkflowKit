@@ -1,7 +1,7 @@
 //
 // WKDMenuStyle — where the apps' menus are.
 //
-// Under a theme that puts the menus in the windows (WinUXTheme, the Windows
+// Under a theme that puts the menus in the windows (Vitre, the Windows
 // installer's look) an app with no window shows nothing of itself at all:
 // no menu bar, no floating menu. There each app opens a window at launch
 // and quits with its last one, as a Windows program does. Elsewhere (macOS,
