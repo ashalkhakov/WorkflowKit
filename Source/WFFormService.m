@@ -189,7 +189,8 @@
 			return NO;
 		}
 		WFProcessDefinition *definition = [command definitionForExecution:task.execution];
-		WFFormDefinition *form = [[definition nodeWithId:task.taskDefinitionKey] form];
+		/* In whichever scope it is: a task in a subprocess is its scope's. */
+		WFFormDefinition *form = [[definition flowNodeWithId:task.taskDefinitionKey] form];
 		if (form == nil) {
 			if (commandError != NULL) {
 				*commandError = [self noForm:[NSString stringWithFormat:@"task %@", taskId]];
