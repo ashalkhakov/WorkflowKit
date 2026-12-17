@@ -388,6 +388,61 @@
 	XCTAssertEqualObjects([self textOf:@"vehicle" in:bareData.instance], @"V8");
 }
 
+/* A task inside an embedded subprocess has its form as one at the
+ * process's top level has: the form is found in the subprocess's scope, to
+ * open with (its inputs filled from the variables) and to submit. */
+- (void)testATaskInASubprocessIsDoneWithItsForm
+{
+	NSError *error = nil;
+	WFProcessEngine *engine = [self engineWithHandler:nil];
+	NSData *bpmn = [@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		@"<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\""
+		@" xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\" id=\"d\">\n"
+		@"  <import importType=\"http://schemas.neumont.edu/ORM/2006-04/ORMRoot\" location=\"Shop.orm\" namespace=\"shop\"/>\n"
+		@"  <process id=\"pricing\" isExecutable=\"true\">\n"
+		@"    <startEvent id=\"start\"/>\n"
+		@"    <sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"agreeing\"/>\n"
+		@"    <subProcess id=\"agreeing\">\n"
+		@"      <startEvent id=\"agreeingStarted\"/>\n"
+		@"      <sequenceFlow id=\"s1\" sourceRef=\"agreeingStarted\" targetRef=\"quote\"/>\n"
+		@"      <userTask id=\"quote\" camunda:formKey=\"ormkit:form:QuoteOrder\"/>\n"
+		@"      <sequenceFlow id=\"s2\" sourceRef=\"quote\" targetRef=\"agreed\"/>\n"
+		@"      <endEvent id=\"agreed\"/>\n"
+		@"    </subProcess>\n"
+		@"    <sequenceFlow id=\"f2\" sourceRef=\"agreeing\" targetRef=\"end\"/>\n"
+		@"    <endEvent id=\"end\"/>\n"
+		@"  </process>\n</definitions>\n" dataUsingEncoding:NSUTF8StringEncoding];
+	NSData *model = [@"<ormRoot:ORM2 xmlns:ormRoot=\"http://schemas.neumont.edu/ORM/2006-04/ORMRoot\""
+		@" xmlns:ormq=\"http://schemas.ormkit.org/2026-10/Queries\"><ormq:Queries>"
+		@"<ormq:Query id=\"_q3\" Name=\"QuoteOrder\" Kind=\"Form\"/></ormq:Queries></ormRoot:ORM2>"
+		dataUsingEncoding:NSUTF8StringEncoding];
+	NSData *form = [@"<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:xf=\"http://www.w3.org/2002/xforms\""
+		@" xmlns:ormf=\"urn:ormkit:forms\"><head><title>QuoteOrder</title><xf:model id=\"form-_q3\">"
+		@"<xf:instance id=\"form\"><Quote xmlns=\"\"><id/><order/><priceAmount/></Quote></xf:instance>"
+		@"<xf:bind id=\"bind-a\" ref=\"id\" ormf:role=\"key\"/>"
+		@"<xf:bind id=\"bind-b\" ref=\"order\" ormf:role=\"given\"/>"
+		@"<xf:bind id=\"bind-c\" ref=\"priceAmount\" ormf:role=\"entered\"/>"
+		@"</xf:model></head><body/></html>"
+		dataUsingEncoding:NSUTF8StringEncoding];
+	NSDictionary *resources = @{ @"pricing.bpmn" : bpmn, @"Shop.orm" : model, @"QuoteOrder.xhtml" : form };
+	XCTAssertNotNil([engine.repositoryService deployResources:resources name:@"pricing" filterDuplicates:NO error:&error], @"%@", error);
+	WFProcessInstance *instance = [engine.runtimeService startProcessInstanceByKey:@"pricing" variables:@{ @"order" : @"O1" }
+	                                                                         error:&error];
+	XCTAssertNotNil(instance, @"%@", error);
+	NSString *taskId = [self task:@"quote" of:instance.processInstanceId engine:engine].taskId;
+	XCTAssertNotNil(taskId);
+	WFFormData *data = [engine.formService formDataForTask:taskId error:&error];
+	XCTAssertNotNil(data, @"the task's form, in the subprocess's scope: %@", error);
+	XCTAssertNotNil(data.document, @"deployed beside it: %@", error);
+	XCTAssertEqualObjects([self textOf:@"order" in:data.instance], @"O1", @"the form's input, from the variable");
+	NSXMLDocument *filled = [[NSXMLDocument alloc] initWithXMLString:
+		@"<Quote><id>Q1</id><order>O1</order><priceAmount>18000</priceAmount></Quote>" options:0 error:NULL];
+	XCTAssertTrue([engine.formService submitTaskForm:taskId instance:filled error:&error], @"%@", error);
+	XCTAssertTrue([self ended:instance.processInstanceId engine:engine]);
+	NSDictionary *set = [engine.historyService historicVariablesForProcessInstance:instance.processInstanceId];
+	XCTAssertEqualObjects([set objectForKey:@"priceAmount"], @"18000", @"%@", set);
+}
+
 /* What a submitted model form sets: each element by its path, a repeat's
  * rows an array of dictionaries. */
 - (void)testAModelFormsSubmissionIsItsElements
