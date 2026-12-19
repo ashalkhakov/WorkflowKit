@@ -9,6 +9,20 @@
 #import <UDPieceTable/UDTextModel.h>
 #import "WKUProcessEditorViewController.h"
 #import "WKUDecisionEditorViewController.h"
+#import "WKDEditor.h"
+#import "WKDDecisions.h"
+#import <UDCodeKit/UDCommands.h>
+#import <UDCodeKit/UDWorkbench.h>
+
+NSString *const WKUNewProcessCommand = @"workflowkit.newProcess";
+NSString *const WKUNewDecisionsCommand = @"workflowkit.newDecisions";
+
+/* A document's text as the designer saves it. */
+static NSString *WKUTextOfDocument(NSXMLDocument *document)
+{
+	NSData *data = [document XMLDataWithOptions:NSXMLNodePrettyPrint | NSXMLNodeCompactEmptyElement];
+	return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
 
 @implementation WKUExtension
 
@@ -40,8 +54,28 @@
 	return [text rangeOfString:@"/spec/DMN/"].location != NSNotFound;
 }
 
++ (NSString *)blankProcessText
+{
+	return WKUTextOfDocument([WKDEditor newProcessDocument]);
+}
+
++ (NSString *)blankDecisionsText
+{
+	return WKUTextOfDocument([WKDDmnEditor newDecisionsDocument]);
+}
+
 - (void)extensionDidLoad:(NSBundle *)bundle
 {
+	/* BPMN Process, DMN Decisions: new ones, untitled, in the window's editor. */
+	UDCommandRegistry *commands = [UDCommandRegistry sharedRegistry];
+	[commands registerCommand:WKUNewProcessCommand handler:^id(id<UDWorkbench> workbench, NSArray *arguments) {
+		[workbench openUntitledDocumentWithText:[WKUExtension blankProcessText] languageMode:@"bpmn"];
+		return nil;
+	}];
+	[commands registerCommand:WKUNewDecisionsCommand handler:^id(id<UDWorkbench> workbench, NSArray *arguments) {
+		[workbench openUntitledDocumentWithText:[WKUExtension blankDecisionsText] languageMode:@"dmn"];
+		return nil;
+	}];
 }
 
 - (void)extensionWillUnload:(NSBundle *)bundle

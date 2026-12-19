@@ -14,10 +14,21 @@
 #import <AppKit/AppKit.h>
 #import <UDCodeKit/UDExtension.h>
 
+/* "workflowkit.newProcess" and "workflowkit.newDecisions" (LanguageInfo.plist's
+ * contributes). */
+extern NSString *const WKUNewProcessCommand;
+extern NSString *const WKUNewDecisionsCommand;
+
 @interface WKUExtension : NSObject <UDExtension>
 
 /* The Editor menu's items, from WKUEditorMenus.xib. */
 + (NSArray<NSMenuItem *> *)editorMenuItems;
+/* A new process's text (a start event, and its diagram) and new decisions'
+ * (one decision table), as the designer's New makes and saves them: what
+ * File › New › File from Template…'s BPMN Process and DMN Decisions open
+ * untitled. */
++ (NSString *)blankProcessText;
++ (NSString *)blankDecisionsText;
 /* Whether the text is a BPMN process's, or DMN decisions'. */
 + (BOOL)textIsAProcess:(NSString *)text;
 + (BOOL)textIsDecisions:(NSString *)text;
