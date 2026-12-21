@@ -205,6 +205,9 @@ httpserverkit = built_framework("HTTPServerKit")
 otelkit = built_framework("OTelKit")
 xformskit = built_framework("XFormsKit")
 xformsdesignkit = built_framework("XFormsDesignKit")
+# UDSVGKit: what XFormsKit draws a form's SVG with (UDSVGKitUI's view on AppKit).
+udsvgkit = built_framework("UDSVGKit")
+udsvgkitui = built_framework("UDSVGKitUI")
 # DiagramKit: the process diagrams' layout (and, in DiagramKitUI, their canvas).
 diagramkit = built_framework("DiagramKit")
 diagramkitui = built_framework("DiagramKitUI")
@@ -394,6 +397,7 @@ d_frameworks = phase("PBXFrameworksBuildPhase", "PurchaseRequestDemo", "Framewor
 
 DESK_FRAMEWORKS = [(odatakit, "ODataKit.framework"), (odatastore, "ODataIncrementalStore.framework"),
                    (otelkit, "OTelKit.framework"), (xformskit, "XFormsKit.framework"),
+                   (udsvgkit, "UDSVGKit.framework"), (udsvgkitui, "UDSVGKitUI.framework"),
                    (diagramkit, "DiagramKit.framework"), (diagramkitui, "DiagramKitUI.framework"),
                    (sparkle, "Sparkle.xcframework")]
 w_sources = phase("PBXSourcesBuildPhase", "WorkflowDesk", "Sources", names(
@@ -546,7 +550,7 @@ g_configs = group("Configs", "Configs", [cfg_refs[c] for c in CONFIGS], "Xcode/C
 g_products = group("Products", "Products", [p_fw, p_odata, p_tests, p_demo, p_serve, p_build, p_plugin, p_desk,
                                             p_desk_tests, p_designer_tests, p_extension, p_extension_tests])
 g_frameworks = group("Frameworks", "Frameworks", [foundation, coredata, appkit, odatakit, odataservice, odatastore,
-                                                  httpserverkit, otelkit, xformskit, diagramkit, diagramkitui,
+                                                  httpserverkit, otelkit, xformskit, udsvgkit, udsvgkitui, diagramkit, diagramkitui,
                                                   udcodekit, udpiecetable, lspkit, sparkle])
 g_main = group("main", "WorkflowKit", [doc_refs[d] for d in DOCS] +
                [g_headers, g_source, g_odata, g_model, g_tests, g_examples, g_server, g_tools, g_apps, g_extension,
