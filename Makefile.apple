@@ -41,7 +41,7 @@ EXTENSION_TESTS = $(if $(EXTENSION),WorkflowDesigner)
 # The libraries an application builds on, as XCFrameworks: macOS, arm64 and
 # x86_64, made from the Release frameworks.
 FRAMEWORKS = WorkflowKit WorkflowKitOData
-DEPS = ODataKit ODataIncrementalStore ODataService HTTPServerKit OTelKit XFormsKit DiagramKit DiagramKitUI Sparkle
+DEPS = ODataKit ODataIncrementalStore ODataService HTTPServerKit OTelKit XFormsKit UDSVGKit UDSVGKitUI DiagramKit DiagramKitUI Sparkle
 
 all:
 	@for fw in $(DEPS); do test -d .deps/$$fw.xcframework \
@@ -77,7 +77,7 @@ install: all
 # .deps/bin beside WorkflowKit's XCFramework.
 installcheck:
 	@for app in $(APPS); do \
-	  for fw in ODataKit ODataIncrementalStore OTelKit XFormsKit DiagramKit DiagramKitUI Sparkle; do \
+	  for fw in ODataKit ODataIncrementalStore OTelKit XFormsKit UDSVGKit UDSVGKitUI DiagramKit DiagramKitUI Sparkle; do \
 	    test -d $(DESTDIR)/$$app.app/Contents/Frameworks/$$fw.framework \
 	      || { echo "$$app.app does not embed $$fw.framework"; exit 1; }; \
 	  done; \

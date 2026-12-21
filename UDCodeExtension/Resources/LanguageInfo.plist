@@ -33,5 +33,48 @@
 			<string>xml</string>
 		</dict>
 	</array>
+	<!-- File › New › File from Template…'s BPMN Process and DMN Decisions
+	     (VS Code's contributes: the file/newFile menu's entries, their
+	     commands WKUExtension's). -->
+	<key>contributes</key>
+	<dict>
+		<key>commands</key>
+		<array>
+			<dict>
+				<key>command</key>
+				<string>workflowkit.newProcess</string>
+				<key>title</key>
+				<string>New BPMN Process</string>
+				<key>shortTitle</key>
+				<string>BPMN Process</string>
+			</dict>
+			<dict>
+				<key>command</key>
+				<string>workflowkit.newDecisions</string>
+				<key>title</key>
+				<string>New DMN Decisions</string>
+				<key>shortTitle</key>
+				<string>DMN Decisions</string>
+			</dict>
+		</array>
+		<key>menus</key>
+		<dict>
+			<key>file/newFile</key>
+			<array>
+				<dict>
+					<key>command</key>
+					<string>workflowkit.newProcess</string>
+					<key>group</key>
+					<string>BPMN and DMN</string>
+				</dict>
+				<dict>
+					<key>command</key>
+					<string>workflowkit.newDecisions</string>
+					<key>group</key>
+					<string>BPMN and DMN</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>

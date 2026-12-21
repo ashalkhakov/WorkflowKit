@@ -9,6 +9,7 @@
  */
 #import <XCTest/XCTest.h>
 #import <UDCodeKit/UDCodeDocument.h>
+#import <UDCodeKit/UDCommands.h>
 #import <UDCodeKit/UDDiagnosticStore.h>
 #import <UDCodeKit/UDLanguageMode.h>
 #import <UDCodeKit/UDLanguageConfiguration.h>
@@ -42,6 +43,7 @@
 @property (nonatomic, strong) NSMutableArray *tabs;
 @property (nonatomic, strong) NSMutableArray<NSViewController *> *inspectorsShown;
 @property (nonatomic) NSUInteger librariesClosed;
+@property (nonatomic, strong) NSMutableArray<NSArray<NSString *> *> *untitled;
 @end
 
 @implementation WKUTestWorkbench
@@ -58,6 +60,13 @@
 - (void)showDocumentAsText:(UDCodeDocument *)document { [_shownAsText addObject:document]; }
 - (BOOL)showEditorInspector:(NSViewController *)inspector { [_inspectorsShown addObject:inspector]; return YES; }
 - (void)closeLibrary { _librariesClosed++; }
+- (void)openUntitledDocumentWithText:(NSString *)text languageMode:(NSString *)identifier
+{
+	if (!_untitled) {
+		_untitled = [NSMutableArray array];
+	}
+	[_untitled addObject:@[ text, identifier ]];
+}
 - (void)showURL:(NSURL *)url
 {
 	[_shownURLs addObject:url];
@@ -490,6 +499,33 @@
 	XCTAssertNil(tab.decisionEditor);
 	XCTAssertTrue([tab.problem hasPrefix:@"This is not DMN"], @"%@", tab.problem);
 	XCTAssertEqual([[tab inspectorViewControllers] count], (NSUInteger)0);
+}
+
+/* File › New › File from Template…'s BPMN Process and DMN Decisions: their
+ * commands in the file/newFile menu (LanguageInfo.plist), registered as the
+ * extension loads; run, a new process or new decisions, untitled, in the
+ * window. */
+- (void)testNewProcessAndDecisionsAreInFileNewsMenu
+{
+	NSString *path = [[NSBundle bundleForClass:[WKUExtension class]] pathForResource:@"LanguageInfo" ofType:@"plist"];
+	NSDictionary *contributes = [NSDictionary dictionaryWithContentsOfFile:path][@"contributes"];
+	XCTAssertNotNil(contributes, @"%@", path);
+	UDCommandRegistry *commands = [[UDCommandRegistry alloc] init];
+	[commands addContributions:contributes source:@"BPMN and DMN"];
+	NSArray<UDMenuEntry *> *entries = [commands entriesOfMenu:UDMenuNewFile];
+	XCTAssertEqualObjects([entries valueForKey:@"command"], (@[ WKUNewProcessCommand, WKUNewDecisionsCommand ]));
+	XCTAssertEqualObjects([entries valueForKey:@"title"], (@[ @"BPMN Process", @"DMN Decisions" ]));
+	XCTAssertEqualObjects([entries valueForKey:@"group"], (@[ @"BPMN and DMN", @"BPMN and DMN" ]));
+
+	[[[WKUExtension alloc] init] extensionDidLoad:[NSBundle bundleForClass:[WKUExtension class]]];
+	WKUTestWorkbench *workbench = [[WKUTestWorkbench alloc] init];
+	[[UDCommandRegistry sharedRegistry] executeCommand:WKUNewProcessCommand workbench:(id<UDWorkbench>)workbench arguments:@[]];
+	[[UDCommandRegistry sharedRegistry] executeCommand:WKUNewDecisionsCommand workbench:(id<UDWorkbench>)workbench arguments:@[]];
+	XCTAssertEqual(workbench.untitled.count, 2u);
+	XCTAssertEqualObjects(workbench.untitled[0][1], @"bpmn");
+	XCTAssertEqualObjects(workbench.untitled[1][1], @"dmn");
+	XCTAssertTrue([WKUExtension textIsAProcess:workbench.untitled[0][0]]);
+	XCTAssertTrue([WKUExtension textIsDecisions:workbench.untitled[1][0]]);
 }
 
 @end

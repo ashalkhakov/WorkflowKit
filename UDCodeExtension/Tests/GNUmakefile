@@ -31,6 +31,7 @@ WKUTests_RESOURCE_FILES = \
 	../WKUProcessEditor.xib \
 	../WKUDecisionEditor.xib \
 	../WKUEditorMenus.xib \
+	../Resources/LanguageInfo.plist \
 	$(addprefix $(WKD_DIR)/,$(WKD_RESOURCE_FILES))
 WKUTests_INCLUDE_DIRS = -I.. -I$(WKD_DIR)/Tests $(WKD_INCLUDE_DIRS)
 WKUTests_OBJCFLAGS += $(WKD_OBJCFLAGS)

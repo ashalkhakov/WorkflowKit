@@ -37,6 +37,16 @@ time it starts.
 
 ## Using it
 
+**File › New › File from Template…** (⌘N) lists **BPMN Process** and **DMN
+Decisions**, in its BPMN and DMN section: a new process (a start event, and
+its diagram) or new decisions (one decision table, an input and an output),
+as the designer's New makes them, opened untitled in the editor; Save names
+it. The extension adds them as a VS Code extension adds to New File…: its
+LanguageInfo.plist's `contributes` puts the commands
+`workflowkit.newProcess` and `workflowkit.newDecisions` in the
+`file/newFile` menu, and the extension registers their handlers as it
+loads.
+
 A `.bpmn` file opens in the process editor and a `.dmn` file in the
 decision editor, each in a tab of its own, when its text is BPMN or DMN; a
 file of either kind that is not opens as text, coloured as XML. The parts
